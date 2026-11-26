@@ -39,8 +39,9 @@ async def lifespan(_: FastAPI):
 
 def docs_kwargs(app_env: str | None) -> dict:
     """Interactive API docs and the OpenAPI schema enumerate every internal route;
-    serve them only in dev/test, never when APP_ENV is anything else (e.g. prod)."""
-    if (app_env or "dev") in ("dev", "test"):
+    serve them only when APP_ENV is EXPLICITLY "dev" or "test". Unset, empty or any
+    other value (prod, production, staging, typos) turns them off (fails closed)."""
+    if app_env in ("dev", "test"):
         return {}
     return {"docs_url": None, "redoc_url": None, "openapi_url": None}
 

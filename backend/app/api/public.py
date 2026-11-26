@@ -26,7 +26,6 @@ from app.services.scope import scope_sql
 
 router = APIRouter(prefix="/api/public")
 
-CACHE_TTL_S = 15
 TREND_DAYS = 90
 INTENTS = ("AGREE", "DISAGREE", "PENDING", "UNKNOWN")
 
@@ -199,7 +198,9 @@ def build_summary(db: Session) -> dict:
     ).one()
     parcels = db.scalar(select(func.count()).select_from(Parcel).where(scope.parcel())) or 0
 
-    updated = snap.created_at if snap is not None else None
+    # Floored to the minute: second precision makes a single change easier to
+    # attribute (D1, together with the 60 s cache).
+    updated = snap.created_at.replace(second=0, microsecond=0) if snap is not None else None
     as_of = date.fromisoformat(res["as_of"]) if res.get("as_of") else None
     return PublicSummary(
         as_of=as_of,
@@ -222,24 +223,38 @@ def build_summary(db: Session) -> dict:
     ).model_dump(mode="json")
 
 
+def _client_key(request: Request) -> str:
+    # request.client is the REAL browser address: uvicorn runs with --proxy-headers and
+    # --forwarded-allow-ips=<the Next proxy only>, and the Next server appends the
+    # connecting peer to X-Forwarded-For (frontend/server.mjs). An untrusted peer's
+    # X-Forwarded-For is ignored by uvicorn.
+    return request.client.host if request.client else "unknown"
+
+
 @router.get("/summary", response_model=PublicSummary)
 def public_summary(request: Request, db: Session = Depends(get_session)):
+    """Served from a process cache (``PUBLIC_CACHE_SECONDS``, default 60 s). Only cache
+    MISSES count against the per-client limit (``PUBLIC_RATE_LIMIT`` per
+    ``PUBLIC_RATE_WINDOW_S``); cache hits are free."""
     global _cache
-    ip = request.client.host if request.client else "unknown"
-    if not ratelimit.public_limiter.hit(
-        ip, ratelimit.PUBLIC_LIMIT, ratelimit.PUBLIC_WINDOW_S
-    ):
-        raise HTTPException(status_code=429, detail="rate_limited")
+    s = get_settings()
+    ttl = max(0, int(s.public_cache_seconds))
     now = time.monotonic()
     with _cache_lock:
         cached = _cache
-    if cached is None or cached[0] <= now:
+    if cached is not None and cached[0] > now:
+        body = cached[1]
+    else:
+        key = _client_key(request)
+        window = int(s.public_rate_window_s)
+        if not ratelimit.public_limiter.hit(key, int(s.public_rate_limit), window):
+            retry = ratelimit.public_limiter.retry_after(key, window)
+            raise HTTPException(status_code=429, detail="rate_limited",
+                                headers={"Retry-After": str(retry)})
         body = build_summary(db)
         with _cache_lock:
-            _cache = (now + CACHE_TTL_S, body)
-    else:
-        body = cached[1]
-    return JSONResponse(body, headers={"Cache-Control": f"public, max-age={CACHE_TTL_S}"})
+            _cache = (now + ttl, body)
+    return JSONResponse(body, headers={"Cache-Control": f"public, max-age={ttl}"})
 
 
 @router.api_route(

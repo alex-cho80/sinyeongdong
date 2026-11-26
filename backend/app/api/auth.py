@@ -48,12 +48,24 @@ class ChangePasswordBody(BaseModel):
 
 
 def _limit_key(email: str, request: Request) -> str:
+    # request.client is the real client address (uvicorn --proxy-headers, trusted Next proxy).
     ip = request.client.host if request.client else "unknown"
     return f"login:{email}|{ip}"
 
 
+def _account_key(key: str) -> str:
+    """Per-account key derived from the (email, IP) key: counts failures from ANY IP."""
+    return "login-account:" + key.removeprefix("login:").rsplit("|", 1)[0]
+
+
 def _locked_out(key: str) -> bool:
-    return ratelimit.login_limiter.blocked(key, ratelimit.LOGIN_LIMIT, ratelimit.LOGIN_WINDOW_S)
+    """Locked when the (email, IP) limit (5 / 15 min) OR the per-account limit
+    (10 / 15 min from any IP) is reached. Trade-off (docs/19): anyone who knows an
+    email can keep that account locked for the window (victim lockout); MFA, the
+    audit trail and the bounded window are the mitigations."""
+    lim = ratelimit.login_limiter
+    return lim.blocked(key, ratelimit.LOGIN_LIMIT, ratelimit.LOGIN_WINDOW_S) or lim.blocked(
+        _account_key(key), ratelimit.LOGIN_ACCOUNT_LIMIT, ratelimit.LOGIN_WINDOW_S)
 
 
 def _too_many() -> HTTPException:
@@ -73,6 +85,9 @@ def _fail(
     action: str = "login.failure",
 ) -> HTTPException:
     ratelimit.login_limiter.hit(key, ratelimit.LOGIN_LIMIT, ratelimit.LOGIN_WINDOW_S)
+    if key.startswith("login:"):
+        ratelimit.login_limiter.hit(
+            _account_key(key), ratelimit.LOGIN_ACCOUNT_LIMIT, ratelimit.LOGIN_WINDOW_S)
     write_audit(db, user.id if user else None, action, email, {"stage": stage})
     db.commit()
     return HTTPException(status_code=401, detail=INVALID)
@@ -153,6 +168,7 @@ def mfa_verify(
     write_audit(db, user.id, "login.success", user.email, {})
     db.commit()
     ratelimit.login_limiter.reset(key)
+    ratelimit.login_limiter.reset(_account_key(key))
     set_session_cookie(response, token)
     return {"csrf_token": csrf_for(hash_token(token)), "role": user.role}
 

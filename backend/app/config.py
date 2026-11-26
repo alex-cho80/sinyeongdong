@@ -7,15 +7,33 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    app_env: str = "dev"
+    # Fails CLOSED: anything but an explicit "dev"/"test" is treated as production
+    # (no /docs or /openapi.json, strict secret checks).
+    app_env: str = "production"
     database_url: str = "postgresql+psycopg://consent:consent@db:5432/consent"
     app_secret_key: str | None = None
     connection_enc_key: str | None = None
     public_min_cell: int = 5
+    # Public summary: process cache TTL (also bounds how precisely a single change can be
+    # timed, see D1), and the per-client limit counted on cache MISSES only.
+    public_cache_seconds: int = 60
+    public_rate_limit: int = 60
+    public_rate_window_s: int = 60
+    # Addresses whose X-Forwarded-For uvicorn honours (the Next proxy only; never "*").
+    # uvicorn reads the same FORWARDED_ALLOW_IPS variable (--forwarded-allow-ips).
+    forwarded_allow_ips: str = "127.0.0.1"
     session_ttl_minutes: int = 60
+    # Password-only (MFA pending) sessions expire quickly.
+    pending_session_ttl_minutes: int = 5
     import_preview_ttl_days: int = 7
     # When false every /api/admin/gis/* route answers 404.
     feature_map: bool = True
+
+    @model_validator(mode="after")
+    def _no_wildcard_proxy(self) -> "Settings":
+        if "*" in (self.forwarded_allow_ips or ""):
+            raise ValueError("forwarded_allow_ips must list the proxy address(es), never '*'")
+        return self
 
     @model_validator(mode="after")
     def _require_secrets(self) -> "Settings":

@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev -H 0.0.0.0 -p 3000",
+    "dev": "node server.mjs",
     "build": "next build",
-    "start": "next start -H 0.0.0.0 -p 3000",
+    "start": "NODE_ENV=production node server.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

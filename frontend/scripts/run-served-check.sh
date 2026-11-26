@@ -6,9 +6,10 @@
 set -u
 HOST="${SENTINEL_BACKEND_HOST:?}"
 echo "127.0.0.1 $HOST" >> /etc/hosts
-node -e "require('http').createServer((q,r)=>{r.setHeader('content-type','application/json');r.end(JSON.stringify({status:'ok'}))}).listen(8999)" &
+node -e "require('http').createServer((q,r)=>{r.setHeader('content-type','application/json');r.end(JSON.stringify({status:'ok',xff:q.headers['x-forwarded-for']??null}))}).listen(8999)" &
 stub=$!
-npx next start -p 3999 >/tmp/next.log 2>&1 &
+# the production entry point (server.mjs = next + X-Forwarded-For handling), as in docker-compose.prod.yml
+PORT=3999 NODE_ENV=production node server.mjs >/tmp/next.log 2>&1 &
 pid=$!
 for i in $(seq 1 40); do
   node -e "fetch('http://localhost:3999/robots.txt').then(()=>process.exit(0)).catch(()=>process.exit(1))" && break

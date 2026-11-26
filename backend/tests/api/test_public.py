@@ -236,8 +236,9 @@ def test_owner_and_contact_never_in_body(pc, db_session):
 
 
 def test_cache_header(pc):
+    # C3.3: default public cache 60 s (was 15 s)
     r = pc.get(URL)
-    assert r.headers["cache-control"] == "public, max-age=15"
+    assert r.headers["cache-control"] == "public, max-age=60"
 
 
 def test_response_cached_in_process(pc, db_session):
@@ -247,10 +248,15 @@ def test_response_cached_in_process(pc, db_session):
     assert get(pc) == a
 
 
-def test_public_endpoint_rate_limited(pc):
-    for _ in range(30):
+def test_public_endpoint_rate_limited(pc, monkeypatch):
+    # C3.2: only cache misses count (cache off here), default 60 per minute per client
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "public_cache_seconds", 0)
+    for _ in range(60):
         assert pc.get(URL).status_code == 200
-    assert pc.get(URL).status_code == 429
+    r = pc.get(URL)
+    assert r.status_code == 429 and int(r.headers["Retry-After"]) >= 1
 
 
 @pytest.mark.parametrize("method", ["post", "put", "patch", "delete"])

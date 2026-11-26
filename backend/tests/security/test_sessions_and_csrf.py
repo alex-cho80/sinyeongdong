@@ -263,23 +263,29 @@ def test_lockout_is_per_account_not_a_global_denial_of_service(sclient, make_use
     assert _login(sclient, other.email).status_code == 200
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "FINDING: lockout key is (email, source IP): an attacker who rotates source IPs gets 5 "
-    "guesses per IP per account, and one IP can spray one password across many accounts "
-    "unthrottled. MFA (TOTP) is the compensating control. See docs/19-security-audit.md."))
 def test_account_lockout_is_independent_of_source_ip(make_user, db_session):
+    """C3.5 (was xfail): a per-ACCOUNT counter (10 failures / 15 min, any IP) on top of
+    the (email, IP) 5 / 15 min limit. Rotating source IPs no longer gives unlimited
+    guesses. Trade-off: an attacker can lock a known account out for the window
+    (victim lockout); MFA + audit + the window bound it (docs/19)."""
     from app.db import get_session
 
     u = make_user("spray@example.com")
     app.dependency_overrides[get_session] = lambda: db_session
     try:
-        for i in range(6):
+        for i in range(ratelimit.LOGIN_ACCOUNT_LIMIT):
             c = TestClient(app, base_url="https://testserver", client=(f"198.51.100.{i + 1}", 4000))
-            _login(c, u.email, f"wrong-{i}")
+            assert _login(c, u.email, f"wrong-{i}").status_code == 401
         c = TestClient(app, base_url="https://testserver", client=("198.51.100.99", 4000))
-        assert _login(c, u.email).status_code == 429
+        r = _login(c, u.email)  # correct password, fresh IP: still refused
+        assert r.status_code == 429 and "retry-after" in r.headers
     finally:
         app.dependency_overrides.clear()
+
+
+def test_account_limit_is_ten_and_ip_limit_stays_five():
+    assert ratelimit.LOGIN_ACCOUNT_LIMIT == 10 and ratelimit.LOGIN_LIMIT == 5
+    assert ratelimit.LOGIN_WINDOW_S == 15 * 60
 
 
 @pytest.mark.xfail(strict=True, reason=(
@@ -319,12 +325,21 @@ def test_password_policy_and_no_password_echo(sclient, make_user, full_login):
 
 
 # ------------------------------------------------------------------ public rate limit
-def test_public_api_rate_limited_per_client_with_429(sclient):
+def test_public_api_rate_limited_per_client_with_429(sclient, monkeypatch):
+    """C3: only cache MISSES count (cache disabled here so every request is a miss)."""
+    from app.config import get_settings
+
+    s = get_settings()
+    monkeypatch.setattr(s, "public_cache_seconds", 0)
+    limit = s.public_rate_limit
+    from app.api.public import reset_public_cache
+
+    reset_public_cache()  # an earlier test may have left a fresh cache entry (hits are free)
     ratelimit.public_limiter.clear()
     try:
-        codes = [sclient.get("/api/public/summary").status_code for _ in range(ratelimit.PUBLIC_LIMIT + 3)]
-        assert codes[:ratelimit.PUBLIC_LIMIT] == [200] * ratelimit.PUBLIC_LIMIT
-        assert codes[ratelimit.PUBLIC_LIMIT:] == [429, 429, 429]
+        codes = [sclient.get("/api/public/summary").status_code for _ in range(limit + 3)]
+        assert codes[:limit] == [200] * limit
+        assert codes[limit:] == [429, 429, 429]
         # another client address is unaffected
         other = TestClient(app, base_url="https://testserver", client=("198.51.100.7", 1))
         assert other.get("/api/public/summary").status_code == 200

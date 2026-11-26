@@ -1,3 +1,10 @@
+# Development stack (+ e2e profile). Production: add docker-compose.prod.yml (see README).
+#
+# Client IP behind the proxy: the browser only talks to the Next server; it appends the real
+# peer address to X-Forwarded-For (frontend/server.mjs) and the backend's uvicorn honours that
+# header ONLY from the Next container's fixed address (FORWARDED_ALLOW_IPS = FRONTEND_IP).
+# Several compose projects on one host (e.g. a scratch project next to the dev stack) need
+# their own APP_SUBNET / FRONTEND_IP / FRONTEND_E2E_IP values.
 services:
   db:
     image: postgis/postgis:16-3.4
@@ -7,6 +14,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
       - dbdata:/var/lib/postgresql/data
+    networks: [app]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -16,6 +24,9 @@ services:
   backend:
     build: ./backend
     env_file: .env
+    environment:
+      APP_ENV: ${APP_ENV:-dev}   # explicit: only "dev"/"test" serve /docs; unset in the app = production
+      FORWARDED_ALLOW_IPS: ${FRONTEND_IP:-10.89.30.10}
     depends_on:
       db:
         condition: service_healthy
@@ -23,10 +34,11 @@ services:
       - ./backend:/app
     ports:
       - "8000:8000"
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    networks: [app]
+    command: sh -c 'exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --proxy-headers --forwarded-allow-ips "$$FORWARDED_ALLOW_IPS"'
 
-  # Next.js dev server. The browser only talks to :3000; /api/* is proxied to the
-  # backend (next.config.ts rewrites), so cookies/CSRF are same-origin and no CORS.
+  # Next.js dev server behind frontend/server.mjs. The browser only talks to :3000; /api/* is
+  # proxied to the backend (next.config.ts rewrites), so cookies/CSRF are same-origin and no CORS.
   frontend:
     build: ./frontend
     environment:
@@ -39,6 +51,9 @@ services:
       - frontend_next:/app/.next
     ports:
       - "${FRONTEND_PORT:-3000}:3000"   # set FRONTEND_PORT if 3000 is taken on the host
+    networks:
+      app:
+        ipv4_address: ${FRONTEND_IP:-10.89.30.10}
 
   # ---- e2e stack (profile "e2e"): own database `${POSTGRES_DB}_e2e`, no published ports ----
   backend-e2e:
@@ -46,16 +61,22 @@ services:
     build: ./backend
     env_file: .env
     environment:
+      APP_ENV: ${APP_ENV:-dev}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}_e2e
       E2E_EMAIL: e2e-admin@example.org
       E2E_PASSWORD: e2e-Throwaway-Passw0rd!
       E2E_TOTP_SECRET: JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP   # test-only; never reused outside the e2e DB
+      FORWARDED_ALLOW_IPS: ${FRONTEND_E2E_IP:-10.89.30.11}
+      # test profile only: the specs read the public summary many times right after edits
+      PUBLIC_CACHE_SECONDS: "2"
+      PUBLIC_RATE_LIMIT: "100000"
     depends_on:
       db:
         condition: service_healthy
     volumes:
       - ./frontend/e2e/seed_e2e.py:/seed/seed_e2e.py:ro
-    command: sh -c "python /seed/seed_e2e.py && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    networks: [app]
+    command: sh -c 'python /seed/seed_e2e.py && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips "$$FORWARDED_ALLOW_IPS"'
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/health')"]
       interval: 3s
@@ -69,6 +90,7 @@ services:
     build: ./backend
     env_file: .env
     environment:
+      APP_ENV: ${APP_ENV:-dev}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}_e2e
       E2E_PASSWORD: e2e-Throwaway-Passw0rd!
       E2E_TOTP_SECRET: JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP
@@ -78,6 +100,7 @@ services:
     volumes:
       - ./frontend/e2e/seed_consents.py:/seed/seed_consents.py:ro
       - ./frontend/e2e/seeder.py:/seed/seeder.py:ro
+    networks: [app]
     command: python /seed/seeder.py
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8001/health')"]
@@ -94,6 +117,9 @@ services:
     depends_on:
       backend-e2e:
         condition: service_healthy
+    networks:
+      app:
+        ipv4_address: ${FRONTEND_E2E_IP:-10.89.30.11}
 
   # Playwright shares frontend-e2e's network namespace so the browser sees
   # http://localhost:3000: Chromium only stores the backend's `Secure` session
@@ -118,6 +144,12 @@ services:
       - ./frontend:/work
       - e2e_node_modules:/work/node_modules
     command: sh -c "npm ci --no-audit --no-fund && npx playwright test"
+
+networks:
+  app:
+    ipam:
+      config:
+        - subnet: ${APP_SUBNET:-10.89.30.0/24}
 
 volumes:
   dbdata:
