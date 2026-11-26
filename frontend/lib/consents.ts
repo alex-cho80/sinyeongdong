@@ -136,7 +136,8 @@ export const shortId = (id: string) => (id.length > 10 ? `${id.slice(0, 8)}…` 
 
 // ---- summary ---------------------------------------------------------------
 export interface ConsentSummary {
-  counts: Record<Intent, number>;
+  /** null = not determined (never rendered as 0) */
+  counts: Record<Intent, number | null>;
   denominator: number | null;
   intentRate: number | null;
   officialRate: number | null;
@@ -152,7 +153,7 @@ const num = (v: unknown): number | null => (typeof v === "number" && Number.isFi
 export function normalizeSummary(raw: Record<string, unknown> | null | undefined): ConsentSummary | null {
   if (!raw) return null;
   const c = (raw.counts_by_intent ?? {}) as Record<string, unknown>;
-  const counts = Object.fromEntries(INTENTS.map((i) => [i, num(c[i]) ?? 0])) as Record<Intent, number>;
+  const counts = Object.fromEntries(INTENTS.map((i) => [i, num(c[i])])) as Record<Intent, number | null>;
   const provisional = raw.provisional !== false;
   return {
     counts,
@@ -294,8 +295,9 @@ export function applyDeltas(summary: ConsentSummary | null | undefined, deltas: 
   if (!summary || deltas.length === 0) return summary;
   const counts = { ...summary.counts };
   for (const d of deltas) {
-    counts[d.from] -= 1;
-    counts[d.to] += 1;
+    // an undetermined count stays undetermined: a delta cannot make it a number
+    if (counts[d.from] !== null) counts[d.from] = counts[d.from]! - 1;
+    if (counts[d.to] !== null) counts[d.to] = counts[d.to]! + 1;
   }
   return { ...summary, counts };
 }

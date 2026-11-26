@@ -72,7 +72,7 @@ export function ConsentSummaryStrip({
               <span>{INTENT_LABEL[i]}</span>
             </div>
             <p className="mt-1 text-2xl font-bold tabular-nums" data-testid={`summary-${i}`}>
-              {summary ? summary.counts[i] : "—"}
+              {summary?.counts[i] ?? "—"}
             </p>
           </li>
         ))}
