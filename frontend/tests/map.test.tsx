@@ -112,9 +112,14 @@ const gl = vi.hoisted(() => {
     setFeatureState(t: { id: string }, s: Record<string, unknown>) {
       this.featureStates.push({ id: t.id, state: s });
     }
+    canvasAttrs: Record<string, string> = {};
     getCanvas() {
-      return { style: {} as Record<string, string> };
+      return { style: {} as Record<string, string>, setAttribute: (k: string, v: string) => (this.canvasAttrs[k] = v) };
     }
+    panBy(o: [number, number]) {
+      this.panned.push(o);
+    }
+    panned: [number, number][] = [];
     resize() {}
     remove() {
       this.removed = true;
@@ -321,7 +326,8 @@ describe("layers", () => {
       [126.969, 37.569],
       [126.974, 37.572],
     ]);
-    expect(m.controls.some((c) => c instanceof gl.NavigationControl)).toBe(true);
+    // T16: no built-in (English) zoom control next to the Korean 확대/축소 buttons
+    expect(m.controls.some((c) => c instanceof gl.NavigationControl)).toBe(false);
     expect(screen.getByRole("application", { name: "정비구역 필지 지도" })).toBeInTheDocument();
   });
 
@@ -390,6 +396,21 @@ describe("legend, controls", () => {
     const n = m.fitBoundsCalls.length;
     await user.click(screen.getByRole("button", { name: "경계로 초기화" }));
     expect(m.fitBoundsCalls.length).toBe(n + 1);
+  });
+
+  it("T16: one tab stop — MapLibre's canvas is not focusable; arrows/+/- work on the labelled map", async () => {
+    setup();
+    await renderMap();
+    const m = await mapReady();
+    expect(m.canvasAttrs.tabindex).toBe("-1");
+    const app = screen.getByRole("application", { name: "정비구역 필지 지도" });
+    expect(app).toHaveAttribute("tabindex", "0");
+    fireEvent.keyDown(app, { key: "ArrowRight" });
+    fireEvent.keyDown(app, { key: "ArrowUp" });
+    fireEvent.keyDown(app, { key: "+" });
+    fireEvent.keyDown(app, { key: "-" });
+    expect(m.panned).toEqual([[80, 0], [0, -80]]);
+    expect(m.zoomed).toEqual(["in", "out"]);
   });
 });
 
@@ -554,8 +575,14 @@ describe("fallback and robustness", () => {
     const table = await screen.findByRole("table", { name: "필지 목록" });
     expect(within(table).getByText("서울 종로구 신영동 3-1")).toBeInTheDocument();
     expect(within(table).getAllByText("혼합 상태").length).toBeGreaterThan(0);
-    await user.click(within(table).getByRole("button", { name: /서울 종로구 신영동 1-1/ }));
+    const rowButton = within(table).getByRole("button", { name: /서울 종로구 신영동 1-1/ });
+    await user.click(rowButton);
     await waitFor(() => expect(s.detailCalls().map((c) => c.url)).toContain(`/api/admin/gis/parcels/${P1}`));
+    // T16: closing the panel returns focus to the element that opened it (this list row)
+    const panel = await screen.findByRole("complementary", { name: "필지 상세" });
+    fireEvent.keyDown(panel, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "필지 상세" })).toBeNull());
+    await waitFor(() => expect(rowButton).toHaveFocus());
   });
 
   it("list toggle shows the same table next to a working map, capped at 200 rows", async () => {

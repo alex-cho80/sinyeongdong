@@ -140,6 +140,9 @@ export function scheduleGisRefresh(qc: QueryClient): void {
     refreshTimer = null;
     void qc.invalidateQueries({ queryKey: gisKeys.parcels });
     void qc.invalidateQueries({ queryKey: gisKeys.status });
+    // every cached parcel detail too (["gis","parcel",pnu]): a panel that unmounted mid-save must
+    // not show the old version/intent from cache when it is opened again
+    void qc.invalidateQueries({ queryKey: ["gis", "parcel"] });
   }, GIS_REFRESH_DELAY_MS);
 }
 

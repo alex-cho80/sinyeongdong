@@ -89,13 +89,13 @@ export function useSeededDatabase(test: { beforeAll: (fn: () => Promise<void>) =
 }
 
 /**
- * The public summary is cached for 15 s and the admin dashboard (the page every login lands on) fetches
- * it, so data seeded by a spec can still be served to the next spec. Call after `seeder("clear")`: waits
- * (polling real values, no fixed sleep) until the summary reflects the emptied database.
+ * The public summary is cached (2 s in the e2e profile: PUBLIC_CACHE_SECONDS) and the admin dashboard
+ * fetches it, so data seeded by a spec can still be served to the next spec for a moment. Call after
+ * `seeder("clear")`: waits (polling real values, no fixed sleep) until the summary shows the empty DB.
  */
 export async function waitForEmptyPublicSummary() {
   const base = process.env.E2E_BASE_URL ?? "http://localhost:3000";
   await expect
-    .poll(async () => ((await (await fetch(`${base}/api/public/summary`)).json()) as { data_source: string }).data_source, { timeout: 30_000, intervals: [1_000, 5_000] }) // the endpoint is rate limited (30/min per IP): poll sparingly
+    .poll(async () => ((await (await fetch(`${base}/api/public/summary`)).json()) as { data_source: string }).data_source, { timeout: 15_000, intervals: [500, 1_000] })
     .toBe("NONE");
 }

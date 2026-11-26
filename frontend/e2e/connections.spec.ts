@@ -51,7 +51,7 @@ test("SUPER_ADMIN adds a MOCK connection, tests, syncs and sees the log and 가�
   await expect(page.getByTestId("conn-ADDRESS")).toContainText("미연결");
 
   // the resident page labels it as test data
-  // (the public summary is cached server-side for up to 15 s, so poll with reloads)
+  // (the public summary is cached server-side (2 s in the e2e profile), so poll with reloads)
   await page.goto("/");
   await expect(async () => {
     await page.reload();

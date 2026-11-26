@@ -132,8 +132,16 @@ function MapWorkspace({ boundaryVersion }: { boundaryVersion: string | null }) {
     });
   }, []);
 
+  // the element that opened the panel (a list row, the search box, the map): focus returns there
+  const opener = useRef<HTMLElement | null>(null);
+  const rememberOpener = () => {
+    const a = document.activeElement;
+    if (a instanceof HTMLElement && a !== document.body && !a.closest("[data-parcel-panel]")) opener.current = a;
+  };
+
   const select = useCallback(
     (f: ParcelFeature, fly: boolean) => {
+      rememberOpener();
       setSelected(f.properties.pnu);
       const center = centerOf(f.geometry);
       if (fly && center) setFocus((cur) => ({ center, n: (cur?.n ?? 0) + 1 }));
@@ -155,8 +163,12 @@ function MapWorkspace({ boundaryVersion }: { boundaryVersion: string | null }) {
 
   const close = useCallback(() => {
     setSelected(null);
-    // focus goes back to the map, or to the list toggle when there is no map
-    if (controlRef.current) controlRef.current.focusMap();
+    // focus goes back to whatever opened the panel (if it is still on the page), else to the map,
+    // else to the list toggle when there is no map
+    const back = opener.current;
+    opener.current = null;
+    if (back && back.isConnected) back.focus();
+    else if (controlRef.current) controlRef.current.focusMap();
     else listButton.current?.focus();
   }, []);
 
@@ -291,7 +303,10 @@ function MapWorkspace({ boundaryVersion }: { boundaryVersion: string | null }) {
                   onSelect={(pnu) => {
                     const f = data.features.find((x) => x.properties.pnu === pnu);
                     if (f) select(f, false);
-                    else setSelected(pnu);
+                    else {
+                      rememberOpener();
+                      setSelected(pnu);
+                    }
                   }}
                   onFail={setFail}
                   controlRef={controlRef}

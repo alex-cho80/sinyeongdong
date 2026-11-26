@@ -22,6 +22,9 @@ describe("scheduleGisRefresh", () => {
     expect(keys.filter((k) => k[1] === "status")).toHaveLength(1);
     expect(keys).toContainEqual([...gisKeys.parcels]);
     expect(keys).toContainEqual([...gisKeys.status]);
+    // T16: the cached parcel details are refreshed as well (prefix of gisKeys.parcel(pnu))
+    expect(keys).toContainEqual(["gis", "parcel"]);
+    expect(gisKeys.parcel("1").slice(0, 2)).toEqual(["gis", "parcel"]);
   });
 
   it("a later settle (after the window) refreshes again", () => {

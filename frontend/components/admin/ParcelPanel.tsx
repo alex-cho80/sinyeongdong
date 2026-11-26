@@ -133,6 +133,7 @@ export function ParcelPanel({ pnu, onClose, onStatus }: Props) {
       ref={asideRef}
       tabIndex={-1}
       role="complementary"
+      data-parcel-panel=""
       aria-label="필지 상세"
       className="fixed inset-x-0 bottom-0 z-30 max-h-[70vh] overflow-y-auto rounded-t-xl border border-border bg-surface p-4 shadow-xl focus:outline-none lg:static lg:z-auto lg:max-h-none lg:w-[24rem] lg:shrink-0 lg:rounded-md lg:shadow-none"
     >

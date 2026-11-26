@@ -26,7 +26,7 @@ describe("AdminNav", () => {
     expect(NAV_ITEMS.every((i) => i.href === "/admin" || i.href.startsWith("/admin/"))).toBe(true);
   });
 
-  it("AdminNav shows 시스템 설정 only for SUPER_ADMIN and hides write-only entries for READ_ONLY", () => {
+  it("AdminNav shows 시스템 설정 only for SUPER_ADMIN; read pages for every role", () => {
     const { rerender } = render(<AdminNav role="SUPER_ADMIN" />);
     expect(screen.getAllByRole("link")).toHaveLength(12);
     expect(screen.getByRole("link", { name: "시스템 설정" })).toBeInTheDocument();
@@ -37,7 +37,10 @@ describe("AdminNav", () => {
 
     rerender(<AdminNav role="READ_ONLY" />);
     expect(screen.queryByRole("link", { name: "시스템 설정" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "데이터 검증" })).not.toBeInTheDocument();
+    // T15C: the validation page is readable by every role, so the entry is shown to every role
+    expect(screen.getByRole("link", { name: "데이터 검증" })).toBeInTheDocument();
+    rerender(<AdminNav role="CONSENT_REVIEWER" />);
+    expect(screen.getByRole("link", { name: "데이터 검증" })).toBeInTheDocument();
     // read screens stay available
     expect(screen.getByRole("link", { name: "종합 대시보드" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "토지 관리" })).toBeInTheDocument();

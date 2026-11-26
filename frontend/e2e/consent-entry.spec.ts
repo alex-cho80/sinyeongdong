@@ -97,7 +97,7 @@ async function seeder(action: "seed" | "clear") {
 test.beforeAll(() => seeder("seed"));
 test.afterAll(async () => {
   await seeder("clear");
-  // /api/public/summary is cached by the backend for ~15 s: wait until it reflects the empty database,
+  // /api/public/summary is cached by the backend (2 s in the e2e profile): wait until it reflects the empty database,
   // otherwise the public empty-state spec could see the seeded data (and skip) depending on timing
   const base = process.env.E2E_BASE_URL ?? "http://localhost:3000";
   await expect

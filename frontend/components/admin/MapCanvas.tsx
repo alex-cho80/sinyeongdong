@@ -9,7 +9,7 @@
  */
 import maplibregl, { type Map as MlMap, type MapGeoJSONFeature, type StyleSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type MutableRefObject } from "react";
 import {
   MIXED_PATTERN_ID,
   PARCEL_STATUSES,
@@ -124,7 +124,10 @@ export default function MapCanvas(props: Props) {
     }
     mapRef.current = map;
     let disposed = false;
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    // a11y: ONE tab stop (the labelled wrapper below); MapLibre's own canvas tab stop is removed and
+    // its built-in zoom control is not added (the page has Korean 확대/축소 buttons already).
+    const canvas = map.getCanvas() as HTMLCanvasElement & { setAttribute?: (k: string, v: string) => void };
+    canvas.setAttribute?.("tabindex", "-1");
 
     const fit = (animate: boolean) => {
       const b = boundsOf(latest.current.boundary.geometry);
@@ -319,6 +322,27 @@ export default function MapCanvas(props: Props) {
     };
   }, [ready, parcels]);
 
+  // keyboard on the single tab stop: arrows pan, +/- zoom (MapLibre's own handler listens on its
+  // canvas, which is no longer focusable)
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const map = mapRef.current as (MlMap & { panBy?: (o: [number, number]) => void }) | null;
+    if (!map) return;
+    const step = 80;
+    const pan: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step],
+    };
+    if (pan[e.key]) {
+      e.preventDefault();
+      map.panBy?.(pan[e.key]!);
+    } else if (e.key === "+" || e.key === "=") {
+      e.preventDefault();
+      map.zoomIn();
+    } else if (e.key === "-") {
+      e.preventDefault();
+      map.zoomOut();
+    }
+  };
+
   return (
     <div className="relative h-full min-h-[420px] w-full">
       <div
@@ -327,6 +351,7 @@ export default function MapCanvas(props: Props) {
         aria-label="정비구역 필지 지도"
         aria-roledescription="지도"
         tabIndex={0}
+        onKeyDown={onKeyDown}
         data-testid="map-canvas"
         data-ready={ready ? "true" : "false"}
         className="h-full min-h-[420px] w-full rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"

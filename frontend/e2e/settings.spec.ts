@@ -17,7 +17,8 @@ const PARCEL_PNU = "9999900000000000001";
 
 type Pub = { official_status: string; target_ratio: number | null; additional_needed: number | null };
 
-/** Public summary, or null while rate limited (30/min per IP, shared with the other specs) — polled again. */
+/** Public summary (the e2e profile sets PUBLIC_CACHE_SECONDS=2 and a high PUBLIC_RATE_LIMIT, so a
+ *  429 is not expected any more; it is still tolerated and simply polled again). */
 async function publicSummary(ctx: BrowserContext): Promise<Pub | null> {
   const res = await ctx.request.get("/api/public/summary");
   if (res.status() === 429) return null;
@@ -63,7 +64,7 @@ test("non-super-admin: settings shows a notice; history has no audit tab", async
 });
 
 test("policy: typed draft, explicit approval, public summary stays 잠정 until assets are verified", async ({ browser }) => {
-  test.setTimeout(240_000); // public summary: 15 s cache + shared per-IP rate limit
+  test.setTimeout(120_000); // includes the district import + a possible wait for a fresh TOTP step
   const ctx = await contextFor(browser, SUPER);
   const page = await ctx.newPage();
   await page.goto("/admin/settings");
@@ -104,7 +105,7 @@ test("policy: typed draft, explicit approval, public summary stays 잠정 until 
   expect(snap.target_reached).toBeNull();
   let prov: Pub | null = null;
   await expect
-    .poll(async () => (prov = await publicSummary(ctx))?.official_status ?? "RATE_LIMITED", { timeout: 90_000, intervals: [5_000] })
+    .poll(async () => (prov = await publicSummary(ctx))?.official_status ?? "RATE_LIMITED", { timeout: 15_000, intervals: [500, 1_000] })
     .toBe("PROVISIONAL");
   expect(prov!.target_ratio).toBeNull();
   expect(prov!.additional_needed).toBeNull();
@@ -139,7 +140,7 @@ test("policy: typed draft, explicit approval, public summary stays 잠정 until 
   expect((await snapshot(ctx)).provisional).toBe(false);
   let official: Pub | null = null;
   await expect
-    .poll(async () => (official = await publicSummary(ctx))?.official_status ?? "RATE_LIMITED", { timeout: 90_000, intervals: [5_000] })
+    .poll(async () => (official = await publicSummary(ctx))?.official_status ?? "RATE_LIMITED", { timeout: 15_000, intervals: [500, 1_000] })
     .toBe("OFFICIAL");
   expect(official!.target_ratio).toBe(0.5);
 
