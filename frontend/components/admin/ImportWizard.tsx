@@ -1,0 +1,364 @@
+"use client";
+
+import { useId, useRef, useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { apiFetch } from "@/lib/api";
+import {
+  CONFLICT_REASONS,
+  MAX_UPLOAD_BYTES,
+  PREVIEW_TTL_DAYS,
+  importErrorMessage,
+  rollbackConflicts,
+  type ImportBatch,
+  type RollbackConflict,
+} from "@/lib/imports";
+import { formatNumber } from "@/lib/public";
+import { hasRole, useSession } from "@/lib/session";
+
+interface Props {
+  /** backend import kind, e.g. "district_parcels" */
+  kind: string;
+  /** shown in headings: what is being imported */
+  label: string;
+  /** canonical column names for the optional header mapping */
+  columns?: string[];
+  /** extra multipart fields, e.g. { district_id } */
+  extraFields?: Record<string, string>;
+  /** called after an approve or rollback changed data, so the caller can refresh */
+  onDone?: () => void;
+}
+
+type Phase = { name: "idle" } | { name: "preview"; batch: ImportBatch } | { name: "approved"; batch: ImportBatch } | { name: "rolled_back"; batch: ImportBatch };
+
+const n = (v: unknown) => formatNumber(typeof v === "number" ? v : 0);
+
+/**
+ * Reusable upload -> preview -> approve / discard -> rollback flow for every import kind.
+ * Only batch summaries are shown; the file content is never logged or kept (only the File handle
+ * lives in state until the preview is created).
+ */
+export function ImportWizard({ kind, label, columns = [], extraFields, onDone }: Props) {
+  const ids = useId();
+  const { user } = useSession();
+  const canUpload = hasRole(user, "SUPER_ADMIN", "ADMIN", "DATA_ENTRY");
+  const canApprove = hasRole(user, "SUPER_ADMIN", "ADMIN");
+
+  const [phase, setPhase] = useState<Phase>({ name: "idle" });
+  const [file, setFile] = useState<File | null>(null);
+  const [mapping, setMapping] = useState<{ header: string; column: string }[]>([]);
+  const [skipErrors, setSkipErrors] = useState(false);
+  const [busy, setBusy] = useState<"upload" | "approve" | "discard" | "rollback" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [conflicts, setConflicts] = useState<{ count: number; items: RollbackConflict[] } | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+
+  const reset = () => {
+    setPhase({ name: "idle" });
+    setFile(null);
+    setMapping([]);
+    setSkipErrors(false);
+    setError(null);
+    setConflicts(null);
+    if (input.current) input.current.value = "";
+  };
+
+  async function upload() {
+    if (!file) return setError("파일을 선택하세요.");
+    if (!/\.(xlsx|csv)$/i.test(file.name)) return setError("엑셀(.xlsx) 또는 CSV(.csv) 파일만 올릴 수 있습니다.");
+    if (file.size > MAX_UPLOAD_BYTES) return setError("파일이 너무 큽니다. 최대 5 MB까지 올릴 수 있습니다.");
+    setError(null);
+    setBusy("upload");
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("kind", kind);
+      for (const [k, v] of Object.entries(extraFields ?? {})) fd.append(k, v);
+      const map = Object.fromEntries(mapping.filter((m) => m.header.trim() && m.column).map((m) => [m.header.trim(), m.column]));
+      if (Object.keys(map).length > 0) fd.append("column_map", JSON.stringify(map));
+      const batch = await apiFetch<ImportBatch>("/api/admin/imports", { method: "POST", body: fd });
+      setSkipErrors(false);
+      setPhase({ name: "preview", batch });
+    } catch (e) {
+      setError(importErrorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function approve(batch: ImportBatch) {
+    setBusy("approve");
+    setError(null);
+    try {
+      const done = await apiFetch<ImportBatch>(`/api/admin/imports/${batch.id}/approve`, { method: "POST", body: { skip_error_rows: skipErrors } });
+      setPhase({ name: "approved", batch: done });
+      toast.success("가져오기를 승인했습니다.");
+      onDone?.();
+    } catch (e) {
+      setError(importErrorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function discard(batch: ImportBatch) {
+    setBusy("discard");
+    setError(null);
+    try {
+      await apiFetch(`/api/admin/imports/${batch.id}/discard`, { method: "POST" });
+      toast.success("미리보기를 폐기했습니다.");
+      reset();
+    } catch (e) {
+      setError(importErrorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function rollback(batch: ImportBatch, force: boolean) {
+    setBusy("rollback");
+    setError(null);
+    try {
+      const done = await apiFetch<ImportBatch & { rollback?: { removed: number; conflict_count: number; forced: boolean } }>(
+        `/api/admin/imports/${batch.id}/rollback`,
+        { method: "POST", body: { force_partial: force } },
+      );
+      setConflicts(null);
+      const summary = { ...(done.summary as NonNullable<ImportBatch["summary"]>), rollback: done.rollback ?? done.summary?.rollback };
+      setPhase({ name: "rolled_back", batch: { ...done, summary } });
+      toast.success("가져오기를 되돌렸습니다.");
+      onDone?.();
+    } catch (e) {
+      const c = rollbackConflicts(e);
+      if (c) setConflicts(c);
+      else {
+        setConflicts(null);
+        setError(importErrorMessage(e));
+      }
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (user && !canUpload) {
+    return <p className="text-sm text-muted-foreground">업로드 권한이 없습니다. 관리자 또는 자료 입력 담당자에게 요청하세요.</p>;
+  }
+
+  const batch = phase.name === "idle" ? null : phase.batch;
+  const s = batch?.summary;
+
+  return (
+    <div className="space-y-4">
+      <p className="text-xs text-muted-foreground">
+        파일은 .xlsx 또는 .csv, 최대 5 MB입니다. 미리보기 데이터는 {PREVIEW_TTL_DAYS}일 후 삭제됩니다. 승인하거나 폐기하기 전까지는 서버에 업로드한 내용(개인정보가 포함될 수 있음)이 보관됩니다.
+      </p>
+
+      {phase.name === "idle" && (
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <Label htmlFor={`${ids}-file`}>파일 선택 (.xlsx 또는 .csv)</Label>
+            <Input
+              id={`${ids}-file`}
+              ref={input}
+              type="file"
+              accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              onChange={(e) => {
+                setFile(e.target.files?.[0] ?? null);
+                setError(null);
+              }}
+            />
+          </div>
+
+          {columns.length > 0 && (
+            <div className="space-y-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setMapping((m) => [...m, { header: "", column: "" }])}>
+                열 이름 매핑 추가
+              </Button>
+              <p className="text-xs text-muted-foreground">파일의 머리글이 시스템 열 이름과 다를 때만 사용하세요.</p>
+              {mapping.map((m, i) => (
+                <div key={i} className="flex flex-wrap items-center gap-2">
+                  <Input
+                    aria-label={`파일의 열 이름 ${i + 1}`}
+                    className="w-48"
+                    value={m.header}
+                    maxLength={100}
+                    onChange={(e) => setMapping((all) => all.map((x, j) => (j === i ? { ...x, header: e.target.value } : x)))}
+                  />
+                  <span aria-hidden="true">→</span>
+                  <select
+                    aria-label={`시스템 열 ${i + 1}`}
+                    value={m.column}
+                    onChange={(e) => setMapping((all) => all.map((x, j) => (j === i ? { ...x, column: e.target.value } : x)))}
+                    className="h-10 rounded-md border border-input bg-surface px-3 text-sm"
+                  >
+                    <option value="">선택</option>
+                    {columns.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  <Button type="button" variant="ghost" size="sm" aria-label={`매핑 ${i + 1} 삭제`} onClick={() => setMapping((all) => all.filter((_, j) => j !== i))}>
+                    삭제
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <Button type="button" onClick={upload} disabled={busy !== null}>
+            {busy === "upload" ? "올리는 중…" : "미리보기 만들기"}
+          </Button>
+        </div>
+      )}
+
+      {error && (
+        <p role="alert" className="text-sm font-medium text-danger">
+          {error}
+        </p>
+      )}
+
+      {batch && s && phase.name === "preview" && (
+        <div className="space-y-3">
+          <h4 className="text-sm font-semibold">{label} 미리보기: {batch.filename}</h4>
+          <ul data-testid="import-summary" className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+            {[
+              ["전체 행", s.rows],
+              ["유효", s.valid],
+              ["오류 행", s.error_rows],
+              ["중복", s.duplicates],
+              ["충돌", s.conflicts],
+            ].map(([k, v]) => (
+              <li key={String(k)} className="rounded-md border border-border bg-surface px-3 py-2 text-sm">
+                {k} <strong className="tabular-nums">{n(v)}</strong>
+              </li>
+            ))}
+          </ul>
+          {s.ignored_columns && s.ignored_columns.length > 0 && (
+            <p className="text-xs text-muted-foreground">무시된 열: {s.ignored_columns.join(", ")}</p>
+          )}
+
+          {s.errors.length > 0 && (
+            <div className="space-y-1">
+              <p className="text-sm font-medium">
+                오류 목록 (처음 {s.errors.length}건){s.errors_truncated ? " — 전체는 오류 CSV로 받으세요" : ""}
+              </p>
+              <div className="max-h-72 overflow-auto rounded-md border border-border">
+                <table aria-label="오류 목록" className="w-full text-left text-sm">
+                  <thead className="sticky top-0 bg-muted text-xs">
+                    <tr>
+                      <th scope="col" className="px-2 py-1.5">행</th>
+                      <th scope="col" className="px-2 py-1.5">항목</th>
+                      <th scope="col" className="px-2 py-1.5">내용</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {s.errors.map((e, i) => (
+                      <tr key={i} className="border-t border-border bg-consent-disagree-soft/40">
+                        <td className="px-2 py-1 tabular-nums">{e.row}</td>
+                        <td className="px-2 py-1">{e.field}</td>
+                        <td className="px-2 py-1">{e.message}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+          {s.error_rows > 0 && (
+            <a href={`/api/admin/imports/${batch.id}/errors.csv`} download className="inline-block text-sm font-medium text-primary underline-offset-4 hover:underline">
+              오류 CSV 받기
+            </a>
+          )}
+
+          {canApprove ? (
+            <div className="space-y-2">
+              {s.error_rows > 0 && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={skipErrors} onChange={(e) => setSkipErrors(e.target.checked)} className="h-4 w-4" />
+                  오류 행 제외하고 승인
+                </label>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" disabled={busy !== null || (s.error_rows > 0 && !skipErrors)} onClick={() => approve(batch)}>
+                  승인
+                </Button>
+                <Button type="button" variant="outline" disabled={busy !== null} onClick={() => discard(batch)}>
+                  폐기
+                </Button>
+              </div>
+              {s.error_rows > 0 && !skipErrors && <p className="text-xs text-muted-foreground">오류 행이 있어 승인할 수 없습니다. 파일을 고쳐 다시 올리거나 '오류 행 제외하고 승인'을 선택하세요.</p>}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">관리자만 승인할 수 있습니다. 관리자가 미리보기를 승인하거나, 아래에서 폐기할 수 있습니다.</p>
+              <Button type="button" variant="outline" disabled={busy !== null} onClick={() => discard(batch)}>
+                폐기
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {phase.name === "approved" && s && (
+        <div className="space-y-3">
+          <div data-testid="import-result" role="status" aria-live="polite" className="rounded-md border border-consent-agree bg-consent-agree-soft px-3 py-2 text-sm text-consent-agree-text">
+            승인되었습니다. 적용 {n(s.applied?.applied)} · 중복 건너뜀 {n(s.applied?.skipped_duplicates)} · 오류 행 건너뜀 {n(s.applied?.skipped_error_rows)}
+            {typeof s.applied?.created_parcel_stubs === "number" && ` · 새 필지 등록 ${n(s.applied.created_parcel_stubs)}`}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {canApprove && (
+              <Button type="button" variant="outline" disabled={busy !== null} onClick={() => rollback(phase.batch, false)}>
+                되돌리기
+              </Button>
+            )}
+            <Button type="button" variant="ghost" onClick={reset}>
+              새 파일 올리기
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {phase.name === "rolled_back" && (
+        <div className="space-y-3">
+          <div data-testid="import-result" role="status" aria-live="polite" className="rounded-md border border-border bg-muted px-3 py-2 text-sm">
+            되돌렸습니다. 제거 {n(s?.rollback?.removed)}건
+            {s?.rollback?.forced ? ` · 충돌 ${n(s.rollback.conflict_count)}건은 그대로 남겼습니다` : ""}
+          </div>
+          <Button type="button" variant="ghost" onClick={reset}>
+            새 파일 올리기
+          </Button>
+        </div>
+      )}
+
+      <Dialog open={conflicts !== null} onOpenChange={(o) => !o && setConflicts(null)}>
+        <DialogContent role="alertdialog" className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>되돌리기 충돌 {conflicts ? n(conflicts.count) : 0}건</DialogTitle>
+            <DialogDescription>
+              가져온 뒤 바뀌었거나 다른 데이터가 쓰고 있는 항목이 {conflicts ? n(conflicts.count) : 0}건 있어 그대로 되돌릴 수 없습니다. 이 항목들은 남기고 나머지만 되돌릴 수 있습니다.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-60 space-y-1 overflow-auto text-sm">
+            {conflicts?.items.map((c, i) => (
+              <li key={i} className="rounded border border-border px-2 py-1">
+                {c.pnu ?? c.register_id ?? c.id} · {CONFLICT_REASONS[c.reason] ?? "확인이 필요한 항목"}
+              </li>
+            ))}
+          </ul>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" autoFocus onClick={() => setConflicts(null)}>
+              취소
+            </Button>
+            <Button type="button" variant="destructive" disabled={busy !== null} onClick={() => phase.name === "approved" && rollback(phase.batch, true)}>
+              충돌 항목은 남기고 되돌리기
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
