@@ -1,0 +1,362 @@
+"""Data-quality checks shared by the provisional rule, the data_gaps export and
+the 데이터 검증 screen. One definition per gap, so the three never disagree.
+
+Provisional rule v0 (needs 행정기관 확인) — "소유권 미확인" is the sum of:
+- Ownership rows with ``verified = False``;
+- Parcels with no LAND ownership;
+- Buildings WITHOUT any units that have no BUILDING ownership;
+- Building units that have no UNIT ownership.
+A building that has units is judged by its units only, so it is never counted
+twice. Any non-zero total keeps the official rate 잠정.
+
+Nothing here selects owner contact.
+"""
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from sqlalchemy import String, case, cast, exists, func, select
+from sqlalchemy.orm import Session
+
+from app.models import (
+    AssetType,
+    BatchStatus,
+    Building,
+    BuildingUnit,
+    DistrictBoundary,
+    DistrictParcel,
+    HousingType,
+    ImportBatch,
+    Owner,
+    Ownership,
+    Parcel,
+    Source,
+)
+
+
+# ---- shared conditions ------------------------------------------------------------
+def parcel_has_land_ownership():
+    return exists().where(
+        (Ownership.asset_type == AssetType.LAND) & (Ownership.asset_id == Parcel.id)
+    )
+
+
+def building_has_units():
+    return exists().where(BuildingUnit.building_id == Building.id)
+
+
+def building_has_ownership():
+    return exists().where(
+        (Ownership.asset_type == AssetType.BUILDING) & (Ownership.asset_id == Building.id)
+    )
+
+
+def unit_has_ownership():
+    return exists().where(
+        (Ownership.asset_type == AssetType.UNIT) & (Ownership.asset_id == BuildingUnit.id)
+    )
+
+
+def orphan_parcels_where():
+    return ~parcel_has_land_ownership()
+
+
+def buildings_without_ownership_where():
+    """Only buildings without units: a building with units is judged by its units."""
+    return ~building_has_units() & ~building_has_ownership()
+
+
+def units_without_ownership_where():
+    return ~unit_has_ownership()
+
+
+def _count(db: Session, model, *where) -> int:
+    stmt = select(func.count()).select_from(model)
+    for w in where:
+        stmt = stmt.where(w)
+    return int(db.scalar(stmt) or 0)
+
+
+BLOCKER_KEYS = (
+    "unverified_ownerships",
+    "parcels_without_ownership",
+    "buildings_without_ownership",
+    "units_without_ownership",
+)
+
+
+def unverified_breakdown(db: Session) -> dict[str, int]:
+    """Counts behind the provisional rule v0 (see module docstring)."""
+    return {
+        "unverified_ownerships": _count(db, Ownership, Ownership.verified.is_(False)),
+        "parcels_without_ownership": _count(db, Parcel, orphan_parcels_where()),
+        "buildings_without_ownership": _count(db, Building, buildings_without_ownership_where()),
+        "units_without_ownership": _count(db, BuildingUnit, units_without_ownership_where()),
+    }
+
+
+# ---- labels -------------------------------------------------------------------------
+def building_label(name: str | None, register_id: str) -> str:
+    return f"{name} ({register_id})" if name else register_id
+
+
+def unit_suffix(dong: str | None, ho: str | None) -> str:
+    parts = [f"{dong}동" if dong else None, f"{ho}호" if ho else None]
+    return " ".join(p for p in parts if p)
+
+
+def asset_labels(db: Session, refs: set[tuple[str, uuid.UUID]]) -> dict[tuple[str, uuid.UUID], str]:
+    """(asset_type, id) -> human label; missing (deleted) assets are absent."""
+    by_type: dict[str, set[uuid.UUID]] = {}
+    for t, i in refs:
+        by_type.setdefault(t, set()).add(i)
+    out: dict[tuple[str, uuid.UUID], str] = {}
+    if ids := by_type.get("LAND"):
+        for i, pnu, addr in db.execute(select(Parcel.id, Parcel.pnu, Parcel.address).where(Parcel.id.in_(ids))):
+            out[("LAND", i)] = f"{pnu} · {addr}" if addr else pnu
+    if ids := by_type.get("BUILDING"):
+        for i, name, reg in db.execute(
+            select(Building.id, Building.name, Building.register_id).where(Building.id.in_(ids))
+        ):
+            out[("BUILDING", i)] = building_label(name, reg)
+    if ids := by_type.get("UNIT"):
+        rows = db.execute(
+            select(BuildingUnit.id, BuildingUnit.dong, BuildingUnit.ho, Building.name, Building.register_id)
+            .join(Building, Building.id == BuildingUnit.building_id)
+            .where(BuildingUnit.id.in_(ids))
+        )
+        for i, dong, ho, name, reg in rows:
+            suffix = unit_suffix(dong, ho)
+            out[("UNIT", i)] = f"{building_label(name, reg)} {suffix}".strip()
+    return out
+
+
+# ---- validation checks --------------------------------------------------------------
+@dataclass(frozen=True)
+class Check:
+    key: str
+    label_ko: str
+    severity: str  # blocker | warning | info
+    description_ko: str
+    # (db) -> select statement of rows, or None when the check does not apply yet
+    query: Callable[[Session], object | None]
+    render: Callable[[Session, list], list[dict]]
+
+
+def _has_boundary(db: Session) -> bool:
+    return bool(db.scalar(select(exists().where(DistrictBoundary.id.is_not(None)))))
+
+
+def _has_official_list(db: Session) -> bool:
+    return bool(db.scalar(select(exists().where(DistrictParcel.id.is_not(None)))))
+
+
+def _in_official_list():
+    return exists().where(DistrictParcel.parcel_id == Parcel.id)
+
+
+_PARCEL_COLS = (Parcel.id, Parcel.pnu, Parcel.address, Parcel.source)
+
+
+def _parcel_rows(_db, rows) -> list[dict]:
+    return [{"parcel_id": str(i), "pnu": pnu, "address": addr, "source": Source(src).value}
+            for i, pnu, addr, src in rows]
+
+
+_BUILDING_COLS = (
+    Building.id, Building.register_id, Building.name, Building.housing_type,
+    Building.housing_type_suggested, Building.housing_type_warnings,
+)
+
+
+def _building_rows(_db, rows) -> list[dict]:
+    return [
+        {"building_id": str(i), "register_id": reg, "name": name,
+         "housing_type": HousingType(ht).value, "suggested_type": sug,
+         "warnings": list(w) if isinstance(w, list) else []}
+        for i, reg, name, ht, sug, w in rows
+    ]
+
+
+_OWNER_COLS = (Owner.id, Owner.display_name, Owner.kind)
+
+
+def _owner_rows(_db, rows) -> list[dict]:
+    return [{"owner_id": str(i), "display_name": n, "kind": getattr(k, "value", k)} for i, n, k in rows]
+
+
+def _q_unverified(_db):
+    return (
+        select(Ownership.id, Ownership.owner_id, Owner.display_name, Ownership.asset_type,
+               Ownership.asset_id, Ownership.share_num, Ownership.share_den)
+        .join(Owner, Owner.id == Ownership.owner_id)
+        .where(Ownership.verified.is_(False))
+        .order_by(Ownership.created_at, Ownership.id)
+    )
+
+
+def _r_unverified(db, rows) -> list[dict]:
+    labels = asset_labels(db, {(AssetType(t).value, a) for _, _, _, t, a, _, _ in rows})
+    out = []
+    for oid, owner_id, name, t, a, num, den in rows:
+        t = AssetType(t).value
+        out.append({
+            "ownership_id": str(oid), "owner_id": str(owner_id), "owner_display_name": name,
+            "asset_type": t, "asset_id": str(a), "asset_label": labels.get((t, a)),
+            "share": f"{num}/{den}",
+        })
+    return out
+
+
+def _q_units(_db):
+    return (
+        select(BuildingUnit.id, BuildingUnit.building_id, BuildingUnit.dong, BuildingUnit.ho,
+               Building.name, Building.register_id)
+        .join(Building, Building.id == BuildingUnit.building_id)
+        .where(units_without_ownership_where())
+        .order_by(Building.register_id, BuildingUnit.dong, BuildingUnit.ho, BuildingUnit.id)
+    )
+
+
+def _r_units(_db, rows) -> list[dict]:
+    return [{"unit_id": str(i), "building_id": str(b), "dong": d, "ho": h,
+             "building_label": building_label(n, r)} for i, b, d, h, n, r in rows]
+
+
+def _warnings_nonempty():
+    w = Building.housing_type_warnings
+    return case((func.jsonb_typeof(w) == "array", func.jsonb_array_length(w)), else_=0) > 0
+
+
+def _q_same_name(_db):
+    return (
+        select(Owner.display_name, func.count(Owner.id),
+               func.array_agg(cast(Owner.id, String)))
+        .group_by(Owner.display_name)
+        .having(func.count(Owner.id) > 1)
+        .order_by(Owner.display_name)
+    )
+
+
+def _r_same_name(_db, rows) -> list[dict]:
+    return [{"display_name": n, "owner_count": int(c), "owner_ids": sorted(ids)} for n, c, ids in rows]
+
+
+def _q_batches(_db):
+    return (
+        select(ImportBatch.id, ImportBatch.kind, ImportBatch.filename, ImportBatch.created_at)
+        .where(ImportBatch.status == BatchStatus.PREVIEW)
+        .order_by(ImportBatch.created_at.desc(), ImportBatch.id)
+    )
+
+
+def _r_batches(_db, rows) -> list[dict]:
+    return [{"batch_id": str(i), "kind": k, "filename": f, "created_at": c.isoformat() if c else None}
+            for i, k, f, c in rows]
+
+
+def _parcels(*where, order=Parcel.pnu):
+    stmt = select(*_PARCEL_COLS)
+    for w in where:
+        stmt = stmt.where(w)
+    return stmt.order_by(order, Parcel.id)
+
+
+def _buildings(*where):
+    stmt = select(*_BUILDING_COLS)
+    for w in where:
+        stmt = stmt.where(w)
+    return stmt.order_by(Building.register_id, Building.id)
+
+
+def _owners(*where):
+    stmt = select(*_OWNER_COLS)
+    for w in where:
+        stmt = stmt.where(w)
+    return stmt.order_by(Owner.display_name, Owner.id)
+
+
+_owner_has_ownership = exists().where(Ownership.owner_id == Owner.id)
+_not_fetched = (
+    Parcel.source.not_in([Source.API, Source.MOCK])
+    & (Parcel.jimok.is_(None) | Parcel.area_m2.is_(None))
+)
+
+CHECKS: dict[str, Check] = {c.key: c for c in (
+    Check("unverified_ownerships", "소유권 미확인(검증 안 됨)", "blocker",
+          "검증되지 않은 소유 정보입니다. 등기·대장으로 확인한 뒤 '검증됨'으로 바꾸세요.",
+          _q_unverified, _r_unverified),
+    Check("parcels_without_ownership", "소유자 없는 토지", "blocker",
+          "토지 소유 정보가 하나도 없는 필지입니다.",
+          lambda _db: _parcels(orphan_parcels_where()), _parcel_rows),
+    Check("buildings_without_ownership", "소유자 없는 건축물(전유부 없음)", "blocker",
+          "전유부가 없는 건축물인데 건물 소유 정보가 없습니다. 전유부가 있는 건축물은 전유부 기준으로 봅니다.",
+          lambda _db: _buildings(buildings_without_ownership_where()), _building_rows),
+    Check("units_without_ownership", "소유자 없는 전유부", "blocker",
+          "전유부(세대) 소유 정보가 없습니다.",
+          _q_units, _r_units),
+    Check("unclassified_buildings", "주택 유형 미분류", "warning",
+          "주택 유형이 확정되지 않은 건축물입니다.",
+          lambda _db: _buildings(Building.housing_type == HousingType.UNCLASSIFIED), _building_rows),
+    Check("suggestion_differs_from_confirmed", "제안 유형과 확정 유형 불일치", "warning",
+          "자동 제안된 유형과 확정된 유형이 다릅니다. 확정 근거를 다시 확인하세요.",
+          lambda _db: _buildings(
+              Building.housing_type != HousingType.UNCLASSIFIED,
+              Building.housing_type_suggested.is_not(None),
+              Building.housing_type_suggested != cast(Building.housing_type, String),
+          ), _building_rows),
+    Check("housing_type_warnings", "주택 유형 경고", "warning",
+          "유형 판정 중 경고가 기록된 건축물입니다.",
+          lambda _db: _buildings(_warnings_nonempty()), _building_rows),
+    Check("owners_whereabouts_unknown", "소재불명 소유자", "warning",
+          "소재불명으로 표시된 소유자입니다. 산정에서 제외되므로 근거를 확인하세요.",
+          lambda _db: _owners(Owner.whereabouts_unknown.is_(True)), _owner_rows),
+    Check("owners_without_ownerships", "소유 정보 없는 소유자", "info",
+          "소유 정보가 없어 동의 대상에 포함되지 않는 소유자입니다.",
+          lambda _db: _owners(~_owner_has_ownership), _owner_rows),
+    Check("same_name_owners", "이름이 같은 소유자", "info",
+          "이름이 같지만 서로 다른 소유자로 등록되어 있습니다. 자동으로 합치지 않습니다. 같은 사람인지 확인만 하세요.",
+          _q_same_name, _r_same_name),
+    Check("parcels_without_geometry", "도형 없는 필지", "warning",
+          "정비구역 경계가 있지만 필지 도형이 없습니다. 지도에 표시되지 않습니다.",
+          lambda db: _parcels(Parcel.geom.is_(None)) if _has_boundary(db) else None, _parcel_rows),
+    Check("parcels_outside_official_list", "편입 목록 밖 필지", "warning",
+          "공식 편입 필지 목록에 없는 필지입니다.",
+          lambda db: _parcels(~_in_official_list()) if _has_official_list(db) else None, _parcel_rows),
+    Check("official_parcels_not_fetched", "공공데이터 미조회 편입 필지", "warning",
+          "편입 필지 목록에 있으나 공공데이터(토지대장)로 조회된 지목·면적이 없습니다.",
+          lambda db: _parcels(_in_official_list(), _not_fetched) if _has_official_list(db) else None,
+          _parcel_rows),
+    Check("import_batches_preview_pending", "승인 대기 중인 가져오기", "info",
+          "미리보기만 하고 승인 또는 폐기하지 않은 가져오기입니다.",
+          _q_batches, _r_batches),
+)}
+
+
+def _total(db: Session, stmt) -> int:
+    return int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+
+
+def summary(db: Session) -> list[dict]:
+    out = []
+    for c in CHECKS.values():
+        stmt = c.query(db)
+        out.append({
+            "check": c.key, "label_ko": c.label_ko, "severity": c.severity,
+            "description_ko": c.description_ko,
+            "available": stmt is not None,
+            "count": None if stmt is None else _total(db, stmt),
+        })
+    return out
+
+
+def list_rows(db: Session, key: str, page: int, page_size: int) -> dict:
+    c = CHECKS[key]
+    stmt = c.query(db)
+    if stmt is None:
+        return {"check": key, "available": False, "items": [], "total": None}
+    total = _total(db, stmt)
+    rows = db.execute(stmt.limit(page_size).offset((page - 1) * page_size)).all()
+    return {"check": key, "available": True, "items": c.render(db, rows), "total": total}

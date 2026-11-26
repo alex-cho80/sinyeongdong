@@ -141,6 +141,23 @@ def test_data_gaps_content(sclient, login_as, data):
     assert ("PARCEL_WITHOUT_OWNERSHIP", "2" * 19) in kinds
     assert ("BUILDING_UNCLASSIFIED", "B-1") in kinds
     assert ("PARCEL_WITHOUT_OWNERSHIP", "1" * 19) not in kinds
+    # provisional rule v0: b1 has no units and no BUILDING ownership
+    assert ("BUILDING_WITHOUT_OWNERSHIP", "B-1") in kinds
+
+
+def test_data_gaps_lists_units_without_ownership(sclient, login_as, data, db_session):
+    from app.models import BuildingUnit
+
+    _p1, _p2, b1, _o = data
+    db_session.add(BuildingUnit(building_id=b1.id, dong="1", ho="101"))
+    db_session.flush()
+    login_as()
+    r = sclient.get(f"{E}/data_gaps?format=csv")
+    kinds = {(row.split(",")[0], row.split(",")[2])
+             for row in r.content.decode("utf-8-sig").strip().splitlines()[1:]}
+    assert ("UNIT_WITHOUT_OWNERSHIP", "B-1/1/101") in kinds
+    # a building with units is judged by its units only (no double count)
+    assert ("BUILDING_WITHOUT_OWNERSHIP", "B-1") not in kinds
 
 
 def test_calculation_report(sclient, login_as, data):

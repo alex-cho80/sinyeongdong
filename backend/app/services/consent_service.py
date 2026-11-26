@@ -15,7 +15,7 @@ import uuid
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from fractions import Fraction
 
-from sqlalchemy import exists, func, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -33,10 +33,10 @@ from app.models import (
     ConsentRecord,
     Owner,
     Ownership,
-    Parcel,
     VoterUnitRow,
 )
 from app.schemas.consent import ConsentPatch
+from app.services import data_checks
 
 KST = timezone(timedelta(hours=9))  # Korea has no DST
 
@@ -271,18 +271,21 @@ def consent_input(rec: ConsentRecord) -> ConsentInput:
     )
 
 
-def unverified_asset_count(db: Session) -> int:
-    """Unverified Ownership rows + Parcels with no LAND ownership at all."""
-    unverified = db.scalar(
-        select(func.count()).select_from(Ownership).where(Ownership.verified.is_(False))
-    ) or 0
-    has_land = exists().where(
-        (Ownership.asset_type == AssetType.LAND) & (Ownership.asset_id == Parcel.id)
-    )
-    orphan_parcels = db.scalar(
-        select(func.count()).select_from(Parcel).where(~has_land)
-    ) or 0
-    return int(unverified) + int(orphan_parcels)
+def unverified_breakdown(db: Session) -> dict[str, int]:
+    """Per-kind counts of the provisional rule v0 (see ``data_checks``)."""
+    return data_checks.unverified_breakdown(db)
+
+
+def unverified_asset_count(db: Session, breakdown: dict[str, int] | None = None) -> int:
+    """소유권 미확인 total — provisional rule v0, needs 행정기관 확인.
+
+    Sum of: unverified Ownership rows; Parcels with no LAND ownership;
+    buildings WITHOUT units that have no BUILDING ownership; building units
+    with no UNIT ownership. A building with units is judged by its units only
+    (never counted twice). Any non-zero value keeps the rate provisional.
+    """
+    bd = breakdown if breakdown is not None else unverified_breakdown(db)
+    return int(sum(bd[k] for k in data_checks.BLOCKER_KEYS))
 
 
 # ---- recalculation ----------------------------------------------------------
@@ -309,7 +312,8 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
         .order_by(ConsentRecord.voter_id)
     ).all() if unit_ids else []
     consents = [consent_input(r) for r in recs]
-    unverified = unverified_asset_count(db)
+    breakdown = unverified_breakdown(db)
+    unverified = unverified_asset_count(db, breakdown)
     res: RateResult = compute_rates(units, consents, policy, unverified)
 
     intents = {c.voter_id: c.intent for c in consents}
@@ -341,6 +345,8 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
         # A provisional count must never read as "achieved".
         "target_reached": None if provisional else res.target_reached,
         "additional_needed": None if provisional else res.additional_needed,
+        # what keeps the rate 잠정 (provisional rule v0): counts per gap kind
+        "unverified_breakdown": breakdown,
         "data_source": {
             "unverified_asset_count": unverified,
             "voter_units": len(units),
@@ -391,7 +397,7 @@ SUMMARY_KEYS = (
     "as_of", "policy_version", "provisional", "reasons", "denominator",
     "counts_by_intent", "intent_agree", "intent_rate", "intent_rate_float",
     "official_agree", "official_rate", "official_rate_float",
-    "target_reached", "additional_needed",
+    "target_reached", "additional_needed", "unverified_breakdown",
 )
 
 
@@ -466,7 +472,8 @@ def set_consent(
             # version_id_col: UPDATE ... WHERE version = :loaded (compare-and-set).
             db.flush()
             after = record_state(rec)
-            _history(db, voter_id, before, after, actor_id)
+            history_after = {**after, "verification_reset": True} if verification_reset else after
+            _history(db, voter_id, before, history_after, actor_id)
             write_audit(
                 db, actor_id, "consent.update", f"consent:{voter_id}",
                 {"fields": sorted(changes), "intent_before": before["intent"],

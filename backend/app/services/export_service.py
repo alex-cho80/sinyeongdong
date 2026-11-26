@@ -19,7 +19,7 @@ from typing import IO
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
-from sqlalchemy import exists, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
 from app.models import (
@@ -34,6 +34,7 @@ from app.models import (
 )
 from app.models.assets import HousingType
 from app.services import consent_service as svc
+from app.services import data_checks
 
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 CHUNK = 1000
@@ -175,10 +176,18 @@ def _data_gaps(db: Session) -> Report:
         .where(Ownership.verified.is_(False))
         .order_by(Ownership.created_at, Ownership.id)
     )
-    has_land = exists().where(
-        (Ownership.asset_type == AssetType.LAND) & (Ownership.asset_id == Parcel.id)
+    orphan = select(Parcel.pnu).where(data_checks.orphan_parcels_where()).order_by(Parcel.pnu)
+    lonely = (
+        select(Building.register_id)
+        .where(data_checks.buildings_without_ownership_where())
+        .order_by(Building.register_id)
     )
-    orphan = select(Parcel.pnu).where(~has_land).order_by(Parcel.pnu)
+    units = (
+        select(Building.register_id, BuildingUnit.dong, BuildingUnit.ho)
+        .join(Building, Building.id == BuildingUnit.building_id)
+        .where(data_checks.units_without_ownership_where())
+        .order_by(Building.register_id, BuildingUnit.dong, BuildingUnit.ho, BuildingUnit.id)
+    )
     unclassified = (
         select(Building.register_id)
         .where(Building.housing_type == HousingType.UNCLASSIFIED)
@@ -194,6 +203,10 @@ def _data_gaps(db: Session) -> Report:
             yield ["UNVERIFIED_OWNERSHIP", at.value, key, f"share {num}/{den}"]
         for (pnu,) in _stream(db, orphan):
             yield ["PARCEL_WITHOUT_OWNERSHIP", "LAND", pnu, "no ownership recorded"]
+        for (reg,) in _stream(db, lonely):
+            yield ["BUILDING_WITHOUT_OWNERSHIP", "BUILDING", reg, "no units and no building ownership"]
+        for reg, dong, ho in _stream(db, units):
+            yield ["UNIT_WITHOUT_OWNERSHIP", "UNIT", f"{reg}/{dong or ''}/{ho or ''}", "no ownership recorded"]
         for (reg,) in _stream(db, unclassified):
             yield ["BUILDING_UNCLASSIFIED", "BUILDING", reg, "housing type not classified"]
 
