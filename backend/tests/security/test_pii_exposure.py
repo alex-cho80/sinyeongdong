@@ -382,8 +382,12 @@ def test_no_rrn_in_frontend_sources():
 def test_no_rrn_values_stored_anywhere(db_session, world):
     """No 13-digit resident-number-shaped value in any table of the seeded database."""
     rrn_value = re.compile(r"(?<!\d)\d{6}-?[1-4]\d{6}(?!\d)")
+    # Hex digests/tokens (sessions.token_hash, input hashes: >= 32 hex chars) contain
+    # random digit runs that match the pattern by chance (~4% per sha256): strip them.
+    hexes = re.compile(r"[0-9a-f]{32,}")
     bad = sorted({t for t, row in _all_rows(db_session)
-                  if t != "spatial_ref_sys" and rrn_value.search(re.sub(r"\d{14,}", "", row))})
+                  if t != "spatial_ref_sys"
+                  and rrn_value.search(re.sub(r"\d{14,}", "", hexes.sub("", row)))})
     assert not bad, bad
 
 

@@ -17,7 +17,7 @@ from app.db import get_session
 from app.models import Building, BuildingParcel, HousingType, Parcel, User
 from app.schemas.admin import Page
 from app.security.rbac import Role, require_role
-from app.services.consent_service import recalculate
+from app.services import hooks
 
 router = APIRouter(prefix="/api/admin", tags=["admin-housing"])
 
@@ -133,7 +133,7 @@ def confirm_housing_type(
                 "note_length": len(note),
             },
         )
-        recalculate(db)
+        hooks.after_data_change(db)
         db.commit()
     except Exception:
         db.rollback()

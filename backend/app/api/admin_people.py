@@ -168,7 +168,7 @@ def create_owner(
         db, actor.id, "owner.create", f"owner:{owner.id}",
         {"kind": owner.kind.value, "pii_set": body.contact is not None},
     )
-    hooks.after_ownership_change(db)
+    hooks.after_data_change(db)
     db.commit()
     return _json(_owner_payload(owner, actor), 201)
 
@@ -197,7 +197,7 @@ def update_owner(
     db.flush()
     fields = sorted(changes) + (["pii"] if contact_given else [])
     write_audit(db, actor.id, "owner.update", f"owner:{owner.id}", {"fields": fields})
-    hooks.after_ownership_change(db)
+    hooks.after_data_change(db)
     db.commit()
     return _json(_owner_payload(owner, actor))
 
@@ -261,7 +261,7 @@ def create_ownership(
         {"owner_id": str(body.owner_id), "asset_type": body.asset_type.value,
          "asset_id": str(body.asset_id)},
     )
-    hooks.after_ownership_change(db)
+    hooks.after_data_change(db)
     db.commit()
     return ownership
 
@@ -292,7 +292,7 @@ def update_ownership(
     db.flush()
     _history(db, actor, o.id, before, _snapshot(o))
     write_audit(db, actor.id, "ownership.update", f"ownership:{o.id}", {"fields": sorted(changes)})
-    hooks.after_ownership_change(db)
+    hooks.after_data_change(db)
     db.commit()
     return o
 
@@ -308,6 +308,6 @@ def delete_ownership(
     db.flush()
     _history(db, actor, oid, before, None)
     write_audit(db, actor.id, "ownership.delete", f"ownership:{oid}", {})
-    hooks.after_ownership_change(db)
+    hooks.after_data_change(db)
     db.commit()
     return Response(status_code=204)

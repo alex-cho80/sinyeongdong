@@ -21,6 +21,7 @@ from app.models import DistrictBoundary, Parcel, User
 from app.schemas.admin import Strict
 from app.security.rbac import Role, require_role
 from app.services import gis_service as gis
+from app.services import hooks
 
 MAX_LIMIT = 20_000
 
@@ -139,6 +140,7 @@ async def import_parcel_polygons(
         try:
             out = gis.import_parcel_geometries(
                 db, body.geojson, body.declared_epsg, body.skip_invalid, actor_id=actor.id)
+            hooks.after_data_change(db)  # geometry only today; keeps every write uniform
             db.commit()
             return out
         except BaseException:
@@ -174,6 +176,7 @@ def identify(
         }
         if body.apply_areas:
             out["areas_applied"] = gis.apply_areas(db, d.id, overlaps, actor.id)
+            hooks.after_data_change(db)
             db.commit()
         return out
     except gis.GisError as e:

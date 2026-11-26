@@ -142,7 +142,7 @@ def test_hook_called_on_ownership_and_owner_mutations(sclient, login_as, assets,
     from app.services import hooks
 
     calls = []
-    monkeypatch.setattr(hooks, "after_ownership_change", lambda db: calls.append(1))
+    monkeypatch.setattr(hooks, "after_data_change", lambda db: calls.append(1))
     p, _, _ = assets
     csrf = login_as()
     oid = _owner(sclient, csrf).json()["id"]

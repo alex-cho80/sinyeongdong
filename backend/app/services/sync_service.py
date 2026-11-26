@@ -55,7 +55,7 @@ from app.models import (
     Source,
 )
 from app.security.crypto import decrypt
-from app.services import consent_service
+from app.services import hooks
 
 logger = logging.getLogger(__name__)
 
@@ -330,8 +330,7 @@ def sync_district(
     db.commit()
 
     try:
-        consent_service.rebuild_voter_units(db)
-        consent_service.recalculate(db)
+        hooks.after_data_change(db)
         db.commit()
         rep.recalculated = True
     except Exception as e:  # noqa: BLE001

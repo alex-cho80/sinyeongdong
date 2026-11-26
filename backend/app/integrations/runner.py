@@ -50,7 +50,7 @@ from app.models import (
     Source,
 )
 from app.security.crypto import decrypt
-from app.services import consent_service
+from app.services import hooks
 
 logger = logging.getLogger(__name__)
 
@@ -332,7 +332,7 @@ def run_sync(
     recalc_failed = False
     if ok or st.changed_rows() > 0:  # committed rows change the unverified count
         try:
-            consent_service.recalculate(db)
+            hooks.after_data_change(db)  # rebuild too: new building-parcel links change the scope
             db.commit()
         except Exception as e:  # noqa: BLE001
             db.rollback()

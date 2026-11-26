@@ -10,7 +10,7 @@ Design notes
   reported as duplicates and skipped). consents update existing records through
   ``set_consent`` and can never set ``document_verified`` / ``withdrawn``.
 - approve runs in ONE transaction: all rows, the batch status, the audit row and
-  a single ``rebuild_voter_units`` + ``recalculate``. Any failure rolls
+  a single ``hooks.after_data_change`` (rebuild + recalculate). Any failure rolls
   everything back and the batch stays PREVIEW.
 - Validation messages never echo cell values.
 """
@@ -66,7 +66,7 @@ from app.schemas.admin import (
 from app.schemas.consent import ConsentPatch
 from app.security import crypto
 from app.services import consent_service as svc
-from app.services.consent_service import rebuild_voter_units, recalculate
+from app.services import hooks
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 50_000
@@ -1036,8 +1036,7 @@ def approve_batch(db: Session, batch_id: uuid.UUID, actor: User, skip_error_rows
             {"kind": kind, "filename": batch.filename, "rows": len(rows), **counts},
         )
         db.flush()
-        rebuild_voter_units(db)
-        recalculate(db)
+        hooks.after_data_change(db)
         db.commit()
         return batch
     except IntegrityError:
@@ -1270,8 +1269,7 @@ def rollback_batch(db: Session, batch_id: uuid.UUID, actor: User, force_partial:
              "conflicts": len(conflicts), "forced": bool(conflicts)},
         )
         db.flush()
-        rebuild_voter_units(db)
-        recalculate(db)
+        hooks.after_data_change(db)
         db.commit()
         return batch, report
     except IntegrityError:

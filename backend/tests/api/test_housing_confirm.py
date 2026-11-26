@@ -140,7 +140,7 @@ def test_confirm_is_atomic_when_recalculate_fails(sclient, login_as, db_session,
     def boom(db, *a, **k):
         raise RuntimeError("fail")
 
-    monkeypatch.setattr("app.api.admin_housing.recalculate", boom)
+    monkeypatch.setattr("app.services.consent_service.recalculate", boom)
     from fastapi.testclient import TestClient
 
     from app.main import app
@@ -159,7 +159,7 @@ def test_recalculate_called_once(sclient, login_as, db_session, monkeypatch):
     (b,) = mk(db_session)
     csrf = login_as()
     calls = []
-    monkeypatch.setattr("app.api.admin_housing.recalculate", lambda db, *a, **k: calls.append(1))
+    monkeypatch.setattr("app.services.consent_service.recalculate", lambda db, *a, **k: calls.append(1))
     r = sclient.put(put_url(b.id), json={"housing_type": "APARTMENT"}, headers={H: csrf})
     assert r.status_code == 200 and calls == [1]
 

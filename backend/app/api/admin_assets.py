@@ -23,6 +23,7 @@ from app.schemas.admin import (
     UnitUpdate,
 )
 from app.security.rbac import Role, require_role
+from app.services import hooks
 
 router = APIRouter(prefix="/api/admin/assets", tags=["admin-assets"])
 
@@ -91,6 +92,7 @@ def create_parcel(
     except IntegrityError:
         _conflict(db, "pnu already exists")
     write_audit(db, actor.id, "parcel.create", f"parcel:{parcel.id}", {"pnu": parcel.pnu})
+    hooks.after_data_change(db)
     db.commit()
     return parcel
 
@@ -124,6 +126,7 @@ def update_parcel(
     write_audit(
         db, actor.id, "parcel.update", f"parcel:{parcel.id}", {"fields": sorted(changes)}
     )
+    hooks.after_data_change(db)
     db.commit()
     return parcel
 
@@ -203,6 +206,7 @@ def create_building(
         db, actor.id, "building.create", f"building:{building.id}",
         {"register_id": building.register_id, "parcel_count": len(parcel_ids)},
     )
+    hooks.after_data_change(db)
     db.commit()
     return _building_out(building, parcel_ids)
 
@@ -242,6 +246,7 @@ def update_building(
     db.flush()
     fields = sorted(changes) + (["parcel_ids"] if new_parcels is not None else [])
     write_audit(db, actor.id, "building.update", f"building:{b.id}", {"fields": fields})
+    hooks.after_data_change(db)
     db.commit()
     return _building_out(b, _parcel_ids(db, [b.id])[b.id])
 
@@ -281,6 +286,7 @@ def create_unit(
     db.add(unit)
     db.flush()
     write_audit(db, actor.id, "unit.create", f"unit:{unit.id}", {"building_id": str(building_id)})
+    hooks.after_data_change(db)
     db.commit()
     return unit
 
@@ -310,5 +316,6 @@ def update_unit(
         setattr(unit, k, v)
     db.flush()
     write_audit(db, actor.id, "unit.update", f"unit:{unit.id}", {"fields": sorted(changes)})
+    hooks.after_data_change(db)
     db.commit()
     return unit

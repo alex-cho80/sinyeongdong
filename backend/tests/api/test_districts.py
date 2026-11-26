@@ -16,7 +16,7 @@ from app.models import (
     Ownership,
     Parcel,
 )
-from app.services import import_service
+from app.services import consent_service, import_service
 
 H = "X-CSRF-Token"
 D = "/api/admin/districts"
@@ -197,7 +197,7 @@ def test_district_parcels_approve_creates_links_and_stubs(
     sclient, login_as, db_session, monkeypatch
 ):
     calls = {"r": 0, "b": 0}
-    rr, rb = import_service.recalculate, import_service.rebuild_voter_units
+    rr, rb = consent_service.recalculate, consent_service.rebuild_voter_units
 
     def r_(*a, **k):
         calls["r"] += 1
@@ -207,8 +207,8 @@ def test_district_parcels_approve_creates_links_and_stubs(
         calls["b"] += 1
         return rb(*a, **k)
 
-    monkeypatch.setattr(import_service, "recalculate", r_)
-    monkeypatch.setattr(import_service, "rebuild_voter_units", b_)
+    monkeypatch.setattr("app.services.consent_service.recalculate", r_)
+    monkeypatch.setattr("app.services.consent_service.rebuild_voter_units", b_)
     csrf = login_as()
     d = mk_district(db_session)
     existing = Parcel(pnu=pnu(1), address="기존주소", jimok="대")

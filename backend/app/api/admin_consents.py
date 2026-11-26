@@ -31,6 +31,7 @@ from app.models import (
 from app.schemas.consent import ConsentPatch, LawRef, PolicyIn
 from app.security.rbac import Role, require_role
 from app.services import consent_service as svc
+from app.services import hooks
 
 router = APIRouter(prefix="/api/admin", tags=["admin-consents"])
 
@@ -321,9 +322,8 @@ def put_policy(
             db, actor.id, "policy.create", f"policy:{version}",
             {"version": version, "approved": body.approved},
         )
-        if body.approved:
-            svc.rebuild_voter_units(db)
-            svc.recalculate(db)
+        if body.approved:  # a draft is not a calculation input
+            hooks.after_data_change(db)
         db.commit()
     except Exception:
         db.rollback()
@@ -359,8 +359,7 @@ def approve_policy(
         p.approved_at = datetime.now(UTC)
         db.flush()
         write_audit(db, actor.id, "policy.approve", f"policy:{version}", {"version": version})
-        svc.rebuild_voter_units(db)
-        svc.recalculate(db)
+        hooks.after_data_change(db)
         db.commit()
     except Exception:
         db.rollback()

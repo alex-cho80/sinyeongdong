@@ -21,7 +21,7 @@ from app.models import (
 )
 from app.security import crypto
 from app.services import consent_service as svc
-from app.services import import_service
+from app.services import consent_service, import_service
 
 H = "X-CSRF-Token"
 URL = "/api/admin/imports"
@@ -95,7 +95,7 @@ def rollback(sclient, csrf, bid, force=False):
 @pytest.fixture
 def spy_recalc(monkeypatch):
     calls = {"recalc": 0, "rebuild": 0}
-    real_r, real_b = import_service.recalculate, import_service.rebuild_voter_units
+    real_r, real_b = consent_service.recalculate, consent_service.rebuild_voter_units
 
     def r(*a, **k):
         calls["recalc"] += 1
@@ -105,8 +105,8 @@ def spy_recalc(monkeypatch):
         calls["rebuild"] += 1
         return real_b(*a, **k)
 
-    monkeypatch.setattr(import_service, "recalculate", r)
-    monkeypatch.setattr(import_service, "rebuild_voter_units", b)
+    monkeypatch.setattr("app.services.consent_service.recalculate", r)
+    monkeypatch.setattr("app.services.consent_service.rebuild_voter_units", b)
     return calls
 
 
@@ -543,7 +543,7 @@ def test_approve_is_atomic(sclient, login_as, up, db_session, monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(import_service, "rebuild_voter_units", boom)
+    monkeypatch.setattr("app.services.consent_service.rebuild_voter_units", boom)
     with pytest.raises(RuntimeError):
         approve(sclient, csrf, bid)
     assert count(db_session, Parcel) == 0
