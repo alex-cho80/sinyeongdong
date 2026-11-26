@@ -17,6 +17,7 @@ from decimal import Decimal
 from typing import IO
 
 from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from sqlalchemy import exists, select
 from sqlalchemy.orm import Session, aliased
@@ -45,9 +46,19 @@ XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 CSV_MIME = "text/csv; charset=utf-8"
 
 
+_LEADING_WS = " \u00a0\u200b\u200c\u200d\u2060\ufeff\t\r\n"
+
+
 def safe_cell(v):
-    """Neutralise spreadsheet formulas in text; other types pass through."""
-    if isinstance(v, str) and v.startswith(FORMULA_PREFIXES):
+    """Neutralise spreadsheet formulas in text; other types pass through.
+
+    Illegal/control characters are stripped FIRST, then the prefix check looks
+    past leading whitespace (so "\n=1+1" or " @x" are caught too).
+    """
+    if not isinstance(v, str):
+        return v
+    v = ILLEGAL_CHARACTERS_RE.sub("", v)
+    if v.startswith(FORMULA_PREFIXES) or v.lstrip(_LEADING_WS).startswith(FORMULA_PREFIXES):
         return "'" + v
     return v
 
@@ -214,22 +225,24 @@ def write_csv(header: list[str], rows: Iterable[list]) -> tuple[IO[bytes], int]:
     return spool, n
 
 
-def _xlsx_value(v):
+def _xcell(ws, v):
     v = safe_cell(v)
     if isinstance(v, str):
-        return ILLEGAL_CHARACTERS_RE.sub("", v)
+        c = WriteOnlyCell(ws, value=v)
+        c.data_type = "s"  # never let openpyxl infer a formula
+        return c
     if isinstance(v, (int, float, Decimal, bool, date, datetime)) or v is None:
         return v
-    return str(v)
+    return _xcell(ws, str(v))
 
 
 def write_xlsx(header: list[str], rows: Iterable[list]) -> tuple[IO[bytes], int]:
     wb = Workbook(write_only=True)
     ws = wb.create_sheet("export")
-    ws.append([_xlsx_value(h) for h in header])
+    ws.append([_xcell(ws, h) for h in header])
     n = 0
     for row in rows:
-        ws.append([_xlsx_value(c) for c in row])
+        ws.append([_xcell(ws, c) for c in row])
         n += 1
     spool = tempfile.SpooledTemporaryFile(max_size=SPOOL_MAX)  # noqa: SIM115
     wb.save(spool)

@@ -102,6 +102,7 @@ def list_imports(
     _: User = Depends(READ),
     db: Session = Depends(get_session),
 ):
+    svc.purge_expired(db)
     total = db.scalar(select(func.count()).select_from(ImportBatch)) or 0
     rows = db.scalars(
         select(ImportBatch).order_by(ImportBatch.created_at.desc(), ImportBatch.id)
@@ -119,6 +120,7 @@ def _get(db: Session, batch_id: uuid.UUID) -> ImportBatch:
 
 @router.get("/{batch_id}")
 def get_import(batch_id: uuid.UUID, _: User = Depends(READ), db: Session = Depends(get_session)):
+    svc.purge_expired(db)
     return svc.batch_out(_get(db, batch_id))
 
 
@@ -142,6 +144,8 @@ def errors_csv(batch_id: uuid.UUID, _: User = Depends(READ), db: Session = Depen
 
 
 def _conflict(e: svc.ImportConflict) -> HTTPException:
+    if e.message in ("preview_expired", "rollback_conflict"):
+        return HTTPException(status_code=409, detail=e.message)
     return HTTPException(status_code=409, detail={"message": e.message, **e.extra})
 
 
@@ -156,6 +160,21 @@ def approve_import(
         batch = svc.approve_batch(db, batch_id, actor, body.skip_error_rows)
     except svc.ImportNotFound:
         raise HTTPException(status_code=404, detail="import not found") from None
+    except svc.ImportConflict as e:
+        raise _conflict(e) from None
+    return svc.batch_out(batch)
+
+
+@router.post("/{batch_id}/discard")
+def discard_import(
+    batch_id: uuid.UUID, actor: User = Depends(WRITE), db: Session = Depends(get_session)
+):
+    try:
+        batch = svc.discard_batch(db, batch_id, actor)
+    except svc.ImportNotFound:
+        raise HTTPException(status_code=404, detail="import not found") from None
+    except svc.ImportForbidden:
+        raise HTTPException(status_code=403, detail="forbidden") from None
     except svc.ImportConflict as e:
         raise _conflict(e) from None
     return svc.batch_out(batch)

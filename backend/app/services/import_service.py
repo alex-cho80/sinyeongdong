@@ -23,7 +23,7 @@ import json
 import re
 import uuid
 import zipfile
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import Enum
 
@@ -52,6 +52,7 @@ from app.models import (
     User,
     VoterUnitRow,
 )
+from app.config import get_settings
 from app.models.system import BatchStatus
 from app.schemas.admin import BuildingCreate, OwnerCreate, OwnershipCreate, ParcelCreate
 from app.schemas.consent import ConsentPatch
@@ -66,6 +67,11 @@ MAX_ZIP_ENTRIES = 200
 MAX_UNCOMPRESSED = 50 * 1024 * 1024
 MAX_ENTRY_RATIO = 100
 MAX_NAME = 100
+MAX_PREVIEWS_PER_USER = 5
+IDENTIFIER_COLS = {
+    "pnu", "register_id", "mgmt_bld_no", "owner_key", "voter_id", "agency_id", "dong", "ho",
+}
+NUMERIC_OK_COLS = {"dong", "ho"}  # plain non-negative ints < 10^6 only
 ERROR_CAP = 200
 LOOKUP_CHUNK = 5000
 KINDS = ("parcels", "buildings", "owners", "ownerships", "consents")
@@ -141,9 +147,19 @@ def display_filename(name: str | None) -> str:
     return base or "upload"
 
 
+class NumCell(str):
+    """Text of a numeric xlsx cell; keeps the raw value so identifiers can be refused."""
+
+    raw: int | float
+
+
 def _norm_cell(v) -> str:
     if v is None:
         return ""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        c = NumCell(str(int(v)) if isinstance(v, float) and v.is_integer() else str(v))
+        c.raw = v
+        return c
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, datetime):
@@ -271,7 +287,7 @@ def _known(kind: str) -> set[str]:
 
 
 def map_columns(kind: str, headers: list[str], column_map: dict[str, str] | None):
-    """-> ([(index, canonical)], ignored header names)."""
+    """-> ([(index, canonical)], number of ignored columns)."""
     known = _known(kind)
     cmap = {clean_text(k): v for k, v in (column_map or {}).items()}
     for v in cmap.values():
@@ -279,14 +295,14 @@ def map_columns(kind: str, headers: list[str], column_map: dict[str, str] | None
             raise ImportRejected(422, "column_map refers to an unknown column")
     used: dict[str, int] = {}
     cols: list[tuple[int, str]] = []
-    ignored: list[str] = []
+    ignored = 0
     for i, h in enumerate(headers):
         h = clean_text(h)
         if not h:
             continue
         target = cmap.get(h) or (_norm_header(h) if _norm_header(h) in known else None)
         if target is None:
-            ignored.append(h[:60])
+            ignored += 1
             continue
         if target in used:
             raise ImportRejected(422, f"column '{target}' is given more than once")
@@ -525,18 +541,33 @@ def build_preview(
 
     entries: list[dict] = []
     for rownum, cells in data_rows:
-        rec = {c: cells[i] for i, c in cols if i < len(cells) and cells[i] != ""
-               and c not in forbidden_cols}
+        rec: dict[str, str] = {}
+        num_errs: list[list[str]] = []
+        for i, c in cols:
+            if i >= len(cells) or cells[i] == "" or c in forbidden_cols:
+                continue
+            v = cells[i]
+            if isinstance(v, NumCell) and c in IDENTIFIER_COLS:
+                raw = v.raw
+                if c in NUMERIC_OK_COLS and 0 <= raw < 10**6 and float(raw).is_integer():
+                    v = str(int(raw))
+                else:
+                    num_errs.append([c, f"{c} must be a text cell (format the column as text)"])
+                    continue
+            rec[c] = str(v)
         errs: list[list[str]] = []
         for f in forbidden_cols:
             errs.append([f, contact_msg if f == CONTACT else "column is not importable"])
         data, contact_enc = None, None
-        try:
-            data, contact_enc = _VALIDATORS[kind](_prep(rec))
-        except ValidationError as e:
-            errs += _pyd_errors(e)
-        except _Errors as e:
-            errs += e.errs
+        if num_errs:
+            errs += num_errs  # never coerced; other checks are skipped for this row
+        else:
+            try:
+                data, contact_enc = _VALIDATORS[kind](_prep(rec))
+            except ValidationError as e:
+                errs += _pyd_errors(e)
+            except _Errors as e:
+                errs += e.errs
         entries.append({
             "row": rownum, "data": data, "contact_enc": contact_enc,
             "errors": errs, "dup": False, "conflict": False,
@@ -619,6 +650,13 @@ def create_preview(
     column_map: dict | None, can_contact: bool,
 ) -> ImportBatch:
     name = display_filename(filename)
+    purge_expired(db)
+    open_previews = db.scalar(
+        select(func.count()).select_from(ImportBatch).where(
+            ImportBatch.created_by == actor.id, ImportBatch.status == BatchStatus.PREVIEW)
+    ) or 0
+    if open_previews >= MAX_PREVIEWS_PER_USER:
+        raise ImportRejected(429, "too_many_previews")
     table = parse_upload(filename or "", data)
     entries, summary = build_preview(db, kind, table, column_map, can_contact)
     batch = ImportBatch(
@@ -805,9 +843,66 @@ def _reduced(rows: list[dict] | None) -> list[dict]:
     return [{"row": r["row"], "errors": r["errors"]} for r in (rows or []) if r["errors"]]
 
 
+def _is_expired(batch: ImportBatch) -> bool:
+    ttl = timedelta(days=get_settings().import_preview_ttl_days)
+    return batch.created_at is not None and batch.created_at < datetime.now(UTC) - ttl
+
+
+def _expire(db: Session, batch: ImportBatch) -> None:
+    # Reduced form holds only {row, errors}: no personal data, no contact.
+    batch.parsed_rows = _reduced(batch.parsed_rows)
+    batch.status = BatchStatus.EXPIRED
+    write_audit(db, None, "import.expire", f"import:{batch.id}",
+                {"kind": batch.kind, "filename": batch.filename,
+                 "rows": (batch.summary or {}).get("rows")})
+
+
+def purge_expired(db: Session) -> int:
+    """Expire PREVIEW batches older than the TTL (commits when something changed)."""
+    cutoff = datetime.now(UTC) - timedelta(days=get_settings().import_preview_ttl_days)
+    old = db.scalars(
+        select(ImportBatch).where(
+            ImportBatch.status == BatchStatus.PREVIEW, ImportBatch.created_at < cutoff)
+    ).all()
+    for b in old:
+        _expire(db, b)
+    if old:
+        db.commit()
+    return len(old)
+
+
+class ImportForbidden(Exception):
+    pass
+
+
+def discard_batch(db: Session, batch_id: uuid.UUID, actor: User) -> ImportBatch:
+    try:
+        batch = _lock_batch(db, batch_id)
+        if batch.created_by != actor.id and actor.role not in ("ADMIN", "SUPER_ADMIN"):
+            raise ImportForbidden
+        if batch.status != BatchStatus.PREVIEW:
+            raise ImportConflict("only a PREVIEW batch can be discarded")
+        batch.parsed_rows = _reduced(batch.parsed_rows)
+        batch.status = BatchStatus.DISCARDED
+        write_audit(db, actor.id, "import.discard", f"import:{batch.id}",
+                    {"kind": batch.kind, "filename": batch.filename,
+                     "rows": (batch.summary or {}).get("rows")})
+        db.commit()
+        return batch
+    except BaseException:
+        db.rollback()
+        raise
+
+
 def approve_batch(db: Session, batch_id: uuid.UUID, actor: User, skip_error_rows: bool):
     try:
         batch = _lock_batch(db, batch_id)
+        if batch.status == BatchStatus.PREVIEW and _is_expired(batch):
+            _expire(db, batch)
+            db.commit()
+            raise ImportConflict("preview_expired")
+        if batch.status == BatchStatus.EXPIRED:
+            raise ImportConflict("preview_expired")
         if batch.status != BatchStatus.PREVIEW:
             raise ImportConflict("batch is not in PREVIEW state")
         rows = batch.parsed_rows or []
@@ -1011,6 +1106,9 @@ def rollback_batch(db: Session, batch_id: uuid.UUID, actor: User, force_partial:
         recalculate(db)
         db.commit()
         return batch, report
+    except IntegrityError:
+        db.rollback()
+        raise ImportConflict("rollback_conflict") from None
     except BaseException:
         db.rollback()
         raise

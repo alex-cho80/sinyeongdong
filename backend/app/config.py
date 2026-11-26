@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     connection_enc_key: str | None = None
     public_min_cell: int = 5
     session_ttl_minutes: int = 60
+    import_preview_ttl_days: int = 7
 
     @model_validator(mode="after")
     def _require_secrets(self) -> "Settings":

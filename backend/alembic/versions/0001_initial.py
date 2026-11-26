@@ -184,7 +184,7 @@ def upgrade() -> None:
     op.create_table('import_batches',
     sa.Column('kind', sa.String(length=50), nullable=False),
     sa.Column('filename', sa.String(length=300), nullable=True),
-    sa.Column('status', sa.Enum('PREVIEW', 'APPROVED', 'ROLLED_BACK', name='batchstatus', native_enum=False), server_default='PREVIEW', nullable=False),
+    sa.Column('status', sa.Enum('PREVIEW', 'APPROVED', 'ROLLED_BACK', 'DISCARDED', 'EXPIRED', name='batchstatus', native_enum=False), server_default='PREVIEW', nullable=False),
     sa.Column('summary', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
     sa.Column('parsed_rows', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
     sa.Column('undo', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
@@ -193,7 +193,7 @@ def upgrade() -> None:
     sa.Column('id', sa.UUID(), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-    sa.CheckConstraint("status IN ('PREVIEW', 'APPROVED', 'ROLLED_BACK')", name=op.f('ck_import_batches_status')),
+    sa.CheckConstraint("status IN ('PREVIEW', 'APPROVED', 'ROLLED_BACK', 'DISCARDED', 'EXPIRED')", name=op.f('ck_import_batches_status')),
     sa.ForeignKeyConstraint(['created_by'], ['users.id'], name=op.f('fk_import_batches_created_by_users')),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_import_batches'))
     )

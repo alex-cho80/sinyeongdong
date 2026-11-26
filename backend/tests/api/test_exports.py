@@ -171,3 +171,44 @@ def test_streaming_large_export(sclient, login_as, db_session):
     r = sclient.get(f"{E}/parcels?format=xlsx")
     ws = load_workbook(io.BytesIO(r.content), read_only=True).active
     assert sum(1 for _ in ws.iter_rows()) == 10_501
+
+
+NASTY = ["\x01=HYPERLINK(1)", " =1+1", "​=cmd", "\n@SUM(1)", " +1", "\t-2"]
+
+
+def test_safe_cell_strips_controls_then_checks_leading_whitespace():
+    from app.services.export_service import safe_cell
+
+    for v in NASTY:
+        out = safe_cell(v)
+        assert out.startswith("'"), repr(v)
+        assert "\x01" not in out
+    assert safe_cell("plain") == "plain" and safe_cell(" ok") == " ok"
+
+
+def test_writers_emit_inert_text_in_header_and_cells():
+    import csv as _csv
+
+    from app.services.export_service import write_csv, write_xlsx
+
+    spool, _ = write_csv(NASTY, [NASTY])
+    rows = list(_csv.reader(io.StringIO(spool.read().decode("utf-8-sig"), newline="")))
+    assert len(rows) == 2
+    for line in rows:
+        assert all(c.startswith("'") for c in line)
+    spool, _ = write_xlsx(NASTY, [NASTY])
+    ws = load_workbook(io.BytesIO(spool.read())).active
+    cells = [c for row in ws.iter_rows() for c in row]
+    assert len(cells) == 2 * len(NASTY)
+    assert all(c.data_type != "f" and str(c.value).startswith("'") for c in cells)
+
+
+def test_export_of_nasty_stored_values_is_inert(sclient, login_as, db_session):
+    login_as()
+    db_session.add(Parcel(pnu="3" * 19, address="\x01=HYPERLINK(1)"))
+    db_session.flush()
+    r = sclient.get(f"{E}/parcels?format=xlsx")
+    ws = load_workbook(io.BytesIO(r.content)).active
+    cells = [c for row in ws.iter_rows() for c in row if c.value is not None]
+    assert all(c.data_type != "f" for c in cells)
+    assert any(str(c.value).startswith("'=HYPERLINK") for c in cells)

@@ -21,6 +21,8 @@ class BatchStatus(str, Enum):
     PREVIEW = "PREVIEW"
     APPROVED = "APPROVED"
     ROLLED_BACK = "ROLLED_BACK"
+    DISCARDED = "DISCARDED"
+    EXPIRED = "EXPIRED"
 
 
 class User(IdTimestampMixin, Base):

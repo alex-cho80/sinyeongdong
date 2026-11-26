@@ -687,7 +687,7 @@ def test_column_map_and_missing_required_column(sclient, login_as, up):
     r = up(csrf, "parcels", c, column_map={"필지번호": "pnu", "주소": "address"})
     assert r.status_code == 201, r.text
     s = r.json()["summary"]
-    assert s["valid"] == 2 and "지목" in s["ignored_columns"]
+    assert s["valid"] == 2 and s["ignored_columns"] == 1
     assert up(csrf, "parcels", c).status_code == 422  # pnu column not found
     assert up(csrf, "parcels", c, column_map={"필지번호": "nonsense"}).status_code == 422
     assert up(csrf, "parcels", c, column_map={"필지번호": "pnu", "주소": "pnu"}).status_code == 422
@@ -700,3 +700,124 @@ def test_control_characters_are_cleaned(sclient, login_as, up, db_session):
     bid = up(csrf, "parcels", c).json()["id"]
     approve(sclient, csrf, bid)
     assert db_session.scalars(select(Parcel)).one().address == "a b c"
+
+
+# ---- review fixes: numeric identifiers -------------------------------------------
+def test_numeric_identifier_cells_are_row_errors(sclient, login_as, up):
+    csrf, _ = login_as()
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["pnu", "address"])
+    ws.append([1111010100100010000, "int"])
+    ws.append([1111010100100010000.0, "float"])
+    ws.append([pnu(3), "text"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    r = up(csrf, "parcels", buf.getvalue(), filename="a.xlsx")
+    s = r.json()["summary"]
+    assert s["valid"] == 1
+    assert [(e["row"], e["field"]) for e in s["errors"]] == [(2, "pnu"), (3, "pnu")]
+    assert "must be a text cell" in s["errors"][0]["message"]
+    assert "1111010100100" not in json.dumps(s)
+
+
+def test_numeric_ho_ok_but_owner_key_numeric_rejected(
+    sclient, login_as, up, db_session, base_assets
+):
+    csrf, _ = login_as()
+    assert approve(sclient, csrf, up(csrf, "owners", owners_csv()).json()["id"]).status_code == 200
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["owner_key", "asset_type", "register_id", "dong", "ho", "verified"])
+    ws.append(["O-1", "UNIT", "B-1", "1", 101, "true"])
+    ws.append([12345, "UNIT", "B-1", "1", 101, "true"])
+    ws.append(["O-2", "UNIT", "B-1", "1", 10 ** 7, "true"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    s = up(csrf, "ownerships", buf.getvalue(), filename="a.xlsx").json()["summary"]
+    assert s["valid"] == 1
+    assert [(e["row"], e["field"]) for e in s["errors"]] == [(3, "owner_key"), (4, "ho")]
+
+
+# ---- review fixes: preview retention -----------------------------------------------
+def _no_names(batch):
+    txt = json.dumps(batch.parsed_rows, ensure_ascii=False)
+    assert "Test Owner" not in txt and "contact_enc" not in txt and '"data"' not in txt
+
+
+def test_discard_by_creator_and_admin_and_other_user(
+    sclient, login_as, up, db_session, make_user, full_login
+):
+    de, _ = login_as("DATA_ENTRY")
+    bid = up(de, "owners", owners_csv()).json()["id"]
+    r = sclient.post(f"{URL}/{bid}/discard", headers={H: de})
+    assert r.status_code == 200 and r.json()["status"] == "DISCARDED"
+    db_session.expire_all()
+    _no_names(db_session.get(ImportBatch, bid))
+    assert db_session.scalars(select(AuditLog).where(AuditLog.action == "import.discard")).one()
+    assert sclient.post(f"{URL}/{bid}/discard", headers={H: de}).status_code == 409
+
+    bid2 = up(de, "owners", owners_csv()).json()["id"]
+    other = full_login(make_user("de_other@example.com", role="DATA_ENTRY"))
+    assert sclient.post(f"{URL}/{bid2}/discard", headers={H: other}).status_code == 403
+    admin = full_login(make_user("adm2@example.com", role="ADMIN"))
+    assert sclient.post(f"{URL}/{bid2}/discard", headers={H: admin}).status_code == 200
+    assert approve(sclient, admin, bid2).status_code == 409
+
+
+def test_discard_approved_batch_conflict(sclient, login_as, up):
+    csrf, _ = login_as()
+    bid = up(csrf, "parcels", parcels_csv()).json()["id"]
+    approve(sclient, csrf, bid)
+    assert sclient.post(f"{URL}/{bid}/discard", headers={H: csrf}).status_code == 409
+
+
+def test_preview_expires_and_approve_refused(sclient, login_as, up, db_session):
+    from datetime import UTC, datetime, timedelta
+
+    old = datetime.now(UTC) - timedelta(days=8)
+    csrf, _ = login_as()
+    bid = up(csrf, "owners", owners_csv()).json()["id"]
+    db_session.get(ImportBatch, bid).created_at = old
+    db_session.flush()
+    r = approve(sclient, csrf, bid)
+    assert r.status_code == 409 and r.json()["detail"] == "preview_expired"
+    db_session.expire_all()
+    b = db_session.get(ImportBatch, bid)
+    assert b.status.value == "EXPIRED"
+    _no_names(b)
+    assert count(db_session, Owner) == 0
+    bid2 = up(csrf, "owners", owners_csv()).json()["id"]
+    db_session.get(ImportBatch, bid2).created_at = old
+    db_session.flush()
+    assert sclient.get(f"{URL}/{bid2}").json()["status"] == "EXPIRED"
+    bid3 = up(csrf, "owners", owners_csv()).json()["id"]
+    db_session.get(ImportBatch, bid3).created_at = old
+    db_session.flush()
+    items = {i["id"]: i["status"] for i in sclient.get(URL).json()["items"]}
+    assert items[bid3] == "EXPIRED"
+
+
+def test_per_user_preview_cap(sclient, login_as, up):
+    csrf, _ = login_as()
+    for i in range(5):
+        assert up(csrf, "parcels", parcels_csv(1, i)).status_code == 201
+    r = up(csrf, "parcels", parcels_csv(1, 9))
+    assert r.status_code == 429 and r.json()["detail"] == "too_many_previews"
+
+
+def test_rollback_integrity_error_maps_to_409(sclient, login_as, up, db_session, monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+
+    csrf, _ = login_as()
+    bid = up(csrf, "parcels", parcels_csv(2)).json()["id"]
+    approve(sclient, csrf, bid)
+
+    def boom(*a, **k):
+        raise IntegrityError("x", {}, Exception("fk"))
+
+    monkeypatch.setattr(import_service, "_rollback_created", boom)
+    r = rollback(sclient, csrf, bid)
+    assert r.status_code == 409 and r.json()["detail"] == "rollback_conflict"
+    assert count(db_session, Parcel) == 2
+    assert db_session.get(ImportBatch, bid).status.value == "APPROVED"
