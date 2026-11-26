@@ -1,0 +1,209 @@
+"use client";
+
+import Link from "next/link";
+import { TriangleAlert } from "lucide-react";
+import { StatusBadge, type BadgeKind } from "@/components/admin/StatusBadge";
+import { RateBar } from "@/components/public/RateBar";
+import { Skeleton } from "@/components/ui/skeleton";
+import { KIND_LABELS, describeProviderError, scrubText } from "@/lib/connections";
+import { SOURCE_LABELS, useDashboard, type DashConnection, type DashSnapshot } from "@/lib/dashboard";
+import { errorMessage } from "@/lib/errors";
+import { formatDate, formatDateTime, formatNumber, usePublicSummary, type OfficialStatus } from "@/lib/public";
+
+const CONN_BADGE: Record<DashConnection["status"], BadgeKind> = { CONNECTED: "CONNECTED", ERROR: "ERROR", NOT_CONFIGURED: "NONE" };
+
+function Stat({ id, label, value, children }: { id: string; label: string; value: string; children?: React.ReactNode }) {
+  return (
+    <div data-testid={id} className="rounded-lg border border-border bg-surface p-4 shadow-sm">
+      <p className="text-sm font-medium text-muted-foreground">{label}</p>
+      <p className="mt-1 text-2xl font-bold tabular-nums">{value}</p>
+      {children && <div className="mt-2 text-sm">{children}</div>}
+    </div>
+  );
+}
+
+function Snapshot({ snap }: { snap: DashSnapshot }) {
+  // null means "cannot be computed": never shown as 0%
+  const officialStatus: OfficialStatus = snap.official_rate === null ? "UNAVAILABLE" : snap.provisional ? "PROVISIONAL" : "OFFICIAL";
+  return (
+    <div data-testid="snapshot" className="space-y-3">
+      <div className="grid gap-4 md:grid-cols-2">
+        <RateBar
+          label="의사 확인 기준 동의율"
+          basis="동의 의사를 밝힌 대상자 / 전체 동의 대상자"
+          rate={snap.intent_rate}
+          reason={snap.intent_rate === null ? "현재 산정할 수 없습니다." : undefined}
+        />
+        <RateBar
+          label="공식(잠정) 동의율"
+          basis="검증이 끝난 동의만 반영한 값"
+          rate={snap.official_rate}
+          status={officialStatus}
+          reason={
+            snap.official_rate === null
+              ? "검증이 끝나지 않아 아직 산정하지 않았습니다."
+              : snap.provisional
+                ? "검증이 끝나지 않은 잠정 값입니다. 확정 전에 달라질 수 있습니다."
+                : "승인된 정책 기준의 공식 값입니다."
+          }
+        />
+      </div>
+      <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
+        <div className="flex gap-2">
+          <dt>산정 기준일</dt>
+          <dd className="font-medium text-foreground">{formatDate(snap.as_of)}</dd>
+        </div>
+        <div className="flex gap-2">
+          <dt>마지막 갱신</dt>
+          <dd className="font-medium text-foreground">{formatDateTime(snap.created_at)}</dd>
+        </div>
+        {snap.unverified_asset_count !== null && snap.unverified_asset_count > 0 && (
+          <div className="flex gap-2">
+            <dt>미검증 자산</dt>
+            <dd className="font-medium text-foreground">{formatNumber(snap.unverified_asset_count)}건</dd>
+          </div>
+        )}
+      </dl>
+    </div>
+  );
+}
+
+function PublicPreview() {
+  const q = usePublicSummary();
+  const d = q.data;
+  const rate = (r: number | null) => (r === null ? "산정 불가" : `${(Math.round(r * 1000) / 10).toFixed(1)}%`);
+  return (
+    <section data-testid="public-preview" aria-labelledby="public-preview-h" className="rounded-lg border border-border bg-surface p-4 shadow-sm">
+      <h2 id="public-preview-h" className="text-base font-semibold">
+        주민 화면 미리보기
+      </h2>
+      {q.isLoading ? (
+        <Skeleton className="mt-2 h-12 w-full" />
+      ) : q.error || !d ? (
+        <p className="mt-2 text-sm text-muted-foreground">주민 화면 요약을 불러오지 못했습니다.</p>
+      ) : (
+        <dl className="mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+          <dt className="text-muted-foreground">의사 확인 기준 동의율</dt>
+          <dd className="font-medium">{rate(d.intent_rate)}</dd>
+          <dt className="text-muted-foreground">공식(잠정) 동의율</dt>
+          <dd className="font-medium">
+            {d.official_status === "UNAVAILABLE" ? "산정 불가" : `${rate(d.official_rate)}${d.official_status === "PROVISIONAL" ? " (잠정)" : ""}`}
+          </dd>
+          <dt className="text-muted-foreground">데이터 구분</dt>
+          <dd className="font-medium">{d.data_source === "MOCK" || d.data_source === "MIXED" ? "시험 데이터 포함" : d.data_source === "NONE" ? "집계 대상 없음" : "실제 데이터"}</dd>
+          <dt className="text-muted-foreground">산정 기준일</dt>
+          <dd>{formatDate(d.as_of)}</dd>
+        </dl>
+      )}
+      <p className="mt-2 text-xs text-muted-foreground">
+        <Link href="/" className="text-primary underline-offset-4 hover:underline">
+          주민 화면 열기
+        </Link>
+      </p>
+    </section>
+  );
+}
+
+export function DashboardView() {
+  const q = useDashboard();
+  const d = q.data;
+  const mock = d?.counts_by_source.MOCK ?? 0;
+
+  return (
+    <div className="space-y-5">
+      <h1 className="text-2xl font-semibold">종합 대시보드</h1>
+
+      <nav aria-label="바로가기" className="flex flex-wrap gap-2">
+        <Link href="/admin/consents" className="rounded-md border border-input bg-surface px-4 py-2 text-sm font-medium hover:bg-muted">
+          동의 입력
+        </Link>
+        <Link href="/admin/public-data" className="rounded-md border border-input bg-surface px-4 py-2 text-sm font-medium hover:bg-muted">
+          공공데이터 연계
+        </Link>
+      </nav>
+
+      {q.isLoading ? (
+        <Skeleton className="h-48 w-full" />
+      ) : q.error || !d ? (
+        <p role="alert" className="text-sm text-danger">
+          {errorMessage(q.error)}
+        </p>
+      ) : (
+        <>
+          {mock > 0 && (
+            <div role="alert" className="flex items-start gap-2 rounded-md border border-consent-pending bg-consent-pending-soft px-4 py-3 text-sm font-semibold text-consent-pending-text">
+              <TriangleAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>가상 데이터 {formatNumber(mock)}건이 포함되어 있습니다. 주민 화면에는 '시험 데이터'로 표시됩니다. 실제 운영 전에는 제거하세요.</span>
+            </div>
+          )}
+
+          <section aria-labelledby="dash-conn">
+            <h2 id="dash-conn" className="mb-2 text-lg font-semibold">
+              공공데이터 연결 상태
+            </h2>
+            <ul className="grid gap-3 md:grid-cols-3">
+              {d.connections.map((c) => (
+                <li key={c.service_kind} data-testid={`conn-${c.service_kind}`} className="rounded-lg border border-border bg-surface p-4 shadow-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium">{KIND_LABELS[c.service_kind] ?? c.service_kind}</span>
+                    <StatusBadge kind={CONN_BADGE[c.status]} />
+                  </div>
+                  <p className="mt-2 text-sm text-muted-foreground">마지막 동기화: {c.last_sync_at ? formatDateTime(c.last_sync_at) : "없음"}</p>
+                  {c.last_error && (
+                    <p className="mt-1 text-sm text-consent-disagree-text">
+                      {describeProviderError(c.last_error)}
+                      <span className="block break-all text-xs opacity-80">상세: {scrubText(c.last_error)}</span>
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <section aria-labelledby="dash-data" className="space-y-3">
+            <h2 id="dash-data" className="text-lg font-semibold">
+              데이터 현황
+            </h2>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <Stat id="stat-unclassified" label="유형 미분류 건축물" value={`${formatNumber(d.unclassified_buildings)}건`}>
+                <Link href="/admin/housing" className="font-medium text-primary underline-offset-4 hover:underline">
+                  건물 유형 확정 목록으로 이동
+                </Link>
+              </Stat>
+              <Stat id="stat-unmatched" label="대조 실패 필지" value={`${formatNumber(d.unmatched_parcels)}필지`}>
+                <span className="text-muted-foreground">연결된 건축물이 없고 나대지로 확인되지 않은 필지입니다.</span>
+              </Stat>
+              <Stat id="stat-boundary" label="정비구역 경계" value={d.boundary === "AVAILABLE" ? "확보됨" : "미확보"}>
+                {d.boundary !== "AVAILABLE" && (
+                  <Link href="/admin/public-data" className="font-medium text-primary underline-offset-4 hover:underline">
+                    경계 파일 올리기
+                  </Link>
+                )}
+              </Stat>
+            </div>
+
+            <div data-testid="source-counts" className="rounded-lg border border-border bg-surface p-4 shadow-sm">
+              <h3 className="text-sm font-semibold">출처별 건수 (필지 + 건축물)</h3>
+              <ul className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {(["MOCK", "IMPORT", "API", "MANUAL"] as const).map((k) => (
+                  <li key={k} className={`rounded-md border px-3 py-2 text-sm ${k === "MOCK" && mock > 0 ? "border-consent-pending bg-consent-pending-soft font-semibold text-consent-pending-text" : "border-border"}`}>
+                    {SOURCE_LABELS[k]} <strong className="tabular-nums">{formatNumber(d.counts_by_source[k] ?? 0)}</strong>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
+
+          <section aria-labelledby="dash-snap" className="space-y-3">
+            <h2 id="dash-snap" className="text-lg font-semibold">
+              최근 산정 결과
+            </h2>
+            {d.latest_snapshot ? <Snapshot snap={d.latest_snapshot} /> : <p className="text-sm text-muted-foreground">아직 산정된 결과가 없습니다.</p>}
+          </section>
+
+          <PublicPreview />
+        </>
+      )}
+    </div>
+  );
+}

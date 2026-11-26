@@ -1,7 +1,7 @@
-import { PlaceholderPage } from "@/components/PlaceholderPage";
+import { DashboardView } from "@/components/admin/DashboardView";
 
 export const metadata = { title: "종합 대시보드" };
 
 export default function Page() {
-  return <PlaceholderPage title="종합 대시보드" />;
+  return <DashboardView />;
 }

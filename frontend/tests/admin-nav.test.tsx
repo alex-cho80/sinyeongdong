@@ -10,6 +10,7 @@ const ALL_LABELS = [
   "정비구역 지도",
   "토지 관리",
   "건축물 관리",
+  "건물 유형 확정",
   "세대 및 전유부 관리",
   "소유자 관리",
   "동의 대상자 관리",
@@ -21,14 +22,14 @@ const ALL_LABELS = [
 ];
 
 describe("AdminNav", () => {
-  it("defines the 12 menus in order, each under /admin", () => {
+  it("defines the 13 menus in order, each under /admin", () => {
     expect(NAV_ITEMS.map((i) => i.label)).toEqual(ALL_LABELS);
     expect(NAV_ITEMS.every((i) => i.href === "/admin" || i.href.startsWith("/admin/"))).toBe(true);
   });
 
   it("AdminNav shows 시스템 설정 only for SUPER_ADMIN and hides write-only entries for READ_ONLY", () => {
     const { rerender } = render(<AdminNav role="SUPER_ADMIN" />);
-    expect(screen.getAllByRole("link")).toHaveLength(12);
+    expect(screen.getAllByRole("link")).toHaveLength(13);
     expect(screen.getByRole("link", { name: "시스템 설정" })).toBeInTheDocument();
 
     rerender(<AdminNav role="ADMIN" />);
