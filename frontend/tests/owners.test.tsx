@@ -118,6 +118,33 @@ describe("owners", () => {
     expect(maskContact("")).toBe("****");
   });
 
+  it("I3: 소재불명 needs a written basis; the flag is disabled for DATA_ENTRY", async () => {
+    const user = userEvent.setup();
+    const api = stubFetch("ADMIN", (c) => (c.method === "POST" ? json(owner({ whereabouts_unknown: true, whereabouts_note: "반송 2회" }), 201) : base([])(c)));
+    const { unmount } = renderWithClient(<OwnersView />);
+    let dialog = await openAdd(user);
+    await user.selectOptions(within(dialog).getByLabelText("종류"), "PRIVATE");
+    await user.type(within(dialog).getByLabelText(/표시명/), "소재불명인");
+    await user.click(within(dialog).getByRole("checkbox", { name: "소재불명" }));
+    expect(within(dialog).getByLabelText(/소재불명 근거 \(필수\)/)).toBeRequired();
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    expect(await within(dialog).findByText("소재불명으로 표시하려면 확인 근거를 입력하세요.")).toBeInTheDocument();
+    expect(api.of("POST", /owners$/)).toHaveLength(0);
+    await user.type(within(dialog).getByLabelText(/소재불명 근거/), "반송 2회");
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(api.of("POST", /owners$/)).toHaveLength(1));
+    expect(api.of("POST", /owners$/)[0]!.body).toMatchObject({ whereabouts_unknown: true, whereabouts_note: "반송 2회" });
+    unmount();
+
+    vi.unstubAllGlobals();
+    stubFetch("DATA_ENTRY", base([]));
+    renderWithClient(<OwnersView />);
+    dialog = await openAdd(user);
+    const flag = within(dialog).getByRole("checkbox", { name: "소재불명" });
+    expect(flag).toBeDisabled();
+    expect(within(dialog).getByText("소재불명 표시는 관리자·최고관리자만 바꿀 수 있습니다.")).toBeInTheDocument();
+  });
+
   it("소재불명 flags and note are shown as text", async () => {
     stubFetch("ADMIN", base([owner({ whereabouts_unknown: true, address_mismatch: true, whereabouts_note: "등기부상 주소 이전" })]));
     renderWithClient(<OwnersView />);

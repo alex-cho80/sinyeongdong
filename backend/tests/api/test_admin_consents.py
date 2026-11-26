@@ -416,7 +416,7 @@ def test_ownership_change_rebuilds_voter_units(sclient, login_as, db_session):
     assert rec.intent == Intent.UNKNOWN
     assert _denominator(db_session) == 1
     r = sclient.put(f"/api/admin/people/owners/{owner_id}",
-                    json={"whereabouts_unknown": True}, headers={H: csrf})
+                    json={"whereabouts_unknown": True, "whereabouts_note": "반송 확인"}, headers={H: csrf})
     assert r.status_code == 200
     db_session.refresh(rows[0])
     assert rows[0].excluded is True

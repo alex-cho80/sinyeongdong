@@ -13,7 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { adminErrorMessage, canSeeContact, canWriteAssets, fieldErrors, useListParams } from "@/lib/assets";
-import { OWNER_KIND_LABEL, OWNER_PATH, invalidateAfterPeopleChange, maskContact, useOwner, useOwnerList, type Owner, type OwnerKind } from "@/lib/people";
+import { OWNER_KIND_LABEL, OWNER_PATH, WHEREABOUTS_NOTE_MAX, invalidateAfterPeopleChange, maskContact, useOwner, useOwnerList, type Owner, type OwnerKind } from "@/lib/people";
 import { useSession } from "@/lib/session";
 
 function Flags({ o }: { o: Owner }) {
@@ -57,6 +57,8 @@ function OwnerDialog({ owner, onClose, onSaved }: { owner: Owner | null; onClose
   const qc = useQueryClient();
   const { user } = useSession();
   const showContact = canSeeContact(user);
+  // same roles as contact (ADMIN / SUPER_ADMIN): the backend refuses the 소재불명 flag for others
+  const canSetWhereabouts = canSeeContact(user);
   const editing = owner !== null;
   const [kind, setKind] = useState<OwnerKind | "">(owner?.kind ?? "");
   const [name, setName] = useState(owner?.display_name ?? "");
@@ -104,6 +106,8 @@ function OwnerDialog({ owner, onClose, onSaved }: { owner: Owner | null; onClose
     if (!kind) next.kind = "소유자 종류를 선택하세요.";
     if (!name.trim()) next.display_name = "표시명을 입력하세요.";
     if (kind === "PUBLIC" && !agency.trim()) next.agency_id = "공공 소유자는 재산관리청(기관 ID)을 입력해야 합니다.";
+    if (unknownWhere && !note.trim()) next.whereabouts_note = "소재불명으로 표시하려면 확인 근거를 입력하세요.";
+    if (note.trim().length > WHEREABOUTS_NOTE_MAX) next.whereabouts_note = `${WHEREABOUTS_NOTE_MAX}자 이하로 입력하세요.`;
     setErrors(next);
     setFormError(null);
     if (Object.keys(next).length === 0) save.mutate();
@@ -143,11 +147,28 @@ function OwnerDialog({ owner, onClose, onSaved }: { owner: Owner | null; onClose
           {kind === "PUBLIC" && <TextField label="재산관리청 (기관 ID)" value={agency} onChange={setAgency} error={errors.agency_id} maxLength={64} autoComplete="off" required />}
           <fieldset className="space-y-1.5">
             <legend className="text-sm font-medium">소재 확인 표시</legend>
-            <CheckField label="소재불명" checked={unknownWhere} onChange={setUnknownWhere} />
+            <CheckField
+              label="소재불명"
+              checked={unknownWhere}
+              onChange={setUnknownWhere}
+              disabled={!canSetWhereabouts}
+              hint={
+                canSetWhereabouts
+                  ? "소재불명인 소유자는 동의 대상(분모)에서 빠집니다. 확인 근거를 아래에 반드시 적으세요."
+                  : "소재불명 표시는 관리자·최고관리자만 바꿀 수 있습니다."
+              }
+            />
             <CheckField label="주소 불일치" checked={mismatch} onChange={setMismatch} />
             <CheckField label="대장에 등록번호 없음" checked={rrnAbsent} onChange={setRrnAbsent} />
           </fieldset>
-          <TextField label="소재 메모" value={note} onChange={setNote} error={errors.whereabouts_note} />
+          <TextField
+            label={unknownWhere ? "소재불명 근거 (필수)" : "소재 메모"}
+            value={note}
+            onChange={setNote}
+            error={errors.whereabouts_note}
+            maxLength={WHEREABOUTS_NOTE_MAX}
+            required={unknownWhere}
+          />
           {showContact && (
             <div className="space-y-1.5">
               <TextField

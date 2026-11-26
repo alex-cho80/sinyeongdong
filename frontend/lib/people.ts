@@ -38,6 +38,8 @@ export interface Owner {
 }
 
 export const OWNER_PATH = "/api/admin/people";
+/** 소재불명 basis (backend: required when whereabouts_unknown, max 500). */
+export const WHEREABOUTS_NOTE_MAX = 500;
 
 export function useOwnerList(params: ListParams) {
   return useQuery({

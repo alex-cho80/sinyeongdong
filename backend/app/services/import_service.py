@@ -592,6 +592,9 @@ def build_preview(
                 errs += _pyd_errors(e)
             except _Errors as e:
                 errs += e.errs
+        if kind == "owners" and data and data.get("whereabouts_unknown") and not can_contact:
+            # same rule as the API: only ADMIN / SUPER_ADMIN may mark an owner 소재불명
+            errs.append(["whereabouts_unknown", "setting whereabouts_unknown requires ADMIN or SUPER_ADMIN role"])
         entries.append({
             "row": rownum, "data": data, "contact_enc": contact_enc,
             "errors": errs, "dup": False, "conflict": False,
@@ -816,6 +819,8 @@ def _apply_owners(db, batch, actor, rows):
             continue
         seen.add(key)
         m = OwnerCreate.model_validate({k: v for k, v in r["data"].items() if k != "owner_key"})
+        if m.whereabouts_unknown and actor.role not in ("ADMIN", "SUPER_ADMIN"):
+            raise ImportConflict("whereabouts_unknown rows require ADMIN or SUPER_ADMIN to approve")
         db.add(Owner(
             **m.model_dump(exclude={"contact"}), external_key=key,
             contact_encrypted=r.get("contact_enc"),

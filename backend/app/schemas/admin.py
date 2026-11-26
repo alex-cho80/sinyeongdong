@@ -124,20 +124,26 @@ class UnitOut(BaseModel):
 
 
 # ---- owners -----------------------------------------------------------------
+WHEREABOUTS_NOTE_REQUIRED = "whereabouts_note is required when whereabouts_unknown is true"
+WHEREABOUTS_ROLES = frozenset({"ADMIN", "SUPER_ADMIN"})
 class OwnerCreate(Strict):
     kind: OwnerKind  # required: no silent default
     display_name: str = Field(min_length=1, max_length=200)
     agency_id: str | None = Field(default=None, max_length=64)
     rrn_absent_in_register: bool = False
     address_mismatch: bool = False
+    # 소재불명 excludes the owner from the denominator: ADMIN/SUPER_ADMIN only (enforced
+    # by the API / import) and always with a written basis (whereabouts_note).
     whereabouts_unknown: bool = False
-    whereabouts_note: str | None = None
+    whereabouts_note: str | None = Field(default=None, max_length=500)
     contact: str | None = Field(default=None, max_length=200)  # ADMIN/SUPER_ADMIN only
 
     @model_validator(mode="after")
     def _public_needs_agency(self):
         if self.kind == OwnerKind.PUBLIC and not self.agency_id:
             raise ValueError("agency_id is required when kind is PUBLIC")
+        if self.whereabouts_unknown and not (self.whereabouts_note or "").strip():
+            raise ValueError(WHEREABOUTS_NOTE_REQUIRED)
         return self
 
 
@@ -148,7 +154,7 @@ class OwnerUpdate(Strict):
     rrn_absent_in_register: bool | None = None
     address_mismatch: bool | None = None
     whereabouts_unknown: bool | None = None
-    whereabouts_note: str | None = None
+    whereabouts_note: str | None = Field(default=None, max_length=500)
     contact: str | None = Field(default=None, max_length=200)
 
     @model_validator(mode="after")

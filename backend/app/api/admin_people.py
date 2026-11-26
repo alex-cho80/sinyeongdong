@@ -29,6 +29,8 @@ from app.schemas.admin import (
     OwnershipOut,
     OwnershipUpdate,
     OwnerUpdate,
+    WHEREABOUTS_NOTE_REQUIRED,
+    WHEREABOUTS_ROLES,
 )
 from app.security import crypto
 from app.security.rbac import Role, require_role
@@ -103,6 +105,12 @@ def _set_contact(o: Owner, value: str | None) -> None:
     o.contact_encrypted = crypto.encrypt(value) if value else None
 
 
+def _require_whereabouts_role(actor: User) -> None:
+    """Setting or changing 소재불명 (excluded from the denominator) is ADMIN/SUPER_ADMIN only."""
+    if actor.role not in WHEREABOUTS_ROLES:
+        raise HTTPException(status_code=403, detail="forbidden")
+
+
 def _require_contact_role(actor: User) -> None:
     if not _can_see_contact(actor):
         raise HTTPException(status_code=403, detail="forbidden")
@@ -160,6 +168,8 @@ def create_owner(
     data = body.model_dump(exclude={"contact"})
     if "contact" in body.model_fields_set:
         _require_contact_role(actor)
+    if body.whereabouts_unknown:
+        _require_whereabouts_role(actor)
     owner = Owner(**data, source=Source.MANUAL)
     _set_contact(owner, body.contact)
     db.add(owner)
@@ -190,6 +200,12 @@ def update_owner(
     agency = changes["agency_id"] if "agency_id" in changes else owner.agency_id
     if kind == OwnerKind.PUBLIC and not agency:
         raise HTTPException(status_code=422, detail="agency_id is required when kind is PUBLIC")
+    if "whereabouts_unknown" in changes and changes["whereabouts_unknown"] != owner.whereabouts_unknown:
+        _require_whereabouts_role(actor)
+    unknown = changes.get("whereabouts_unknown", owner.whereabouts_unknown)
+    note = changes["whereabouts_note"] if "whereabouts_note" in changes else owner.whereabouts_note
+    if unknown and not (note or "").strip():  # validated on the MERGED state
+        raise HTTPException(status_code=422, detail=WHEREABOUTS_NOTE_REQUIRED)
     for k, v in changes.items():
         setattr(owner, k, v)
     if contact_given:
