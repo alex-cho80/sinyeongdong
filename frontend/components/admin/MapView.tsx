@@ -136,7 +136,11 @@ function MapWorkspace({ boundaryVersion }: { boundaryVersion: string | null }) {
   const opener = useRef<HTMLElement | null>(null);
   const rememberOpener = () => {
     const a = document.activeElement;
-    if (a instanceof HTMLElement && a !== document.body && !a.closest("[data-parcel-panel]")) opener.current = a;
+    // a click on the map focuses MapLibre's (non-tabbable) canvas: that opener is "the map"
+    // (focusMap targets the labelled tab stop), anything else (list row, search) is remembered
+    if (a instanceof HTMLElement && a !== document.body && !a.closest("[data-parcel-panel]") && !a.closest('[role="application"]'))
+      opener.current = a;
+    else opener.current = null;
   };
 
   const select = useCallback(
