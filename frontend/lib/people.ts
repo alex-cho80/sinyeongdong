@@ -79,11 +79,12 @@ export function maskContact(value: string): string {
 export const shareText = (o: { share_num: number; share_den: number }) => `${o.share_num}/${o.share_den}`;
 
 /** Human label of an ownership's asset, resolved through the asset endpoints. */
-export function useAssetLabel(type: AssetType, id: string) {
+export function useAssetLabel(type: AssetType, id: string | null) {
   const qc = useQueryClient();
   return useQuery({
     queryKey: ["admin", "asset-label", type, id] as const,
     staleTime: 60_000,
+    enabled: !!id,
     queryFn: async (): Promise<string> => {
       if (type === "LAND") return parcelLabel(await apiFetch<Parcel>(`/api/admin/assets/parcels/${id}`));
       if (type === "BUILDING") return buildingLabel(await apiFetch<Building>(`/api/admin/assets/buildings/${id}`));

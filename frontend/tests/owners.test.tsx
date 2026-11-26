@@ -1,0 +1,258 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OwnersView } from "@/components/admin/OwnersView";
+import { setCsrfToken } from "@/lib/api";
+import { maskContact } from "@/lib/people";
+import { json, stubFetch, type Call } from "./admin-mock";
+import { renderWithClient } from "./render";
+
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), message: vi.fn() }, Toaster: () => null }));
+vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
+
+beforeEach(() => setCsrfToken(null));
+afterEach(() => vi.unstubAllGlobals());
+
+const owner = (over: Record<string, unknown> = {}) => ({
+  id: "o1", kind: "PRIVATE", agency_id: null, display_name: "소유자 가", rrn_absent_in_register: false, address_mismatch: false,
+  whereabouts_unknown: false, whereabouts_note: null, source: "MANUAL", ...over,
+});
+const own = (over: Record<string, unknown> = {}) => ({ id: "w1", owner_id: "o1", asset_type: "LAND", asset_id: "p1", share_num: 1, share_den: 2, verified: true, source: "MANUAL", ...over });
+const PARCEL = { id: "p1", pnu: "1168010100100010000", address: "서울 종로구 신영동 1-1", jimok: "대", area_m2: null, source: "MANUAL" };
+
+const base = (items: unknown[], ownerships: unknown[] = []) => (c: Call) => {
+  if (c.path === "/api/admin/people/owners" && c.method === "GET") return json({ items, total: items.length });
+  if (/\/api\/admin\/people\/owners\/o1$/.test(c.path) && c.method === "GET") return json({ ...(items[0] as object), ownerships });
+  if (c.path === "/api/admin/assets/parcels/p1") return json(PARCEL);
+  if (c.path === "/api/admin/assets/parcels") return json({ items: [PARCEL], total: 1 });
+  return undefined;
+};
+
+async function openAdd(user: ReturnType<typeof userEvent.setup>) {
+  const add = await screen.findByRole("button", { name: "소유자 추가" });
+  await waitFor(() => expect(add).toBeEnabled());
+  await user.click(add);
+  return screen.findByRole("dialog", { name: "소유자 추가" });
+}
+
+describe("owners", () => {
+  it("kind explicit; PUBLIC requires agency_id", async () => {
+    const user = userEvent.setup();
+    const api = stubFetch("DATA_ENTRY", (c) => (c.method === "POST" ? json(owner({ kind: "PUBLIC", agency_id: "A-1" }), 201) : base([])(c)));
+    renderWithClient(<OwnersView />);
+    const dialog = await openAdd(user);
+    const kind = within(dialog).getByLabelText("종류") as HTMLSelectElement;
+    expect(kind.value).toBe(""); // no silent default
+    await user.type(within(dialog).getByLabelText(/표시명/), "시험 기관");
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    expect(await within(dialog).findByText("소유자 종류를 선택하세요.")).toBeInTheDocument();
+    expect(api.of("POST", /owners$/)).toHaveLength(0);
+
+    await user.selectOptions(kind, "PUBLIC");
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    expect(await within(dialog).findByText(/재산관리청\(기관 ID\)을 입력/)).toBeInTheDocument();
+    expect(api.of("POST", /owners$/)).toHaveLength(0);
+
+    await user.type(within(dialog).getByLabelText(/재산관리청/), "A-1");
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(api.of("POST", /owners$/)).toHaveLength(1));
+    expect(api.of("POST", /owners$/)[0]!.body).toMatchObject({ kind: "PUBLIC", agency_id: "A-1", display_name: "시험 기관" });
+  });
+
+  it("contact column/field absent for non-admin", async () => {
+    const user = userEvent.setup();
+    stubFetch("DATA_ENTRY", base([owner()]));
+    renderWithClient(<OwnersView />);
+    expect(await screen.findByText("소유자 가")).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "연락처" })).toBeNull();
+    const dialog = await openAdd(user);
+    expect(within(dialog).queryByLabelText("연락처")).toBeNull();
+  });
+
+  it("contact masked by default and revealed only on toggle", async () => {
+    const user = userEvent.setup();
+    stubFetch("ADMIN", base([owner({ contact: "010-1234-5678" }), owner({ id: "o2", display_name: "소유자 나", contact: null })]));
+    renderWithClient(<OwnersView />);
+    expect(await screen.findByRole("columnheader", { name: "연락처" })).toBeInTheDocument();
+    const value = await screen.findByTestId("contact-value");
+    expect(value).toHaveTextContent("010-****-5678");
+    expect(document.body.textContent).not.toContain("010-1234-5678"); // not even hidden in the DOM
+    const toggle = screen.getByRole("button", { name: "소유자 가 연락처 보기" });
+    await user.click(toggle);
+    expect(screen.getByTestId("contact-value")).toHaveTextContent("010-1234-5678");
+    await user.click(screen.getByRole("button", { name: "소유자 가 연락처 숨기기" }));
+    expect(screen.getByTestId("contact-value")).toHaveTextContent("010-****-5678");
+  });
+
+  it("contact input has autocomplete off and is only sent when typed", async () => {
+    const user = userEvent.setup();
+    const api = stubFetch("ADMIN", (c) => (c.method === "PUT" ? json(owner()) : base([owner({ contact: "010-1234-5678" })])(c)));
+    renderWithClient(<OwnersView />);
+    await user.click(await screen.findByRole("button", { name: "소유자 가 수정" }));
+    const dialog = await screen.findByRole("dialog", { name: "소유자 수정" });
+    const input = within(dialog).getByLabelText("연락처");
+    expect(input).toHaveAttribute("autocomplete", "off");
+    expect(input).toHaveValue(""); // existing value is never prefilled
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(api.of("PUT", /owners\/o1$/)).toHaveLength(1));
+    expect("contact" in api.of("PUT", /owners\/o1$/)[0]!.body!).toBe(false);
+  });
+
+  it("no 주민등록번호 field anywhere", async () => {
+    const user = userEvent.setup();
+    stubFetch("SUPER_ADMIN", base([owner()], [own()]));
+    renderWithClient(<OwnersView />);
+    const dialog = await openAdd(user);
+    expect(within(dialog).queryByLabelText(/주민|등록번호\s*\(|RRN|resident/i)).toBeNull();
+    expect(within(dialog).queryByPlaceholderText(/주민|RRN/i)).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "취소" }));
+    await user.click(await screen.findByRole("button", { name: "소유자 가 소유 정보" }));
+    const drawer = await screen.findByRole("dialog", { name: /소유 정보/ });
+    expect(within(drawer).queryByLabelText(/주민|RRN/i)).toBeNull();
+    expect(document.body.textContent).not.toContain("주민등록번호");
+  });
+
+  it("maskContact fully masks short or odd values", () => {
+    expect(maskContact("010-1234-5678")).toBe("010-****-5678");
+    expect(maskContact("12345")).toBe("****");
+    expect(maskContact("")).toBe("****");
+  });
+
+  it("소재불명 flags and note are shown as text", async () => {
+    stubFetch("ADMIN", base([owner({ whereabouts_unknown: true, address_mismatch: true, whereabouts_note: "등기부상 주소 이전" })]));
+    renderWithClient(<OwnersView />);
+    expect(await screen.findByText("소재불명")).toBeInTheDocument();
+    expect(screen.getByText("주소 불일치")).toBeInTheDocument();
+    expect(screen.getByText("등기부상 주소 이전")).toBeInTheDocument();
+  });
+});
+
+describe("ownerships", () => {
+  async function openDrawer(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole("button", { name: "소유자 가 소유 정보" }));
+    return screen.findByRole("dialog", { name: /소유 정보/ });
+  }
+  async function openAddOwnership(user: ReturnType<typeof userEvent.setup>, drawer: HTMLElement) {
+    const btn = within(drawer).getByRole("button", { name: "소유 정보 추가" });
+    await waitFor(() => expect(btn).toBeEnabled());
+    await user.click(btn);
+    return screen.findByRole("dialog", { name: "소유 정보 추가" });
+  }
+
+  it("lists asset label, share fraction and verified badge", async () => {
+    const user = userEvent.setup();
+    stubFetch("ADMIN", base([owner()], [own()]));
+    renderWithClient(<OwnersView />);
+    const drawer = await openDrawer(user);
+    expect(await within(drawer).findByText(/1168010100100010000/)).toBeInTheDocument();
+    expect(within(drawer).getByText("1/2")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("verified-badge")).toHaveTextContent("검증됨");
+  });
+
+  it("share validation num<=den", async () => {
+    const user = userEvent.setup();
+    const api = stubFetch("ADMIN", base([owner()], []));
+    renderWithClient(<OwnersView />);
+    const drawer = await openDrawer(user);
+    const dlg = await openAddOwnership(user, drawer);
+    await user.selectOptions(within(dlg).getByLabelText("자산 종류"), "LAND");
+    await user.click(await within(dlg).findByLabelText(/^토지 \(PNU/));
+    await user.click(await within(dlg).findByRole("option", { name: /1168010100100010000/ }));
+    await user.click(within(dlg).getByLabelText("검증됨"));
+    await user.clear(within(dlg).getByLabelText("분자"));
+    await user.type(within(dlg).getByLabelText("분자"), "3");
+    await user.clear(within(dlg).getByLabelText("분모"));
+    await user.type(within(dlg).getByLabelText("분모"), "2");
+    await user.click(within(dlg).getByRole("button", { name: "저장" }));
+    expect(await within(dlg).findByText("분자는 분모보다 클 수 없습니다.")).toBeInTheDocument();
+    await user.clear(within(dlg).getByLabelText("분모"));
+    await user.type(within(dlg).getByLabelText("분모"), "0");
+    await user.click(within(dlg).getByRole("button", { name: "저장" }));
+    expect(await within(dlg).findByText("분모는 1 이상의 정수여야 합니다.")).toBeInTheDocument();
+    expect(api.of("POST", /ownerships$/)).toHaveLength(0);
+  });
+
+  it("verified must be chosen explicitly", async () => {
+    const user = userEvent.setup();
+    const api = stubFetch("ADMIN", base([owner()], []));
+    renderWithClient(<OwnersView />);
+    const drawer = await openDrawer(user);
+    const dlg = await openAddOwnership(user, drawer);
+    await user.selectOptions(within(dlg).getByLabelText("자산 종류"), "LAND");
+    await user.click(await within(dlg).findByLabelText(/^토지 \(PNU/));
+    await user.click(await within(dlg).findByRole("option", { name: /1168010100100010000/ }));
+    await user.click(within(dlg).getByRole("button", { name: "저장" }));
+    expect(await within(dlg).findByText("검증 여부를 선택하세요.")).toBeInTheDocument();
+    expect(api.of("POST", /ownerships$/)).toHaveLength(0);
+  });
+
+  it("duplicate 409 message and not-found message", async () => {
+    const user = userEvent.setup();
+    let detail = "duplicate ownership";
+    let status = 409;
+    stubFetch("ADMIN", (c) => (c.method === "POST" ? json({ detail }, status) : base([owner()], [])(c)));
+    renderWithClient(<OwnersView />);
+    const drawer = await openDrawer(user);
+    const dlg = await openAddOwnership(user, drawer);
+    await user.selectOptions(within(dlg).getByLabelText("자산 종류"), "LAND");
+    await user.click(await within(dlg).findByLabelText(/^토지 \(PNU/));
+    await user.click(await within(dlg).findByRole("option", { name: /1168010100100010000/ }));
+    await user.click(within(dlg).getByLabelText("검증됨"));
+    await user.click(within(dlg).getByRole("button", { name: "저장" }));
+    expect(await within(dlg).findByRole("alert")).toHaveTextContent("이미 같은 소유자와 같은 자산의 소유 정보가 있습니다");
+    detail = "asset not found";
+    status = 404;
+    await user.click(within(dlg).getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(within(dlg).getByRole("alert")).toHaveTextContent("자산을 찾을 수 없습니다"));
+  });
+
+  it("mutation invalidates consent/dashboard/summary queries", async () => {
+    const user = userEvent.setup();
+    const api = stubFetch("ADMIN", (c) => (c.method === "POST" ? json(own({ id: "w2" }), 201) : base([owner()], [])(c)));
+    const { spy } = renderWithClient(<OwnersView />);
+    const drawer = await openDrawer(user);
+    const dlg = await openAddOwnership(user, drawer);
+    await user.selectOptions(within(dlg).getByLabelText("자산 종류"), "LAND");
+    await user.click(await within(dlg).findByLabelText(/^토지 \(PNU/));
+    await user.click(await within(dlg).findByRole("option", { name: /1168010100100010000/ }));
+    await user.click(within(dlg).getByLabelText("검증됨"));
+    await user.click(within(dlg).getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(api.of("POST", /ownerships$/)).toHaveLength(1));
+    expect(api.of("POST", /ownerships$/)[0]!.body).toMatchObject({ owner_id: "o1", asset_type: "LAND", asset_id: "p1", share_num: 1, share_den: 1, verified: true });
+    await waitFor(() => {
+      const keys = spy.invalidate.map((k) => k.join("/"));
+      expect(keys).toContain("consents");
+      expect(keys).toContain("admin/dashboard");
+      expect(keys).toContain("public/summary");
+    });
+  });
+
+  it("delete asks for confirmation (and names the recalculation)", async () => {
+    const user = userEvent.setup();
+    const api = stubFetch("ADMIN", (c) => (c.method === "DELETE" ? new Response(null, { status: 204 }) : base([owner()], [own()])(c)));
+    const { spy } = renderWithClient(<OwnersView />);
+    const drawer = await openDrawer(user);
+    await user.click(await within(drawer).findByRole("button", { name: /소유 정보 삭제/ }));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm).toHaveTextContent("재산정");
+    expect(within(confirm).getByRole("button", { name: "취소" })).toHaveFocus();
+    expect(api.of("DELETE", /ownerships/)).toHaveLength(0);
+    await user.click(within(confirm).getByRole("button", { name: "취소" }));
+    expect(api.of("DELETE", /ownerships/)).toHaveLength(0);
+
+    await user.click(within(drawer).getByRole("button", { name: /소유 정보 삭제/ }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "삭제 확인" }));
+    await waitFor(() => expect(api.of("DELETE", /ownerships\/w1$/)).toHaveLength(1));
+    await waitFor(() => expect(spy.invalidate.map((k) => k.join("/"))).toContain("consents"));
+  });
+
+  it("READ_ONLY cannot add, edit or delete", async () => {
+    const user = userEvent.setup();
+    stubFetch("READ_ONLY", base([owner()], [own()]));
+    renderWithClient(<OwnersView />);
+    expect(await screen.findByRole("button", { name: "소유자 추가" })).toBeDisabled();
+    const drawer = await openDrawer(user);
+    expect(await within(drawer).findByRole("button", { name: "소유 정보 추가" })).toBeDisabled();
+    expect(within(drawer).queryByRole("button", { name: /삭제|수정/ })).toBeNull();
+  });
+});
