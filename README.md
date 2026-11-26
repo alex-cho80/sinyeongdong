@@ -39,4 +39,10 @@ docker compose --profile e2e down                   # 정리
 
 동의 입력 스펙(`consent-entry.spec.ts`)은 `e2e-seeder` 서비스(`frontend/e2e/seeder.py`)를 통해 beforeAll에서 합성 데이터(테스트빌라, 소유자 A/B/C)와 역할별 테스트 사용자(DATA_ENTRY/CONSENT_REVIEWER/READ_ONLY)를 만들고 afterAll에서 모두 지웁니다. 스택 시작 시에는 아무것도 시드하지 않으므로 공개 화면의 빈 DB 테스트는 기본 실행에서도 항상 실행됩니다.
 
+연계/가져오기/건물 유형 스펙(`connections`, `import`, `housing`)도 같은 방식으로 시드하며, ADMIN 역할 테스트 사용자(`e2e-adminrole@example.org`)가 추가되었습니다. 이 스펙들은 합성 데이터와 가짜 인증키 문자열만 사용하고 외부 공공데이터 API를 호출하지 않습니다.
+
+### 공공데이터 연계 화면에서 인증키 입력하기 (최고관리자)
+
+`/admin/public-data` → 02 주소 API / 03 건축물대장 조회 / 04 토지대장 타일의 "연결 설정" → 서비스 이름, 엔드포인트("제안 주소 사용"으로 채울 수 있음), 인증키(붙여넣기), (토지대장만) V-World 등록 도메인 입력 → 저장 → "연결 테스트". 인증키는 저장 후 다시 표시되지 않고 끝 4자리(`****abcd`)만 보입니다. 접속 주소를 바꾸면 인증키를 다시 입력해야 합니다. 키 없이 흐름만 보려면 "시험용(MOCK) 연결 추가"(가상 데이터, 주민 화면에는 '시험 데이터'로 표시).
+
 Playwright 이미지 태그는 `frontend/package.json`의 `@playwright/test` 버전과 같아야 합니다.

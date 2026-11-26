@@ -2,7 +2,7 @@
 
 seed:  one building (테스트빌라) on one parcel with three units owned by 소유자 A / B / C (one voter
        unit each, all intent UNKNOWN) plus three throwaway users sharing the e2e password / TOTP
-       secret: DATA_ENTRY, CONSENT_REVIEWER, READ_ONLY (the SUPER_ADMIN comes from seed_e2e.py).
+       secret: DATA_ENTRY, CONSENT_REVIEWER, READ_ONLY, ADMIN (the SUPER_ADMIN comes from seed_e2e.py).
 clear: removes everything seeded and every other data row (all tables except users/sessions and the
        e2e SUPER_ADMIN), so the database is empty again for the public empty-state test.
 
@@ -26,6 +26,7 @@ ROLE_USERS = {
     "e2e-dataentry@example.org": "DATA_ENTRY",
     "e2e-reviewer@example.org": "CONSENT_REVIEWER",
     "e2e-readonly@example.org": "READ_ONLY",
+    "e2e-adminrole@example.org": "ADMIN",
 }
 OWNERS = [("A", "101"), ("B", "102"), ("C", "103")]
 

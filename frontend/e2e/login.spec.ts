@@ -42,7 +42,7 @@ test("password then TOTP reaches /admin", async ({ page }) => {
 
   await expect(page).toHaveURL(/\/admin$/);
   await expect(page.getByRole("heading", { name: "종합 대시보드" })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "주 메뉴" }).getByRole("link")).toHaveCount(12);
+  await expect(page.getByRole("navigation", { name: "주 메뉴" }).getByRole("link")).toHaveCount(13);
   await expect(page.getByText(email).first()).toBeVisible();
 
   // session survives a reload (cookie + /api/auth/me), then logout returns to login
