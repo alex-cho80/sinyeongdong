@@ -29,6 +29,7 @@ ROLE_USERS = {
     "e2e-adminrole@example.org": "ADMIN",
 }
 OWNERS = [("A", "101"), ("B", "102"), ("C", "103")]
+TMP_USER_PREFIX = "e2e-tmp-"
 
 
 def _guard() -> None:
@@ -119,7 +120,9 @@ def clear() -> None:
     from app.models.base import Base
 
     with sessionmaker(bind=get_engine())() as db:
-        ids = list(db.scalars(select(User.id).where(User.email.in_(list(ROLE_USERS)))))
+        # role users + throwaway users created through the UI by settings.spec.ts
+        ids = list(db.scalars(select(User.id).where(
+            User.email.in_(list(ROLE_USERS)) | User.email.like(f"{TMP_USER_PREFIX}%"))))
         tables = [t.name for t in Base.metadata.sorted_tables if t.name not in KEEP_TABLES]
         if tables:
             db.execute(text("TRUNCATE " + ", ".join(f'"{t}"' for t in tables) + " RESTART IDENTITY CASCADE"))

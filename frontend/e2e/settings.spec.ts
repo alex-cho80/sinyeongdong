@@ -1,0 +1,215 @@
+import { expect, test, type BrowserContext } from "@playwright/test";
+import * as OTPAuth from "otpauth";
+import { ADMIN_ROLE, SUPER, csrf, sessions, useSeededDatabase } from "./helpers";
+
+/**
+ * Task 15C: 데이터 검증, 시스템 설정 (산정 정책 + 사용자 관리), 변경 이력.
+ * Synthetic data from seed_consents.py (테스트빌라 + 소유자 A/B/C on units; the parcel has NO
+ * land ownership, so the rate stays 잠정 until the test records one). Runs in order; no fixed sleeps.
+ * The target ratio below is an arbitrary TEST value typed by the test; the product never suggests one.
+ */
+test.describe.configure({ mode: "serial" });
+useSeededDatabase(test);
+const contextFor = sessions();
+
+const TEST_RATIO = "0.5";
+const PARCEL_PNU = "9999900000000000001";
+
+type Pub = { official_status: string; target_ratio: number | null; additional_needed: number | null };
+
+/** Public summary, or null while rate limited (30/min per IP, shared with the other specs) — polled again. */
+async function publicSummary(ctx: BrowserContext): Promise<Pub | null> {
+  const res = await ctx.request.get("/api/public/summary");
+  if (res.status() === 429) return null;
+  expect(res.status()).toBe(200);
+  return (await res.json()) as Pub;
+}
+
+/** Admin view of the latest snapshot (not rate limited, not cached). */
+async function snapshot(ctx: BrowserContext) {
+  const d = (await (await ctx.request.get("/api/admin/dashboard")).json()) as { latest_snapshot: { provisional: boolean; policy_version: number; target_reached: boolean | null } };
+  return d.latest_snapshot;
+}
+
+test("validation page shows the seeded gaps (real 0 vs —) and drills into the parcel list", async ({ browser }) => {
+  const ctx = await contextFor(browser, ADMIN_ROLE);
+  const page = await ctx.newPage();
+  await page.goto("/admin/validation");
+  await expect(page.getByRole("heading", { name: "데이터 검증" })).toBeVisible();
+  await expect(page.getByText("소유권 미확인 항목이 있으면 동의율은 '잠정'으로만 표시됩니다.")).toBeVisible();
+  await expect(page.getByTestId("count-parcels_without_ownership")).toHaveText("1");
+  await expect(page.getByTestId("count-units_without_ownership")).toHaveText("0");
+  await expect(page.getByTestId("count-buildings_without_ownership")).toHaveText("0");
+  // no boundary / official list in the e2e DB: not applicable, never 0
+  await expect(page.getByTestId("count-parcels_without_geometry")).toHaveText("—");
+  await page.getByRole("button", { name: "소유자 없는 토지 목록 보기" }).click();
+  const table = page.getByRole("table", { name: "소유자 없는 토지 목록" });
+  await expect(table.getByText(PARCEL_PNU)).toBeVisible();
+  await expect(page.getByRole("link", { name: "토지 관리에서 고치기" })).toHaveAttribute("href", "/admin/parcels");
+  await ctx.close();
+});
+
+test("non-super-admin: settings shows a notice; history has no audit tab", async ({ browser }) => {
+  const ctx = await contextFor(browser, ADMIN_ROLE);
+  const page = await ctx.newPage();
+  await page.goto("/admin/settings");
+  await expect(page.getByText("이 화면은 최고관리자만 사용할 수 있습니다.")).toBeVisible();
+  await expect(page.getByRole("navigation").getByRole("link", { name: "시스템 설정" })).toHaveCount(0);
+  await page.goto("/admin/reports/history");
+  await expect(page.getByRole("tab", { name: "동의 변경" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "감사 로그" })).toHaveCount(0);
+  expect((await ctx.request.get("/api/super/audit-logs")).status()).toBe(403);
+  await ctx.close();
+});
+
+test("policy: typed draft, explicit approval, public summary stays 잠정 until assets are verified", async ({ browser }) => {
+  test.setTimeout(240_000); // public summary: 15 s cache + shared per-IP rate limit
+  const ctx = await contextFor(browser, SUPER);
+  const page = await ctx.newPage();
+  await page.goto("/admin/settings");
+  await expect(page.getByText("기본(잠정) 정책 — 승인된 정책 없음")).toBeVisible();
+
+  await page.getByRole("button", { name: "새 정책 버전 작성" }).click();
+  const form = page.getByRole("form", { name: "새 정책 버전" });
+  await expect(form.getByLabel("목표 동의율")).toHaveValue("");
+  await expect(form.getByRole("radio", { name: "이상" })).not.toBeChecked();
+  await expect(form.getByRole("radio", { name: "초과" })).not.toBeChecked();
+  await expect(form.getByLabel("공동소유 대표 동의 기준")).toHaveValue("");
+  await form.getByLabel("목표 동의율").fill(TEST_RATIO);
+  await form.getByRole("radio", { name: "초과" }).check(); // chosen explicitly by the test
+  await form.getByLabel("공동소유 대표 동의 기준").fill("0.75");
+  await form.getByLabel("법령명 1").fill("e2e 시험용 근거");
+  await form.getByLabel("출처 URL 1").fill("https://example.org/e2e");
+  await form.getByRole("button", { name: "초안으로 저장" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "초안으로 저장했습니다" }).first()).toBeVisible();
+
+  const rows = page.getByRole("table", { name: "정책 버전 목록" });
+  await expect(rows.getByText("초안(미승인)")).toBeVisible();
+  await expect(rows.getByRole("link", { name: /e2e 시험용 근거/ })).toHaveAttribute("rel", /noopener/);
+  await page.getByRole("button", { name: "버전 1 승인" }).click();
+  const dlg = page.getByRole("alertdialog");
+  await expect(dlg).toContainText("승인하면 이후 산정 결과의 공식(잠정) 동의율이 이 정책 기준으로 계산됩니다.");
+  await dlg.getByRole("button", { name: "승인 확인" }).click();
+  await expect(rows.getByText("현재 적용")).toBeVisible();
+  await expect(page.getByText("현재 적용 중인 정책: 버전 1")).toBeVisible();
+
+  // the seeded parcel has no land ownership -> still provisional, no target / no 목표 달성
+  const snap = await snapshot(ctx);
+  expect(snap.policy_version).toBe(1);
+  expect(snap.provisional).toBe(true);
+  expect(snap.target_reached).toBeNull();
+  let prov: Pub | null = null;
+  await expect
+    .poll(async () => (prov = await publicSummary(ctx))?.official_status ?? "RATE_LIMITED", { timeout: 90_000, intervals: [5_000] })
+    .toBe("PROVISIONAL");
+  expect(prov!.target_ratio).toBeNull();
+  expect(prov!.additional_needed).toBeNull();
+
+  // record a verified land ownership for the parcel -> no blocker left -> official
+  const headers = await csrf(ctx);
+  const parcels = await (await ctx.request.get(`/api/admin/assets/parcels?q=${PARCEL_PNU}`)).json();
+  const owners = await (await ctx.request.get(`/api/admin/people/owners?q=${encodeURIComponent("소유자 A")}`)).json();
+  const res = await ctx.request.post("/api/admin/people/ownerships", {
+    headers,
+    data: { owner_id: owners.items[0].id, asset_type: "LAND", asset_id: parcels.items[0].id, verified: true },
+  });
+  expect(res.status()).toBe(201);
+  expect((await snapshot(ctx)).provisional).toBe(false);
+  let official: Pub | null = null;
+  await expect
+    .poll(async () => (official = await publicSummary(ctx))?.official_status ?? "RATE_LIMITED", { timeout: 90_000, intervals: [5_000] })
+    .toBe("OFFICIAL");
+  expect(official!.target_ratio).toBe(0.5);
+
+  await page.goto("/admin/validation");
+  await expect(page.getByTestId("count-parcels_without_ownership")).toHaveText("0");
+  await ctx.close();
+});
+
+test("history shows the consent change made in this spec, with the actor email", async ({ browser }) => {
+  const admin = await contextFor(browser, ADMIN_ROLE);
+  const list = (await (await admin.request.get("/api/admin/consents?page_size=200")).json()) as {
+    items: { voter_id: string; owner_display_name: string; version: number }[];
+  };
+  const b = list.items.find((r) => r.owner_display_name === "소유자 B")!;
+  const put = await admin.request.put(`/api/admin/consents/${b.voter_id}`, { headers: await csrf(admin), data: { intent: "AGREE", version: b.version } });
+  expect(put.status()).toBe(200);
+  await admin.close();
+
+  const ctx = await contextFor(browser, SUPER);
+  const page = await ctx.newPage();
+  await page.goto("/admin/reports");
+  await page.getByRole("link", { name: "변경 이력 보기" }).click();
+  await expect(page).toHaveURL(/\/admin\/reports\/history$/);
+  const table = page.getByRole("table", { name: "동의 변경 이력" });
+  const row = table.getByRole("row").filter({ hasText: b.voter_id }).filter({ hasText: "의사: 미확인 → 동의" });
+  await expect(row).toContainText(ADMIN_ROLE);
+  await expect(row).not.toContainText("소유자 B"); // no owner names in consent history
+
+  await page.getByRole("tab", { name: "소유권 변경" }).click();
+  await expect(page.getByRole("table", { name: "소유권 변경 이력" }).getByText(SUPER).first()).toBeVisible();
+
+  await page.getByRole("tab", { name: "감사 로그" }).click();
+  await page.getByLabel("작업(앞부분 일치)").fill("policy.");
+  await page.getByRole("button", { name: "조회" }).click();
+  await expect(page.getByRole("table", { name: "감사 로그" }).getByText("policy.approve")).toBeVisible();
+  await ctx.close();
+});
+
+test("users: create with a generated password, the user enrols MFA, MFA reset ends their session", async ({ browser }) => {
+  const email = `e2e-tmp-${Date.now()}@example.org`;
+  const ctx = await contextFor(browser, SUPER);
+  const page = await ctx.newPage();
+  await page.goto("/admin/settings");
+  await page.getByRole("tab", { name: "사용자 관리" }).click();
+  await page.getByRole("button", { name: "사용자 추가" }).click();
+  const dlg = page.getByRole("dialog", { name: "사용자 추가" });
+  await expect(dlg.getByLabel("역할")).toHaveValue("");
+  await dlg.getByLabel("이메일").fill(email);
+  await dlg.getByLabel("역할").selectOption("READ_ONLY");
+  await dlg.getByRole("button", { name: "무작위 생성" }).click();
+  const password = (await dlg.getByTestId("generated-password").textContent())!.trim();
+  expect(password.length).toBeGreaterThanOrEqual(20);
+  await dlg.getByRole("button", { name: "사용자 만들기" }).click();
+  await expect(dlg.getByText("사용자를 만들었습니다. 비밀번호를 전달한 뒤 창을 닫으세요.")).toBeVisible();
+  expect(page.url()).not.toContain(password);
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }))).not.toContain(password);
+  await dlg.getByRole("button", { name: "닫기" }).click();
+  await expect(page.getByText(password)).toHaveCount(0);
+  const row = page.getByRole("table", { name: "사용자 목록" }).getByRole("row").filter({ hasText: email });
+  await expect(row).toContainText("미등록");
+
+  // the new user signs in and enrols MFA with the shown secret
+  const userCtx = await browser.newContext();
+  const up = await userCtx.newPage();
+  await up.goto("/admin/login");
+  await up.getByLabel("이메일").fill(email);
+  await up.getByLabel("비밀번호").fill(password);
+  await up.getByRole("button", { name: "로그인" }).click();
+  await expect(up.getByRole("heading", { name: "2단계 인증 등록" })).toBeVisible();
+  const secret = (await up.locator("p.font-mono").first().textContent())!.trim();
+  const code = new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(secret), digits: 6, period: 30 }).generate();
+  await up.getByLabel("인증 코드 (6자리)").fill(code);
+  await up.getByRole("button", { name: "확인" }).click();
+  await expect(up).toHaveURL(/\/admin$/);
+  await expect(up.getByRole("navigation").first().getByRole("link", { name: "시스템 설정" })).toHaveCount(0);
+
+  await page.reload();
+  await page.getByRole("tab", { name: "사용자 관리" }).click();
+  await expect(row).toContainText("등록됨");
+  await row.getByRole("button", { name: `${email} MFA 재설정` }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText("모든 로그인 세션이 즉시 종료");
+  await confirm.getByRole("button", { name: "MFA 재설정 확인" }).click();
+  await expect(row).toContainText("미등록");
+
+  // their session was revoked server-side
+  expect((await userCtx.request.get("/api/auth/me")).status()).toBe(401);
+  await userCtx.close();
+
+  // self-protection: own row has no destructive controls
+  const mine = page.getByRole("table", { name: "사용자 목록" }).getByRole("row").filter({ hasText: SUPER });
+  await expect(mine).toContainText("본인 계정");
+  await expect(mine.getByRole("button")).toHaveCount(0);
+  await ctx.close();
+});
