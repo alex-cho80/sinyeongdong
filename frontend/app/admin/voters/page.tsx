@@ -1,7 +1,6 @@
-import { PlaceholderPage } from "@/components/PlaceholderPage";
+import { redirect } from "next/navigation";
 
-export const metadata = { title: "동의 대상자 관리" };
-
+// the old placeholder route; 동의 대상자 관리 now lives at /admin/consents
 export default function Page() {
-  return <PlaceholderPage title="동의 대상자 관리" />;
+  redirect("/admin/consents");
 }

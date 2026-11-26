@@ -32,8 +32,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/admin/buildings", label: "건축물 관리", icon: Building2, roles: ALL },
   { href: "/admin/units", label: "세대 및 전유부 관리", icon: Home, roles: ALL },
   { href: "/admin/owners", label: "소유자 관리", icon: UserSquare, roles: ALL },
-  { href: "/admin/voters", label: "동의 대상자 관리", icon: Users, roles: ALL },
-  { href: "/admin/consents", label: "동의서 관리", icon: FileCheck2, roles: ALL },
+  { href: "/admin/consents", label: "동의 대상자 관리", icon: Users, roles: ALL },
+  { href: "/admin/consent-documents", label: "동의서 관리", icon: FileCheck2, roles: ALL },
   { href: "/admin/reports", label: "통계 및 보고서", icon: BarChart3, roles: ALL },
   // read-only view of connections for everyone; API key entry inside is SUPER_ADMIN (backend-enforced)
   { href: "/admin/public-data", label: "공공데이터 연계", icon: ShieldCheck, roles: ALL },

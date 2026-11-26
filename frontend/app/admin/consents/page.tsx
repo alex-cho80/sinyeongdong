@@ -1,7 +1,7 @@
-import { PlaceholderPage } from "@/components/PlaceholderPage";
+import { ConsentsView } from "@/components/admin/ConsentsView";
 
-export const metadata = { title: "동의서 관리" };
+export const metadata = { title: "동의 대상자 관리" };
 
 export default function Page() {
-  return <PlaceholderPage title="동의서 관리" />;
+  return <ConsentsView />;
 }

@@ -55,7 +55,8 @@ services:
         condition: service_healthy
     volumes:
       - ./frontend/e2e/seed_e2e.py:/seed/seed_e2e.py:ro
-    command: sh -c "python /seed/seed_e2e.py && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+      - ./frontend/e2e/seed_consents.py:/seed/seed_consents.py:ro
+    command: sh -c "python /seed/seed_e2e.py && python /seed/seed_consents.py && uvicorn app.main:app --host 0.0.0.0 --port 8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/health')"]
       interval: 3s
