@@ -280,19 +280,24 @@ function writeRow(qc: QueryClient, voterId: string, fn: (r: ConsentRow) => Conse
   );
 }
 
-interface Delta {
+export interface Delta {
   from: Intent;
   to: Intent;
 }
 
-function shiftCounts(qc: QueryClient, d: Delta, sign: 1 | -1) {
-  qc.setQueryData<ConsentSummary | null>(consentKeys.summary, (old) => {
-    if (!old) return old;
-    const counts = { ...old.counts };
-    counts[d.from] = Math.max(0, counts[d.from] - sign);
-    counts[d.to] = counts[d.to] + sign;
-    return { ...old, counts };
-  });
+/**
+ * Optimistic counts are DERIVED (server summary + deltas of the changes still being saved), never
+ * written into the cached summary: a summary that arrives mid-save, a server summary replacing it,
+ * or a rollback can then never double-apply or reverse a delta. No summary stays no summary.
+ */
+export function applyDeltas(summary: ConsentSummary | null | undefined, deltas: readonly Delta[]): ConsentSummary | null | undefined {
+  if (!summary || deltas.length === 0) return summary;
+  const counts = { ...summary.counts };
+  for (const d of deltas) {
+    counts[d.from] -= 1;
+    counts[d.to] += 1;
+  }
+  return { ...summary, counts };
 }
 
 // ---- the mutation ----------------------------------------------------------
@@ -350,9 +355,15 @@ export function useSetConsent() {
   const submitRef = useRef<(row: ConsentRow, patch: ConsentPatch) => boolean>(() => false);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [notices, setNotices] = useState<ReadonlySet<string>>(new Set());
+  const [pendingDeltas, setPendingDeltas] = useState<readonly Delta[]>([]);
   const [announcement, setAnnouncement] = useState({ text: "", n: 0 });
 
-  const syncBusy = () => setBusy(new Set([...busyRef.current].filter(([, n]) => n > 0).map(([k]) => k)));
+  const syncBusy = () => {
+    setBusy(new Set([...busyRef.current].filter(([, n]) => n > 0).map(([k]) => k)));
+    const ds: Delta[] = [];
+    for (const q of queues.current.values()) for (const t of q.tasks) if (t.delta && !t.cancelled) ds.push(t.delta);
+    setPendingDeltas(ds);
+  };
   const bump = (key: string, by: 1 | -1) => busyRef.current.set(key, Math.max(0, (busyRef.current.get(key) ?? 0) + by));
   const announce = (text: string) => setAnnouncement((a) => ({ text, n: a.n + 1 }));
   const setNotice = (id: string, on: boolean) => {
@@ -378,7 +389,6 @@ export function useSetConsent() {
     q.tasks = [];
     for (const t of dropped) {
       t.cancelled = true;
-      if (t.delta) shiftCounts(qc, t.delta, -1);
       bump(t.key, -1);
     }
     // restore exactly the fields the dropped patches touched, from the last confirmed server row
@@ -431,11 +441,7 @@ export function useSetConsent() {
       q.projected = next;
       writeRow(qc, task.id, (cur) => (cur.version > res.row.version ? cur : next)); // never lower a version
       const summary = normalizeSummary(res.summary);
-      if (summary) {
-        qc.setQueryData(consentKeys.summary, summary);
-        for (const other of queues.current.values())
-          for (const t of other.tasks) if (t.delta && !t.cancelled) shiftCounts(qc, t.delta, 1);
-      }
+      if (summary) qc.setQueryData(consentKeys.summary, summary);
       bump(task.key, -1);
       syncBusy();
       announce(task.notice ? "저장됨. 검증이 해제되었습니다" : "저장됨");
@@ -472,13 +478,12 @@ export function useSetConsent() {
       void qc.cancelQueries({ queryKey: consentKeys.list });
       q.projected = applyPatch(before, patch);
       writeRow(qc, row.voter_id, (r) => applyPatch(r, patch));
-      if (delta) shiftCounts(qc, delta, 1);
       if (notice) setNotice(row.voter_id, true);
       bump(key, 1);
-      syncBusy();
 
       const task: Task = { id: row.voter_id, key, patch, delta, notice, cancelled: false };
       q.tasks.push(task);
+      syncBusy();
       q.tail = q.tail.then(() => run(task));
       return true;
     },
@@ -487,5 +492,5 @@ export function useSetConsent() {
   );
   submitRef.current = submit;
 
-  return { submit, busy, notices, announcement, isPending: put.isPending };
+  return { submit, busy, notices, pendingDeltas, announcement, isPending: put.isPending };
 }

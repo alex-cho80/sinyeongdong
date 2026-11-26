@@ -105,7 +105,17 @@ async function seeder(action: "seed" | "clear") {
 }
 
 test.beforeAll(() => seeder("seed"));
-test.afterAll(() => seeder("clear"));
+test.afterAll(async () => {
+  await seeder("clear");
+  // /api/public/summary is cached by the backend for ~15 s: wait until it reflects the empty database,
+  // otherwise the public empty-state spec could see the seeded data (and skip) depending on timing
+  const base = process.env.E2E_BASE_URL ?? "http://localhost:3000";
+  await expect
+    .poll(async () => ((await (await fetch(`${base}/api/public/summary`)).json()) as { parcels: number }).parcels, {
+      timeout: 40_000,
+    })
+    .toBe(0);
+});
 
 test.beforeEach(async ({ browser }) => {
   const admin = await contextFor(browser, ADMIN);
@@ -124,6 +134,7 @@ test("admin sets 동의 inline and the top summary updates without a navigation"
   await page.evaluate(() => ((window as unknown as { __marker: string }).__marker = "alive"));
 
   const agree = page.getByTestId("summary-AGREE");
+  await expect(agree).toHaveText(/^\d+$/); // the first server summary has arrived ("—" until then)
   const before = Number(await agree.innerText());
   const putDone = page.waitForResponse(isConsentPut);
   await choose(page, "소유자 A", "동의");
@@ -228,6 +239,7 @@ test("failed save (network route abort) rolls back the select", async ({ browser
   const ctx = await contextFor(browser, ADMIN);
   const page = await openConsents(ctx);
   const agree = page.getByTestId("summary-AGREE");
+  await expect(agree).toHaveText(/^\d+$/); // wait for the real condition: the first server summary
   const before = await agree.innerText();
 
   await page.route(/\/api\/admin\/consents\/[^/?]+$/, (route) =>
@@ -245,5 +257,32 @@ test("failed save (network route abort) rolls back the select", async ({ browser
   await page.getByRole("button", { name: "다시 시도" }).click();
   expect((await retried).status()).toBe(200);
   await expect(intentBox(page, "소유자 A")).toHaveText("동의");
+  await ctx.close();
+});
+
+test("a late summary shows — (never 0) and a failed save does not corrupt it", async ({ browser }) => {
+  const ctx = await contextFor(browser, ADMIN);
+  const page = await ctx.newPage();
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route("**/api/admin/dashboard", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await page.goto("/admin/consents");
+  await expect(intentBox(page, "소유자 A")).toBeVisible();
+  const agree = page.getByTestId("summary-AGREE");
+  await expect(agree).toHaveText("—"); // unknown, not 0
+
+  await page.route(/\/api\/admin\/consents\/[^/?]+$/, (route) =>
+    route.request().method() === "PUT" ? route.abort("failed") : route.continue(),
+  );
+  await choose(page, "소유자 A", "동의");
+  await expect(page.getByText("저장하지 못했습니다. 변경을 되돌렸습니다.")).toBeVisible();
+  await expect(agree).toHaveText("—");
+
+  release(); // the summary arrives after the failed save: the seeded rows are all 미확인
+  await expect(agree).toHaveText("0");
+  await expect(page.getByTestId("summary-UNKNOWN")).toHaveText("3");
   await ctx.close();
 });

@@ -98,6 +98,8 @@ interface Opts {
   put?: (id: string, body: Record<string, unknown>, n: number) => Response | Promise<Response>;
   explain?: Record<string, unknown>;
   superseded?: Row[];
+  /** hold the dashboard (summary) response */
+  dashboard?: Promise<Response>;
 }
 
 function setup(opts: Opts = {}) {
@@ -111,6 +113,7 @@ function setup(opts: Opts = {}) {
     calls.push({ method, url, body });
     const path = url.split("?")[0]!;
     if (path === "/api/auth/me") return json({ email: "t@example.org", role: opts.role ?? "ADMIN", csrf_token: "csrf" });
+    if (path === "/api/admin/dashboard" && opts.dashboard) return opts.dashboard;
     if (path === "/api/admin/dashboard") return json({ latest_snapshot: opts.snapshot === undefined ? SNAP : opts.snapshot });
     if (path === "/api/admin/consents/superseded")
       return json({ items: opts.superseded ?? [], total: (opts.superseded ?? []).length });
@@ -269,6 +272,25 @@ describe("consent table", () => {
 
     d.resolve(okRow(A(), { intent: "AGREE" }, 4));
     await waitFor(() => expect(screen.getByTestId("summary-AGREE")).toHaveTextContent("5"));
+  });
+
+  it("a summary that arrives while a change is in flight is not corrupted by the later rollback", async () => {
+    const dash = deferred();
+    const put = deferred();
+    setup({ dashboard: dash.promise, put: () => put.promise });
+    const { user } = await renderView();
+    expect(screen.getByTestId("summary-AGREE")).toHaveTextContent("—"); // not loaded: unknown, never 0
+
+    await choose(user, "소유자 A", "동의"); // optimistic change while there is no summary yet
+    expect(screen.getByTestId("summary-AGREE")).toHaveTextContent("—");
+
+    dash.resolve(json({ latest_snapshot: SNAP })); // server counts: AGREE 1, UNKNOWN 1 (no knowledge of the change)
+    await waitFor(() => expect(screen.getByTestId("summary-AGREE")).not.toHaveTextContent("—"));
+
+    put.resolve(json({ detail: "x" }, 500));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalled());
+    expect(screen.getByTestId("summary-AGREE")).toHaveTextContent(/^1$/);
+    expect(screen.getByTestId("summary-UNKNOWN")).toHaveTextContent(/^1$/);
   });
 
   it("summary rolls back when the save fails", async () => {

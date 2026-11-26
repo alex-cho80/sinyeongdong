@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ConsentSummaryStrip } from "@/components/admin/ConsentSummaryStrip";
 import { ConsentTable } from "@/components/admin/ConsentTable";
 import { SupersededPanel } from "@/components/admin/SupersededPanel";
-import { capabilitiesFor, roleHint, useConsentSummary, useSetConsent, useSuperseded } from "@/lib/consents";
+import { applyDeltas, capabilitiesFor, roleHint, useConsentSummary, useSetConsent, useSuperseded } from "@/lib/consents";
 import { ROLE_LABELS, useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -18,6 +18,7 @@ export function ConsentsView() {
   const superseded = useSuperseded();
   const editor = useSetConsent();
   const [tab, setTab] = useState<Tab>("list");
+  const shown = useMemo(() => applyDeltas(summary.data, editor.pendingDeltas), [summary.data, editor.pendingDeltas]);
   const staleCount = superseded.data?.total ?? 0;
 
   const tabs: { id: Tab; label: string }[] = [
@@ -29,7 +30,7 @@ export function ConsentsView() {
     <div className="space-y-4">
       <h1 className="text-2xl font-semibold">동의 대상자 관리</h1>
 
-      <ConsentSummaryStrip summary={summary.data} loading={summary.isLoading} syncing={editor.busy.size > 0} />
+      <ConsentSummaryStrip summary={shown} loading={summary.isLoading} syncing={editor.busy.size > 0} />
 
       <p className="text-sm text-muted-foreground">
         {user ? roleHint(ROLE_LABELS[user.role], caps) : "현재 권한을 확인하는 중입니다."}
