@@ -7,3 +7,12 @@ __pycache__/
 .pytest_cache/
 .coverage
 .next/
+
+# frontend
+frontend/node_modules/
+frontend/.next/
+frontend/next-env.d.ts
+frontend/test-results/
+frontend/playwright-report/
+frontend/tsconfig.tsbuildinfo
+*.tsbuildinfo

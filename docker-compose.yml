@@ -25,7 +25,74 @@ services:
       - "8000:8000"
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
-  # frontend service is added in Task 12
+  # Next.js dev server. The browser only talks to :3000; /api/* is proxied to the
+  # backend (next.config.ts rewrites), so cookies/CSRF are same-origin and no CORS.
+  frontend:
+    build: ./frontend
+    environment:
+      BACKEND_URL: http://backend:8000   # server-side only, never exposed to the browser bundle
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+      - frontend_next:/app/.next
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"   # set FRONTEND_PORT if 3000 is taken on the host
+
+  # ---- e2e stack (profile "e2e"): own database `${POSTGRES_DB}_e2e`, no published ports ----
+  backend-e2e:
+    profiles: ["e2e"]
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}_e2e
+      E2E_EMAIL: e2e-admin@example.org
+      E2E_PASSWORD: e2e-Throwaway-Passw0rd!
+      E2E_TOTP_SECRET: JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP   # test-only; never reused outside the e2e DB
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./frontend/e2e/seed_e2e.py:/seed/seed_e2e.py:ro
+    command: sh -c "python /seed/seed_e2e.py && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/health')"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  frontend-e2e:
+    profiles: ["e2e"]
+    build: ./frontend
+    environment:
+      BACKEND_URL: http://backend-e2e:8000
+    depends_on:
+      backend-e2e:
+        condition: service_healthy
+
+  # Playwright shares frontend-e2e's network namespace so the browser sees
+  # http://localhost:3000: Chromium only stores the backend's `Secure` session
+  # cookie on localhost (or https), not on http://frontend-e2e.
+  e2e:
+    profiles: ["e2e"]
+    image: mcr.microsoft.com/playwright:v1.65.1-noble   # keep in sync with @playwright/test in frontend/package.json
+    network_mode: "service:frontend-e2e"
+    ipc: host
+    working_dir: /work
+    environment:
+      E2E_EMAIL: e2e-admin@example.org
+      E2E_PASSWORD: e2e-Throwaway-Passw0rd!
+      E2E_TOTP_SECRET: JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP
+      E2E_BASE_URL: http://localhost:3000
+      CI: "1"
+    volumes:
+      - ./frontend:/work
+      - e2e_node_modules:/work/node_modules
+    command: sh -c "npm ci --no-audit --no-fund && npx playwright test"
 
 volumes:
   dbdata:
+  frontend_node_modules:
+  frontend_next:
+  e2e_node_modules:
