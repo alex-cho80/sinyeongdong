@@ -1,0 +1,302 @@
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.api._listing import paginate, search_clause
+from app.audit import write_audit
+from app.db import get_session
+from app.models import Building, BuildingParcel, BuildingUnit, Parcel, Source, User
+from app.schemas.admin import (
+    BuildingCreate,
+    BuildingOut,
+    BuildingUpdate,
+    Page,
+    ParcelCreate,
+    ParcelOut,
+    ParcelUpdate,
+    UnitCreate,
+    UnitOut,
+    UnitUpdate,
+)
+from app.security.rbac import Role, require_role
+
+router = APIRouter(prefix="/api/admin/assets", tags=["admin-assets"])
+
+READ = require_role(
+    Role.ADMIN, Role.DATA_ENTRY, Role.CONSENT_REVIEWER, Role.READ_ONLY, Role.SUPER_ADMIN
+)
+WRITE = require_role(Role.ADMIN, Role.DATA_ENTRY, Role.SUPER_ADMIN)
+
+PARCEL_SORT = {
+    "pnu": Parcel.pnu,
+    "address": Parcel.address,
+    "jimok": Parcel.jimok,
+    "area_m2": Parcel.area_m2,
+    "created_at": Parcel.created_at,
+}
+BUILDING_SORT = {
+    "register_id": Building.register_id,
+    "name": Building.name,
+    "floors": Building.floors,
+    "household_count": Building.household_count,
+    "created_at": Building.created_at,
+}
+UNIT_SORT = {
+    "dong": BuildingUnit.dong,
+    "ho": BuildingUnit.ho,
+    "created_at": BuildingUnit.created_at,
+}
+
+
+def _conflict(db: Session, msg: str):
+    db.rollback()
+    raise HTTPException(status_code=409, detail=msg)
+
+
+# ---- parcels ----------------------------------------------------------------
+@router.get("/parcels", response_model=Page[ParcelOut])
+def list_parcels(
+    q: str | None = Query(default=None, max_length=200),
+    sort: str | None = Query(default=None, max_length=40),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    _: User = Depends(READ),
+    db: Session = Depends(get_session),
+):
+    stmt = select(Parcel)
+    cond = search_clause(q, [Parcel.pnu, Parcel.address])
+    if cond is not None:
+        stmt = stmt.where(cond)
+    rows, total = paginate(
+        db, stmt, id_col=Parcel.id, sortable=PARCEL_SORT, sort=sort,
+        default_sort=Parcel.created_at.desc(), page=page, page_size=page_size,
+    )
+    return {"items": rows, "total": total}
+
+
+@router.post("/parcels", response_model=ParcelOut, status_code=201)
+def create_parcel(
+    body: ParcelCreate, actor: User = Depends(WRITE), db: Session = Depends(get_session)
+):
+    if db.scalar(select(Parcel.id).where(Parcel.pnu == body.pnu)):
+        raise HTTPException(status_code=409, detail="pnu already exists")
+    parcel = Parcel(**body.model_dump(), source=Source.MANUAL)
+    db.add(parcel)
+    try:
+        db.flush()
+    except IntegrityError:
+        _conflict(db, "pnu already exists")
+    write_audit(db, actor.id, "parcel.create", f"parcel:{parcel.id}", {"pnu": parcel.pnu})
+    db.commit()
+    return parcel
+
+
+def _get_parcel(db: Session, parcel_id: uuid.UUID) -> Parcel:
+    parcel = db.get(Parcel, parcel_id)
+    if parcel is None:
+        raise HTTPException(status_code=404, detail="parcel not found")
+    return parcel
+
+
+@router.get("/parcels/{parcel_id}", response_model=ParcelOut)
+def get_parcel(
+    parcel_id: uuid.UUID, _: User = Depends(READ), db: Session = Depends(get_session)
+):
+    return _get_parcel(db, parcel_id)
+
+
+@router.put("/parcels/{parcel_id}", response_model=ParcelOut)
+def update_parcel(
+    parcel_id: uuid.UUID,
+    body: ParcelUpdate,
+    actor: User = Depends(WRITE),
+    db: Session = Depends(get_session),
+):
+    parcel = _get_parcel(db, parcel_id)
+    changes = body.model_dump(exclude_unset=True)
+    for k, v in changes.items():
+        setattr(parcel, k, v)
+    db.flush()
+    write_audit(
+        db, actor.id, "parcel.update", f"parcel:{parcel.id}", {"fields": sorted(changes)}
+    )
+    db.commit()
+    return parcel
+
+
+# ---- buildings --------------------------------------------------------------
+def _parcel_ids(db: Session, building_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[uuid.UUID]]:
+    out: dict[uuid.UUID, list[uuid.UUID]] = {b: [] for b in building_ids}
+    if building_ids:
+        rows = db.execute(
+            select(BuildingParcel.building_id, BuildingParcel.parcel_id)
+            .where(BuildingParcel.building_id.in_(building_ids))
+            .order_by(BuildingParcel.created_at, BuildingParcel.id)
+        )
+        for bid, pid in rows:
+            out[bid].append(pid)
+    return out
+
+
+def _building_out(b: Building, parcel_ids: list[uuid.UUID]) -> BuildingOut:
+    return BuildingOut(
+        id=b.id, register_id=b.register_id, mgmt_bld_no=b.mgmt_bld_no, name=b.name,
+        main_use_name=b.main_use_name, etc_use_text=b.etc_use_text, floors=b.floors,
+        total_floor_area_m2=b.total_floor_area_m2, household_count=b.household_count,
+        dwelling_count=b.dwelling_count, name_hint_villa=b.name_hint_villa,
+        housing_type=b.housing_type.value, parcel_ids=parcel_ids, source=b.source.value,
+        created_at=b.created_at, updated_at=b.updated_at,
+    )
+
+
+def _check_parcels_exist(db: Session, ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    uniq = list(dict.fromkeys(ids))
+    if uniq:
+        found = set(db.scalars(select(Parcel.id).where(Parcel.id.in_(uniq))))
+        if found != set(uniq):
+            raise HTTPException(status_code=422, detail="unknown parcel_ids")
+    return uniq
+
+
+@router.get("/buildings", response_model=Page[BuildingOut])
+def list_buildings(
+    q: str | None = Query(default=None, max_length=200),
+    sort: str | None = Query(default=None, max_length=40),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    _: User = Depends(READ),
+    db: Session = Depends(get_session),
+):
+    stmt = select(Building)
+    cond = search_clause(q, [Building.register_id, Building.name])
+    if cond is not None:
+        stmt = stmt.where(cond)
+    rows, total = paginate(
+        db, stmt, id_col=Building.id, sortable=BUILDING_SORT, sort=sort,
+        default_sort=Building.created_at.desc(), page=page, page_size=page_size,
+    )
+    pids = _parcel_ids(db, [b.id for b in rows])
+    return {"items": [_building_out(b, pids[b.id]) for b in rows], "total": total}
+
+
+@router.post("/buildings", response_model=BuildingOut, status_code=201)
+def create_building(
+    body: BuildingCreate, actor: User = Depends(WRITE), db: Session = Depends(get_session)
+):
+    if db.scalar(select(Building.id).where(Building.register_id == body.register_id)):
+        raise HTTPException(status_code=409, detail="register_id already exists")
+    parcel_ids = _check_parcels_exist(db, body.parcel_ids)
+    building = Building(**body.model_dump(exclude={"parcel_ids"}), source=Source.MANUAL)
+    db.add(building)
+    try:
+        db.flush()
+    except IntegrityError:
+        _conflict(db, "register_id already exists")
+    db.add_all([BuildingParcel(building_id=building.id, parcel_id=p) for p in parcel_ids])
+    db.flush()
+    write_audit(
+        db, actor.id, "building.create", f"building:{building.id}",
+        {"register_id": building.register_id, "parcel_count": len(parcel_ids)},
+    )
+    db.commit()
+    return _building_out(building, parcel_ids)
+
+
+def _get_building(db: Session, building_id: uuid.UUID) -> Building:
+    b = db.get(Building, building_id)
+    if b is None:
+        raise HTTPException(status_code=404, detail="building not found")
+    return b
+
+
+@router.get("/buildings/{building_id}", response_model=BuildingOut)
+def get_building(
+    building_id: uuid.UUID, _: User = Depends(READ), db: Session = Depends(get_session)
+):
+    b = _get_building(db, building_id)
+    return _building_out(b, _parcel_ids(db, [b.id])[b.id])
+
+
+@router.put("/buildings/{building_id}", response_model=BuildingOut)
+def update_building(
+    building_id: uuid.UUID,
+    body: BuildingUpdate,
+    actor: User = Depends(WRITE),
+    db: Session = Depends(get_session),
+):
+    b = _get_building(db, building_id)
+    changes = body.model_dump(exclude_unset=True)
+    new_parcels = changes.pop("parcel_ids", None)
+    if new_parcels is not None:
+        new_parcels = _check_parcels_exist(db, new_parcels)
+        db.execute(delete(BuildingParcel).where(BuildingParcel.building_id == b.id))
+        db.add_all([BuildingParcel(building_id=b.id, parcel_id=p) for p in new_parcels])
+    for k, v in changes.items():
+        setattr(b, k, v)
+    db.flush()
+    fields = sorted(changes) + (["parcel_ids"] if new_parcels is not None else [])
+    write_audit(db, actor.id, "building.update", f"building:{b.id}", {"fields": fields})
+    db.commit()
+    return _building_out(b, _parcel_ids(db, [b.id])[b.id])
+
+
+# ---- units ------------------------------------------------------------------
+@router.get("/buildings/{building_id}/units", response_model=Page[UnitOut])
+def list_units(
+    building_id: uuid.UUID,
+    q: str | None = Query(default=None, max_length=200),
+    sort: str | None = Query(default=None, max_length=40),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    _: User = Depends(READ),
+    db: Session = Depends(get_session),
+):
+    _get_building(db, building_id)
+    stmt = select(BuildingUnit).where(BuildingUnit.building_id == building_id)
+    cond = search_clause(q, [BuildingUnit.dong, BuildingUnit.ho])
+    if cond is not None:
+        stmt = stmt.where(cond)
+    rows, total = paginate(
+        db, stmt, id_col=BuildingUnit.id, sortable=UNIT_SORT, sort=sort,
+        default_sort=BuildingUnit.created_at.asc(), page=page, page_size=page_size,
+    )
+    return {"items": rows, "total": total}
+
+
+@router.post("/buildings/{building_id}/units", response_model=UnitOut, status_code=201)
+def create_unit(
+    building_id: uuid.UUID,
+    body: UnitCreate,
+    actor: User = Depends(WRITE),
+    db: Session = Depends(get_session),
+):
+    _get_building(db, building_id)
+    unit = BuildingUnit(building_id=building_id, **body.model_dump(), source=Source.MANUAL)
+    db.add(unit)
+    db.flush()
+    write_audit(db, actor.id, "unit.create", f"unit:{unit.id}", {"building_id": str(building_id)})
+    db.commit()
+    return unit
+
+
+@router.put("/buildings/{building_id}/units/{unit_id}", response_model=UnitOut)
+def update_unit(
+    building_id: uuid.UUID,
+    unit_id: uuid.UUID,
+    body: UnitUpdate,
+    actor: User = Depends(WRITE),
+    db: Session = Depends(get_session),
+):
+    unit = db.get(BuildingUnit, unit_id)
+    if unit is None or unit.building_id != building_id:
+        raise HTTPException(status_code=404, detail="unit not found")
+    changes = body.model_dump(exclude_unset=True)
+    for k, v in changes.items():
+        setattr(unit, k, v)
+    db.flush()
+    write_audit(db, actor.id, "unit.update", f"unit:{unit.id}", {"fields": sorted(changes)})
+    db.commit()
+    return unit

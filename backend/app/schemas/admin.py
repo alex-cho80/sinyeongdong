@@ -1,0 +1,228 @@
+import uuid
+from datetime import datetime
+from decimal import Decimal
+from typing import Annotated, Generic, TypeVar
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.engine.types import OwnerKind
+from app.models.people import AssetType
+
+T = TypeVar("T")
+
+PNU = Annotated[str, Field(pattern=r"^\d{19}$")]
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Page(BaseModel, Generic[T]):
+    items: list[T]
+    total: int
+
+
+# ---- parcels ----------------------------------------------------------------
+class ParcelCreate(Strict):
+    pnu: PNU
+    address: str | None = Field(default=None, max_length=300)
+    jimok: str | None = Field(default=None, max_length=50)
+    area_m2: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+
+
+class ParcelUpdate(Strict):
+    address: str | None = Field(default=None, max_length=300)
+    jimok: str | None = Field(default=None, max_length=50)
+    area_m2: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+
+
+class ParcelOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    pnu: str
+    address: str | None
+    jimok: str | None
+    area_m2: Decimal | None
+    source: str
+    created_at: datetime
+    updated_at: datetime
+
+
+# ---- buildings --------------------------------------------------------------
+class _BuildingFields(Strict):
+    mgmt_bld_no: str | None = Field(default=None, max_length=64)
+    name: str | None = Field(default=None, max_length=200)
+    main_use_name: str | None = Field(default=None, max_length=100)
+    etc_use_text: str | None = None
+    floors: int | None = Field(default=None, ge=0)
+    total_floor_area_m2: Decimal | None = Field(
+        default=None, ge=0, max_digits=14, decimal_places=2
+    )
+    household_count: int | None = Field(default=None, ge=0)
+    dwelling_count: int | None = Field(default=None, ge=0)
+
+
+class BuildingCreate(_BuildingFields):
+    register_id: str = Field(min_length=1, max_length=64)
+    name_hint_villa: bool = False
+    parcel_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
+class BuildingUpdate(_BuildingFields):
+    # housing_type* fields are deliberately absent (Task 9A); extra="forbid" rejects them.
+    name_hint_villa: bool | None = None
+    parcel_ids: list[uuid.UUID] | None = None
+
+    @model_validator(mode="after")
+    def _no_null(self):
+        for n in ("name_hint_villa", "parcel_ids"):
+            if n in self.model_fields_set and getattr(self, n) is None:
+                raise ValueError(f"{n} must not be null")
+        return self
+
+
+class BuildingOut(BaseModel):
+    id: uuid.UUID
+    register_id: str
+    mgmt_bld_no: str | None
+    name: str | None
+    main_use_name: str | None
+    etc_use_text: str | None
+    floors: int | None
+    total_floor_area_m2: Decimal | None
+    household_count: int | None
+    dwelling_count: int | None
+    name_hint_villa: bool
+    housing_type: str
+    parcel_ids: list[uuid.UUID]
+    source: str
+    created_at: datetime
+    updated_at: datetime
+
+
+# ---- units ------------------------------------------------------------------
+class UnitCreate(Strict):
+    dong: str | None = Field(default=None, max_length=50)
+    ho: str | None = Field(default=None, max_length=50)
+    register_unit_id: str | None = Field(default=None, max_length=64)
+
+
+class UnitUpdate(UnitCreate):
+    pass
+
+
+class UnitOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    building_id: uuid.UUID
+    dong: str | None
+    ho: str | None
+    register_unit_id: str | None
+    source: str
+    created_at: datetime
+    updated_at: datetime
+
+
+# ---- owners -----------------------------------------------------------------
+class OwnerCreate(Strict):
+    kind: OwnerKind  # required: no silent default
+    display_name: str = Field(min_length=1, max_length=200)
+    agency_id: str | None = Field(default=None, max_length=64)
+    rrn_absent_in_register: bool = False
+    address_mismatch: bool = False
+    whereabouts_unknown: bool = False
+    whereabouts_note: str | None = None
+    contact: str | None = Field(default=None, max_length=200)  # ADMIN/SUPER_ADMIN only
+
+    @model_validator(mode="after")
+    def _public_needs_agency(self):
+        if self.kind == OwnerKind.PUBLIC and not self.agency_id:
+            raise ValueError("agency_id is required when kind is PUBLIC")
+        return self
+
+
+class OwnerUpdate(Strict):
+    kind: OwnerKind | None = None
+    display_name: str | None = Field(default=None, min_length=1, max_length=200)
+    agency_id: str | None = Field(default=None, max_length=64)
+    rrn_absent_in_register: bool | None = None
+    address_mismatch: bool | None = None
+    whereabouts_unknown: bool | None = None
+    whereabouts_note: str | None = None
+    contact: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def _no_null(self):
+        for n in (
+            "kind", "display_name", "rrn_absent_in_register", "address_mismatch",
+            "whereabouts_unknown",
+        ):
+            if n in self.model_fields_set and getattr(self, n) is None:
+                raise ValueError(f"{n} must not be null")
+        return self
+
+
+class OwnershipOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    owner_id: uuid.UUID
+    asset_type: AssetType
+    asset_id: uuid.UUID
+    share_num: int
+    share_den: int
+    verified: bool
+    source: str
+    created_at: datetime
+
+
+class OwnerOut(BaseModel):
+    """`contact` is intentionally NOT declared: it exists only on OwnerAdminOut."""
+
+    id: uuid.UUID
+    kind: OwnerKind
+    agency_id: str | None
+    display_name: str
+    rrn_absent_in_register: bool
+    address_mismatch: bool
+    whereabouts_unknown: bool
+    whereabouts_note: str | None
+    source: str
+    created_at: datetime
+    updated_at: datetime
+    ownerships: list[OwnershipOut] | None = None
+
+
+class OwnerAdminOut(OwnerOut):
+    contact: str | None
+
+
+# ---- ownerships -------------------------------------------------------------
+class OwnershipCreate(Strict):
+    owner_id: uuid.UUID
+    asset_type: AssetType  # required
+    asset_id: uuid.UUID
+    share_num: int | None = None
+    share_den: int | None = None
+    verified: bool
+
+    @model_validator(mode="after")
+    def _shares(self):
+        if (self.share_num is None) != (self.share_den is None):
+            raise ValueError("share_num and share_den must be given together")
+        if self.share_num is not None:
+            if self.share_den <= 0 or not (0 <= self.share_num <= self.share_den):
+                raise ValueError("invalid share")
+        return self
+
+
+class OwnershipUpdate(Strict):
+    share_num: int | None = None
+    share_den: int | None = None
+    verified: bool | None = None
+
+    @model_validator(mode="after")
+    def _no_null(self):
+        for n in ("share_num", "share_den", "verified"):
+            if n in self.model_fields_set and getattr(self, n) is None:
+                raise ValueError(f"{n} must not be null")
+        return self
