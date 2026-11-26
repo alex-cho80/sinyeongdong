@@ -10,6 +10,7 @@ from app.api import (
     admin_consents,
     admin_dashboard,
     admin_districts,
+    admin_gis,
     admin_exports,
     admin_housing,
     admin_imports,
@@ -21,6 +22,7 @@ from app.api import (
 from app.config import get_settings
 from app.db import get_session
 from app.errors import register_error_handlers
+from app.services.gis_service import MAX_BODY_BYTES
 from app.services.import_service import MAX_BYTES
 from app.upload_guard import UploadSizeLimit
 
@@ -35,6 +37,10 @@ app = FastAPI(title="Consent Management", lifespan=lifespan)
 register_error_handlers(app)
 # 64 KB of headroom for multipart framing; the handler enforces the exact 5 MB.
 app.add_middleware(UploadSizeLimit, path="/api/admin/imports", max_body=MAX_BYTES + 64 * 1024)
+for _gis_path in ("/api/admin/gis/boundary", "/api/admin/gis/parcels-geojson"):
+    app.add_middleware(
+        UploadSizeLimit, path=_gis_path, max_body=MAX_BODY_BYTES + 64 * 1024,
+        message="request body too large (max 10 MB)")
 app.include_router(auth.router)
 app.include_router(super_users.router)
 app.include_router(admin_assets.router)
@@ -44,6 +50,7 @@ app.include_router(admin_consents.router)
 app.include_router(admin_housing.router)
 app.include_router(admin_dashboard.router)
 app.include_router(admin_districts.router)
+app.include_router(admin_gis.router)
 app.include_router(admin_imports.router)
 app.include_router(admin_exports.router)
 app.include_router(public.router)

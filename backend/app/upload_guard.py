@@ -13,14 +13,16 @@ class _TooLarge(BaseException):  # not Exception: FastAPI turns those into 400
 
 
 class UploadSizeLimit:
-    def __init__(self, app, path: str, max_body: int):
+    def __init__(
+        self, app, path: str, max_body: int, message: str = "file too large (max 5 MB)"
+    ):
         self.app = app
         self.path = path
         self.max_body = max_body
+        self.message = message
 
     async def _reject(self, scope, receive, send):
-        await JSONResponse({"detail": "file too large (max 5 MB)"}, status_code=413)(
-            scope, receive, send)
+        await JSONResponse({"detail": self.message}, status_code=413)(scope, receive, send)
 
     async def __call__(self, scope, receive, send):
         if (

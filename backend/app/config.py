@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     public_min_cell: int = 5
     session_ttl_minutes: int = 60
     import_preview_ttl_days: int = 7
+    # When false every /api/admin/gis/* route answers 404.
+    feature_map: bool = True
 
     @model_validator(mode="after")
     def _require_secrets(self) -> "Settings":

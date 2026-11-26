@@ -45,12 +45,21 @@ class District(IdTimestampMixin, Base):
 
 class DistrictBoundary(IdTimestampMixin, Base):
     __tablename__ = "district_boundaries"
+    __table_args__ = (
+        UniqueConstraint("district_id", "version", name="uq_district_boundaries_district_id_version"),
+        UniqueConstraint(
+            "district_id", "version_label", name="uq_district_boundaries_district_id_version_label"
+        ),
+    )
 
     district_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("districts.id"), nullable=False, index=True
     )
     geom = mapped_column(Geometry("MULTIPOLYGON", srid=4326), nullable=False)
+    # Sequence per district (1, 2, ...): the highest is the current boundary.
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    # Operator-supplied version name; unique per district. Old versions are never overwritten.
+    version_label: Mapped[str] = mapped_column(String(100), nullable=False)
     source_doc: Mapped[str | None] = mapped_column(Text)
 
 

@@ -148,7 +148,8 @@ def test_dashboard_boundary_available(sclient, login_as, db_session):
     db_session.add(d)
     db_session.flush()
     db_session.add(DistrictBoundary(
-        district_id=d.id, geom="SRID=4326;MULTIPOLYGON(((127 37,127.001 37,127.001 37.001,127 37)))",
+        district_id=d.id, version_label="1",
+        geom="SRID=4326;MULTIPOLYGON(((127 37,127.001 37,127.001 37.001,127 37)))",
     ))
     db_session.flush()
     assert sclient.get(DASH).json()["boundary"] == "AVAILABLE"
