@@ -1,0 +1,135 @@
+import uuid
+from datetime import datetime
+from decimal import Decimal
+from enum import Enum
+
+from geoalchemy2 import Geometry
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base, IdTimestampMixin, SourceMixin, enum_check, source_check, str_enum
+
+
+class HousingType(str, Enum):
+    DETACHED = "DETACHED"
+    MULTI_HOUSEHOLD = "MULTI_HOUSEHOLD"
+    MULTI_UNIT = "MULTI_UNIT"
+    ROW_HOUSE = "ROW_HOUSE"
+    APARTMENT = "APARTMENT"
+    NON_RESIDENTIAL = "NON_RESIDENTIAL"
+    OTHER = "OTHER"
+    UNCLASSIFIED = "UNCLASSIFIED"
+
+
+class District(IdTimestampMixin, Base):
+    __tablename__ = "districts"
+
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    designation_notice: Mapped[str | None] = mapped_column(Text)
+    change_notice: Mapped[str | None] = mapped_column(Text)
+    boundary_status: Mapped[str] = mapped_column(
+        String(30), default="UNKNOWN", server_default="UNKNOWN", nullable=False
+    )
+
+
+class DistrictBoundary(IdTimestampMixin, Base):
+    __tablename__ = "district_boundaries"
+
+    district_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("districts.id"), nullable=False, index=True
+    )
+    geom = mapped_column(Geometry("POLYGON", srid=4326), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    source_doc: Mapped[str | None] = mapped_column(Text)
+
+
+class Parcel(IdTimestampMixin, SourceMixin, Base):
+    __tablename__ = "parcels"
+    __table_args__ = (source_check(),)
+
+    pnu: Mapped[str] = mapped_column(String(19), unique=True, nullable=False)
+    address: Mapped[str | None] = mapped_column(String(300))
+    jimok: Mapped[str | None] = mapped_column(String(50))
+    area_m2: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    geom = mapped_column(Geometry("POLYGON", srid=4326), nullable=True)
+
+
+class DistrictParcel(IdTimestampMixin, Base):
+    __tablename__ = "district_parcels"
+    __table_args__ = (UniqueConstraint("district_id", "parcel_id"),)
+
+    district_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("districts.id"), nullable=False
+    )
+    parcel_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("parcels.id"), nullable=False, index=True
+    )
+    included_area_m2: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+
+
+class Building(IdTimestampMixin, SourceMixin, Base):
+    __tablename__ = "buildings"
+    __table_args__ = (enum_check("housing_type", HousingType), source_check())
+
+    register_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    mgmt_bld_no: Mapped[str | None] = mapped_column(String(64))
+    name: Mapped[str | None] = mapped_column(String(200))
+    main_use_name: Mapped[str | None] = mapped_column(String(100))
+    etc_use_text: Mapped[str | None] = mapped_column(Text)
+    floors: Mapped[int | None] = mapped_column(Integer)
+    total_floor_area_m2: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    household_count: Mapped[int | None] = mapped_column(Integer)
+    dwelling_count: Mapped[int | None] = mapped_column(Integer)
+    name_hint_villa: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    housing_type: Mapped[HousingType] = mapped_column(
+        str_enum(HousingType),
+        default=HousingType.UNCLASSIFIED,
+        server_default=HousingType.UNCLASSIFIED.value,
+        nullable=False,
+    )
+    housing_type_suggested: Mapped[str | None] = mapped_column(String(30))
+    housing_type_basis: Mapped[str | None] = mapped_column(Text)
+    housing_type_warnings = mapped_column(JSONB, nullable=True)
+    housing_type_confirmed_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
+    )
+    housing_type_confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+
+
+class BuildingParcel(IdTimestampMixin, Base):
+    __tablename__ = "building_parcels"
+    __table_args__ = (UniqueConstraint("building_id", "parcel_id"),)
+
+    building_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("buildings.id"), nullable=False
+    )
+    parcel_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("parcels.id"), nullable=False, index=True
+    )
+
+
+class BuildingUnit(IdTimestampMixin, SourceMixin, Base):
+    __tablename__ = "building_units"
+    __table_args__ = (source_check(),)
+
+    building_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("buildings.id"), nullable=False, index=True
+    )
+    dong: Mapped[str | None] = mapped_column(String(50))
+    ho: Mapped[str | None] = mapped_column(String(50))
+    register_unit_id: Mapped[str | None] = mapped_column(String(64))

@@ -31,9 +31,23 @@ def _ensure_test_db() -> None:
     t.dispose()
 
 
+def _migrate_test_db() -> None:
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(root / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", _test_url().replace("%", "%%"))
+    command.upgrade(cfg, "head")
+
+
 @pytest.fixture(scope="session")
 def engine():
     _ensure_test_db()
+    _migrate_test_db()
     os.environ["DATABASE_URL"] = _test_url()
     from app.config import get_settings
 
