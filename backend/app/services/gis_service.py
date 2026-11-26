@@ -518,6 +518,7 @@ class LinkedUnit:
     intent: str
     document_submitted: bool
     document_verified: bool
+    version: int
 
 
 def _chunks(seq, n=_CHUNK):
@@ -552,16 +553,17 @@ def linked_units(db: Session, parcel_ids: list[uuid.UUID]) -> tuple[
             units_of_b.setdefault(b, []).append(u)
 
     by_asset: dict[str, list[LinkedUnit]] = {}
-    for vid, owner_ids, asset_ids, excluded, intent, sub, ver in db.execute(
+    for vid, owner_ids, asset_ids, excluded, intent, sub, ver, version in db.execute(
         select(
             VoterUnitRow.voter_id, VoterUnitRow.owner_ids, VoterUnitRow.asset_ids,
             VoterUnitRow.excluded, ConsentRecord.intent, ConsentRecord.document_submitted,
-            ConsentRecord.document_verified,
+            ConsentRecord.document_verified, ConsentRecord.version,
         )
         .join(ConsentRecord, ConsentRecord.voter_id == VoterUnitRow.voter_id)
         .where(VoterUnitRow.active.is_(True))
     ):
-        lu = LinkedUnit(vid, tuple(owner_ids), bool(excluded), Intent(intent).value, sub, ver)
+        lu = LinkedUnit(
+            vid, tuple(owner_ids), bool(excluded), Intent(intent).value, sub, ver, version)
         for k in asset_ids:
             by_asset.setdefault(k, []).append(lu)
 
@@ -692,6 +694,7 @@ def parcel_detail(db: Session, pnu: str, district_id: uuid.UUID | None) -> dict 
                 "voter_id": u.voter_id, "intent": u.intent,
                 "document_submitted": u.document_submitted,
                 "document_verified": u.document_verified, "excluded": u.excluded,
+                "version": u.version,
                 "owners": [names[o] for o in u.owner_ids if o in names],
             }
             for u in units

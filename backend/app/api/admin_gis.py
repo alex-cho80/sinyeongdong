@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_session
-from app.models import Parcel, User
+from app.models import DistrictBoundary, Parcel, User
 from app.schemas.admin import Strict
 from app.security.rbac import Role, require_role
 from app.services import gis_service as gis
@@ -238,6 +238,30 @@ def parcels_geojson(
     fc = gis.parcels_feature_collection(
         db, d.id if d is not None else None, box, limit, simplify)
     return JSONResponse(fc, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/boundary.geojson")
+def boundary_geojson(
+    district_id: uuid.UUID | None = None,
+    _: User = Depends(READ),
+    db: Session = Depends(get_session),
+):
+    """The LATEST imported boundary as-is (never buffered or synthesised), or 404."""
+    try:
+        d = gis.resolve_district(db, district_id)
+    except gis.GisError as e:
+        raise _http(e) from None
+    b = gis.latest_boundary(db, d.id) if d is not None else None
+    if b is None:
+        raise HTTPException(status_code=404, detail="boundary_unavailable")
+    gj = db.scalar(select(func.ST_AsGeoJSON(DistrictBoundary.geom, 7)).where(
+        DistrictBoundary.id == b.id))
+    feature = {
+        "type": "Feature", "geometry": json.loads(gj),
+        "properties": {"version": b.version, "version_label": b.version_label,
+                       "source_doc": b.source_doc},
+    }
+    return JSONResponse(feature, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/parcels/{pnu}")

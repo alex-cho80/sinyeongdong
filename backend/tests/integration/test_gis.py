@@ -495,7 +495,7 @@ def test_geojson_query_count_is_bounded(sclient, login_as, db_session, district)
     assert counts[1] <= 12
 
 
-def test_parcel_detail(sclient, login_as, cw):
+def test_parcel_detail(sclient, login_as, cw, db_session):
     login_as()
     r = sclient.get(f"{G}/parcels/{pnu(101)}")
     assert r.status_code == 200, r.text
@@ -509,7 +509,9 @@ def test_parcel_detail(sclient, login_as, cw):
     assert "ENC-SECRET" not in r.text and "contact" not in r.text
     for u in b["voter_units"]:
         assert set(u) == {"voter_id", "intent", "document_submitted", "document_verified",
-                          "excluded", "owners"}
+                          "excluded", "owners", "version"}
+        rec = db_session.scalar(select(ConsentRecord).where(ConsentRecord.voter_id == u["voter_id"]))
+        assert isinstance(u["version"], int) and u["version"] == rec.version
     r = sclient.get(f"{G}/parcels/{pnu(105)}")  # building with a unit
     assert r.json()["buildings"][0]["units"] == [{"dong": "A", "ho": "101"}]
     assert sclient.get(f"{G}/parcels/{pnu(999)}").status_code == 404
@@ -915,3 +917,49 @@ def test_excluded_unit_does_not_change_status_of_live_units(sclient, login_as, d
     _intent(db_session, od, Intent.DISAGREE)
     db_session.commit()
     assert _statuses(sclient)["addr-ex"]["status"] == "MIXED"
+
+
+# ---- boundary.geojson (Task 16) ----------------------------------------------------------------
+def test_boundary_geojson_404_when_none(sclient, login_as, district):
+    login_as()
+    r = sclient.get(f"{G}/boundary.geojson")
+    assert r.status_code == 404 and r.json() == {"detail": "boundary_unavailable"}
+
+
+def test_boundary_geojson_404_without_any_district(sclient, login_as):
+    login_as()
+    r = sclient.get(f"{G}/boundary.geojson")
+    assert r.status_code == 404 and r.json() == {"detail": "boundary_unavailable"}
+
+
+def test_boundary_geojson_returns_latest_version(sclient, login_as, district, db_session):
+    login_as()
+    set_boundary(db_session, district, box(X0, Y0, X0 + S, Y0 + S), version="v1", source="문서1")
+    set_boundary(db_session, district, box(X0, Y0, X0 + 2 * S, Y0 + 2 * S), version="v2",
+                 source="문서2")
+    r = sclient.get(f"{G}/boundary.geojson")
+    assert r.status_code == 200
+    f = r.json()
+    assert f["type"] == "Feature" and f["geometry"]["type"] == "MultiPolygon"
+    assert f["properties"] == {"version": 2, "version_label": "v2", "source_doc": "문서2"}
+    xs = [c[0] for poly in f["geometry"]["coordinates"] for ring in poly for c in ring]
+    ys = [c[1] for poly in f["geometry"]["coordinates"] for ring in poly for c in ring]
+    # exactly the imported ring: never buffered or fabricated
+    assert (min(xs), max(xs)) == pytest.approx((X0, X0 + 2 * S))
+    assert (min(ys), max(ys)) == pytest.approx((Y0, Y0 + 2 * S))
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_boundary_geojson_role_gate(sclient, login_as, make_user, full_login, district, db_session):
+    assert sclient.get(f"{G}/boundary.geojson").status_code == 401
+    set_boundary(db_session, district, cell(0, 0))
+    for role in ALL_ROLES:
+        full_login(make_user(f"{role.lower()}@example.com", role=role))
+        assert sclient.get(f"{G}/boundary.geojson").status_code == 200, role
+
+
+def test_boundary_geojson_flag_off_404(sclient, login_as, district, db_session, flag_off):
+    set_boundary(db_session, district, cell(0, 0))
+    login_as()
+    r = sclient.get(f"{G}/boundary.geojson")
+    assert r.status_code == 404 and r.json() != {"detail": "boundary_unavailable"}
