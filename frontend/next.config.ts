@@ -36,9 +36,14 @@ const securityHeaders = [
   { key: "Content-Security-Policy", value: csp },
 ];
 
+// The /api/* rewrite proxy aborts upstream requests after 30 s by default, but a district sync may
+// legitimately run up to 1800 s (backend deadline). Server-side setting, not secret.
+const proxyTimeoutMs = Number(process.env.NEXT_PROXY_TIMEOUT_MS ?? 1_800_000);
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  experimental: { proxyTimeout: Number.isFinite(proxyTimeoutMs) && proxyTimeoutMs > 0 ? proxyTimeoutMs : 1_800_000 },
   // Inline the e2e switch at build time. Without this Next leaves `process.env.NEXT_PUBLIC_E2E`
   // as a runtime lookup when the variable is unset, which keeps the e2e inspection hook
   // (window.__gisTest) as dead-but-shipped code in the production bundle. With a constant the

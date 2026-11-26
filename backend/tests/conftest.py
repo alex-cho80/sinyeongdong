@@ -9,6 +9,21 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 TEST_DB = "consent_test"
+REPO_SKIP_MARK = "repository not mounted"
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    """SEC2: make skipped repo-wide security scans impossible to miss in a plain run."""
+    skipped = [r for r in terminalreporter.stats.get("skipped", [])
+               if REPO_SKIP_MARK in str(getattr(r, "longrepr", ""))]
+    if skipped:
+        terminalreporter.write_sep(
+            "!", f"{len(skipped)} repo-wide security scans SKIPPED (repository not mounted)",
+            red=True, bold=True)
+        terminalreporter.write_line(
+            "These are NOT a pass. Run the release gate: scripts/security-checks.sh (or `make security`),")
+        terminalreporter.write_line(
+            "which mounts the repository and sets REQUIRE_REPO_SCAN=1 so a skip becomes a failure.")
 
 
 def _test_url() -> str:

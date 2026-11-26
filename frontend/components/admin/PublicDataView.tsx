@@ -1,6 +1,6 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { BoundaryUpload } from "@/components/admin/BoundaryUpload";
 import { ConnectionCard } from "@/components/admin/ConnectionCard";
@@ -28,6 +28,11 @@ import { useDashboard } from "@/lib/dashboard";
 import { DISTRICTS_KEY, gisStatusKey, useDistricts, useGisStatus } from "@/lib/districts";
 import { errorMessage } from "@/lib/errors";
 import { hasRole, useSession } from "@/lib/session";
+
+/** keyed so the running sync is visible from any mount of this screen (app-level QueryClient) */
+export const DISTRICT_SYNC_KEY = ["district-sync"] as const;
+/** backend district sync deadline (sync_service: 1800 s) */
+export const SYNC_MAX_MINUTES = 30;
 
 const TILES: { kind: RealKind; number: string; title: string; note: string }[] = [
   { kind: "ADDRESS", number: "02", title: "주소 API", note: "주소 검색만으로 구역 경계나 세대수를 확정할 수 없습니다." },
@@ -62,9 +67,26 @@ export function PublicDataView() {
   const [panel, setPanel] = useState<Panel>(null);
   const [mockBusy, setMockBusy] = useState(false);
   const [mockError, setMockError] = useState<string | null>(null);
-  const [syncBusy, setSyncBusy] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [report, setReport] = useState<SyncReport | null>(null);
+  // The district sync can run for many minutes (backend deadline 30 min). It lives in the app-level
+  // QueryClient as a keyed mutation, so leaving this page neither cancels it nor loses its state:
+  // coming back shows "진행 중" (or the report) from the mutation cache.
+  const sync = useMutation({
+    mutationKey: DISTRICT_SYNC_KEY,
+    mutationFn: (districtId: string) =>
+      apiFetch<SyncReport>(`/api/admin/connections/sync-district/${districtId}`, { method: "POST" }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: CONNECTIONS_KEY });
+      void qc.invalidateQueries({ queryKey: ["admin", "dashboard"] });
+      void qc.invalidateQueries({ queryKey: ["public", "summary"] });
+    },
+  });
+  const syncBusy = useIsMutating({ mutationKey: DISTRICT_SYNC_KEY }) > 0;
+  const lastSync = useMutationState({
+    filters: { mutationKey: DISTRICT_SYNC_KEY },
+    select: (m) => ({ status: m.state.status, data: m.state.data as SyncReport | undefined, error: m.state.error }),
+  }).at(-1);
+  const report = lastSync?.status === "success" ? (lastSync.data ?? null) : null;
+  const syncError = lastSync?.status === "error" ? connectionErrorMessage(lastSync.error) : null;
   const reasonsId = useId();
 
   const list = connections.data;
@@ -108,22 +130,9 @@ export function PublicDataView() {
   // non-blocking: the backend only needs enabled + key, but a failed last test is worth a look
   const testFailed = REAL_KINDS.some((k) => pickConnection(list, k)?.status === "FAILED");
 
-  async function runSync() {
-    if (!district) return;
-    setSyncBusy(true);
-    setSyncError(null);
-    setReport(null);
-    try {
-      const r = await apiFetch<SyncReport>(`/api/admin/connections/sync-district/${district.id}`, { method: "POST" });
-      setReport(r);
-    } catch (e) {
-      setSyncError(connectionErrorMessage(e));
-    } finally {
-      setSyncBusy(false);
-      void qc.invalidateQueries({ queryKey: CONNECTIONS_KEY });
-      void qc.invalidateQueries({ queryKey: ["admin", "dashboard"] });
-      void qc.invalidateQueries({ queryKey: ["public", "summary"] });
-    }
+  function runSync() {
+    if (!district || syncBusy) return;
+    sync.mutate(district.id);
   }
 
   const boundaryOk = gis.data?.boundary === "AVAILABLE";
@@ -270,8 +279,15 @@ export function PublicDataView() {
         {canAdmin ? (
           <div className="mt-4 space-y-2">
             <Button type="button" disabled={!canSync || syncBusy} aria-describedby={reasons.length > 0 ? reasonsId : undefined} onClick={runSync}>
-              {syncBusy ? "동기화 중… (시간이 걸릴 수 있습니다)" : "편입 필지 기준 동기화 실행"}
+              {syncBusy ? `동기화 진행 중… 최대 ${SYNC_MAX_MINUTES}분 소요` : "편입 필지 기준 동기화 실행"}
             </Button>
+            {syncBusy && (
+              <p role="status" className="text-sm text-muted-foreground">
+                공공데이터를 필지마다 조회하므로 최대 {SYNC_MAX_MINUTES}분 걸릴 수 있습니다. 다른 화면으로 이동해도 동기화는 계속되며, 이 화면으로
+                돌아오면 결과를 볼 수 있습니다. 브라우저 창을 닫거나 새로고침하면 결과 보고서는 표시되지 않지만 서버의 동기화는 끝까지 실행되고
+                연결 로그에 남습니다.
+              </p>
+            )}
             {testFailed && (
               <p className="text-sm font-medium text-consent-pending-text">연결 테스트가 실패한 연결이 있습니다. 동기화 전에 해당 연결을 확인하세요.</p>
             )}

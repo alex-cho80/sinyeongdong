@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Security regression checks (Task 17A). Everything runs in containers under its OWN compose
-# project name, so a running dev stack (project "phase1-mvp") is never stopped, reset or reused.
+# RELEASE GATE (`make security`): security regression checks (Task 17A). Run before every release;
+# a plain `pytest` SKIPS the repo-wide scans, this script turns a skip into a failure.
+# Everything runs in containers under its OWN compose project name, so a running dev stack
+# (project "phase1-mvp") is never stopped, reset or reused.
 #
 #   scripts/security-checks.sh backend    # pytest tests/security (+ whole backend suite) with repo-scan tests enforced
 #   scripts/security-checks.sh frontend   # vitest (XSS rendering, sink grep, production CSP) + tsc
@@ -9,11 +11,14 @@
 #   scripts/security-checks.sh audit      # pip-audit, npm audit, bandit, ruff (report only; needs network)
 #   scripts/security-checks.sh all        # backend + frontend + build (not audit)
 #
-# Env: SEC_PROJECT (compose project, default t17a). The e2e browser suite is separate:
+# Env: SEC_PROJECT (compose project, default t17a) and its own network (APP_SUBNET / FRONTEND_IP /
+# FRONTEND_E2E_IP, defaults below differ from the dev stack's). The e2e browser suite is separate:
 #   docker compose -p t17a --profile e2e up --build --abort-on-container-exit e2e
 set -euo pipefail
 cd "$(dirname "$0")/.."
 P="${SEC_PROJECT:-t17a}"
+export APP_SUBNET="${APP_SUBNET:-10.89.42.0/24}" FRONTEND_IP="${FRONTEND_IP:-10.89.42.10}" \
+  FRONTEND_E2E_IP="${FRONTEND_E2E_IP:-10.89.42.11}"
 DC=(docker compose -p "$P")
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -47,8 +52,9 @@ build() {
     "rm -rf .next/* && npx next build >/dev/null 2>&1 && node scripts/security-scan-build.mjs e2e-control"
 
   echo "== 2/3 production build (NODE_ENV=production, NEXT_PUBLIC_E2E unset, sentinel server env) + bundle scan"
+  # pipefail INSIDE the container shell too: a failing `next build` must fail this stage
   "${DC[@]}" run --rm --no-deps "${ENVS[@]}" frontend sh -c \
-    "rm -rf .next/* && env | grep -c '^NEXT_PUBLIC_E2E' || true; npx next build 2>&1 | tail -25 && node scripts/security-scan-build.mjs prod"
+    "set -eo pipefail; rm -rf .next/*; echo \"NEXT_PUBLIC_E2E vars set: \$(env | grep -c '^NEXT_PUBLIC_E2E' || true)\"; npx next build 2>&1 | tail -25; node scripts/security-scan-build.mjs prod"
 
   echo "== 3/3 next start (production server): served headers, pages and assets"
   # root so the script can map the sentinel BACKEND_URL host to a stub backend via /etc/hosts
@@ -58,7 +64,8 @@ build() {
 
 audit() {
   echo "== pip-audit (backend dependencies, resolved inside the backend image)"
-  "${DC[@]}" run --rm --no-deps -v "$PWD:/repo:ro" backend sh -c \
+  # root only for the throwaway `pip install` of the audit tools (the image runs as uid 10001)
+  "${DC[@]}" run --rm --no-deps --user root -v "$PWD:/repo:ro" backend sh -c \
     "pip install -q pip-audit bandit ruff >/dev/null 2>&1 && pip-audit --progress-spinner off; echo '== bandit'; bandit -q -r app -ll || true; echo '== ruff'; ruff check app || true" || true
   echo "== npm audit (frontend, production dependencies)"
   "${DC[@]}" run --rm --no-deps frontend sh -c "npm audit --omit=dev || true; npm audit --omit=dev --json | head -c 4000 || true" || true

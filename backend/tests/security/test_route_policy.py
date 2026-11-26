@@ -167,6 +167,8 @@ def test_role_matrix(sclient, make_user, full_login, role):
         if pol.kind == ANY_SESSION or pol.allows(role):
             if r.status_code in (401, 403):
                 wrong.append((m, p, r.status_code, "allowed role was denied"))
+            elif r.status_code >= 500:  # SEC2: an allowed role must never hit a server error
+                wrong.append((m, p, r.status_code, "allowed role got a server error"))
         elif r.status_code != 403:
             wrong.append((m, p, r.status_code, "disallowed role was not 403"))
     assert not wrong, wrong

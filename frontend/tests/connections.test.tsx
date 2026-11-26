@@ -584,6 +584,33 @@ describe("district sync (05)", () => {
     await waitFor(() => expect(of("POST", /sync-district\/d1$/)).toHaveLength(1));
     expect(await screen.findByTestId("sync-report")).toHaveTextContent("신규 2");
   });
+
+  it("I8: a long sync shows 진행 중 with the maximum time and survives leaving the page", async () => {
+    let release!: (r: Response) => void;
+    const held = new Promise<Response>((r) => (release = r));
+    const { of } = setup({
+      connections: ready(),
+      districts: [D],
+      gis: gisWith(5),
+      extra: (c) => (c.path === "/api/admin/connections/sync-district/d1" ? held : undefined),
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const first = render(<QueryClientProvider client={qc}><PublicDataView /></QueryClientProvider>);
+    const btn = await syncBtn();
+    await waitFor(() => expect(btn).toBeEnabled());
+    await user.click(btn);
+    const busy = await screen.findByRole("button", { name: /동기화 진행 중… 최대 30분 소요/ });
+    expect(busy).toBeDisabled();
+    first.unmount(); // navigate away; the app-level QueryClient keeps the running mutation
+
+    render(<QueryClientProvider client={qc}><PublicDataView /></QueryClientProvider>);
+    expect(await screen.findByRole("button", { name: /동기화 진행 중… 최대 30분 소요/ })).toBeDisabled();
+    expect(screen.getByText(/다른 화면으로 이동해도 동기화는 계속되며/)).toBeInTheDocument();
+    release(json({ district_id: "d1", status: "ok", targets: 5, processed: 5, missing_connection: [], disabled_connections: [], connection_errors: {}, stopped_early: false, truncated: [], no_building: [], unmatched: [], errors: [], diff: { created: 1, updated: 0, unchanged: 4, conflicts: 0 }, recalculated: true }));
+    expect(await screen.findByTestId("sync-report")).toHaveTextContent("신규 1");
+    expect(of("POST", /sync-district\/d1$/)).toHaveLength(1); // never re-sent
+  });
 });
 
 describe("DistrictSyncReport", () => {

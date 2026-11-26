@@ -84,8 +84,11 @@ def _owner_payload(
 
 
 def _audit_pii_view(db: Session, user: User, target: str, owners: list[Owner]) -> None:
-    """Spec 11: reads of personal data are audited. One row per request, only when the
-    caller may see contact AND at least one returned owner actually carries one."""
+    """Spec 11: reads of personal data are audited. One row per request (so one per LIST PAGE,
+    not per owner), only when the caller may see contact AND at least one returned owner
+    actually carries one. This GET therefore WRITES and commits an audit row before the body
+    is sent. Fail-closed by design: if the audit insert/commit fails the request ends in a
+    500 and the contacts are never returned without their audit record."""
     if _can_see_contact(user):
         n = sum(1 for o in owners if o.contact_encrypted)
         if n:
