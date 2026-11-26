@@ -139,9 +139,10 @@ def test_limiter_sweeps_periodically_even_when_small():
 
 # ---- deployment: uvicorn flags, never '*' ------------------------------------------------
 def test_dockerfile_runs_uvicorn_with_trusted_proxy_headers():
-    text = (BACKEND / "Dockerfile").read_text()
-    assert "--proxy-headers" in text and "--forwarded-allow-ips" in text
-    assert "FORWARDED_ALLOW_IPS" in text
+    lines = (BACKEND / "Dockerfile").read_text().splitlines()
+    (cmd,) = [ln for ln in lines if ln.startswith("CMD ")]
+    assert "--proxy-headers" in cmd and '--forwarded-allow-ips \\"$FORWARDED_ALLOW_IPS\\"' in cmd
+    assert "*" not in cmd
 
 
 def test_wildcard_forwarded_allow_ips_is_refused(monkeypatch):
