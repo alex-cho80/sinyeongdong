@@ -16,7 +16,7 @@ docker compose exec backend python -m app.cli create-superadmin --email you@exam
 첫 로그인 때 화면에 QR 코드와 수동 입력 키가 나오므로 인증 앱으로 등록하세요.
 
 - 관리자: <http://localhost:3000/admin> (미인증 시 `/admin/login`으로 이동)
-- 주민 조회 화면: <http://localhost:3000/> (준비 중)
+- 주민 조회 화면(로그인 없음, 조회 전용): <http://localhost:3000/> — 표시명은 `NEXT_PUBLIC_SITE_TITLE`(비밀 아님)로 바꿀 수 있습니다.
 - 브라우저는 3000번 포트만 사용합니다. `/api/*`는 Next가 `BACKEND_URL`(기본 `http://backend:8000`)로 프록시합니다.
 - 호스트의 3000번 포트가 사용 중이면 `FRONTEND_PORT=3100 docker compose up -d frontend`.
 

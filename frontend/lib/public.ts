@@ -1,0 +1,87 @@
+/** Types, formatting and data hook for the public read-only summary (GET /api/public/summary). */
+import { useQuery } from "@tanstack/react-query";
+import { apiFetch } from "@/lib/api";
+
+export interface SuppressedCount {
+  suppressed: true;
+  lt: number;
+}
+export type Count = number | SuppressedCount;
+export type OfficialStatus = "PROVISIONAL" | "OFFICIAL" | "UNAVAILABLE";
+export type DataSource = "MOCK" | "REAL" | "MIXED" | "NONE";
+
+export interface PublicSummary {
+  as_of: string | null;
+  updated_at: string | null;
+  parcels: number;
+  buildings: number;
+  households: number;
+  dwellings: number;
+  voter_units: number | null;
+  counts: { agree: Count; disagree: Count; pending: Count; unknown: Count };
+  intent_rate: number | null;
+  official_rate: number | null;
+  official_status: OfficialStatus;
+  target_ratio: number | null;
+  additional_needed: number | null;
+  trend: { date: string; intent_rate: number | null }[];
+  by_housing_type: { type: string; count: Count }[];
+  data_source: DataSource;
+  basis_note: string;
+}
+
+export const PRIVACY_NOTE = "일부 집계는 개인 식별 방지를 위해 표시하지 않습니다";
+
+export const isSuppressed = (c: Count): c is SuppressedCount => typeof c === "object" && c !== null;
+
+export const formatNumber = (n: number) => n.toLocaleString("ko-KR");
+
+/** "5 미만" for suppressed cells, a grouped number otherwise. */
+export const formatCount = (c: Count) => (isSuppressed(c) ? `${c.lt} 미만` : formatNumber(c));
+
+/** Rate (0..1) -> "41.6%". Callers must handle null themselves; this never maps null to 0. */
+export const formatPercent = (rate: number) => `${(Math.round(rate * 1000) / 10).toFixed(1)}%`;
+
+/** "YYYY-MM-DD" -> "2026년 11월 20일" without any timezone conversion. */
+export function formatDate(value: string | null): string {
+  if (!value) return "—";
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!m) return "—";
+  return `${m[1]}년 ${Number(m[2])}월 ${Number(m[3])}일`;
+}
+
+const kst = new Intl.DateTimeFormat("ko-KR", {
+  timeZone: "Asia/Seoul",
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+/** ISO timestamp -> "2026년 11월 26일 12:04" in Asia/Seoul. */
+export function formatDateTime(value: string | null): string {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "—";
+  const p = Object.fromEntries(kst.formatToParts(d).map((x) => [x.type, x.value]));
+  return `${p.year}년 ${p.month}월 ${p.day}일 ${p.hour}:${p.minute}`;
+}
+
+export const fetchPublicSummary = () =>
+  apiFetch<PublicSummary>("/api/public/summary", { method: "GET", cache: "no-store" });
+
+export const REFRESH_MS = 30_000;
+
+export function usePublicSummary() {
+  return useQuery({
+    queryKey: ["public", "summary"],
+    queryFn: fetchPublicSummary,
+    refetchInterval: REFRESH_MS,
+    refetchOnWindowFocus: true,
+    staleTime: 0,
+    // a transient failure should not blank a page that already has data
+    retry: (count, err) => count < 2 && !(err as { status?: number }).status,
+  });
+}
