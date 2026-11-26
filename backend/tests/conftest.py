@@ -27,6 +27,9 @@ def _ensure_test_db() -> None:
     eng.dispose()
     t = create_engine(_test_url(), isolation_level="AUTOCOMMIT")
     with t.connect() as c:
+        # Fresh schema every session so migration edits are always applied.
+        c.execute(text("DROP SCHEMA public CASCADE"))
+        c.execute(text("CREATE SCHEMA public"))
         c.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
     t.dispose()
 

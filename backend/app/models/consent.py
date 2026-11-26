@@ -79,8 +79,8 @@ class ConsentRecord(IdTimestampMixin, Base):
     )
     intent: Mapped[Intent] = mapped_column(
         str_enum(Intent),
-        default=Intent.PENDING,
-        server_default=Intent.PENDING.value,
+        default=Intent.UNKNOWN,
+        server_default=Intent.UNKNOWN.value,
         nullable=False,
     )
     document_submitted: Mapped[bool] = mapped_column(

@@ -145,7 +145,7 @@ def upgrade() -> None:
     )
     op.create_table('consent_records',
     sa.Column('voter_id', sa.String(length=64), nullable=False),
-    sa.Column('intent', sa.Enum('AGREE', 'DISAGREE', 'PENDING', 'UNKNOWN', name='intent', native_enum=False), server_default='PENDING', nullable=False),
+    sa.Column('intent', sa.Enum('AGREE', 'DISAGREE', 'PENDING', 'UNKNOWN', name='intent', native_enum=False), server_default='UNKNOWN', nullable=False),
     sa.Column('document_submitted', sa.Boolean(), server_default='false', nullable=False),
     sa.Column('document_verified', sa.Boolean(), server_default='false', nullable=False),
     sa.Column('confirmed_on', sa.Date(), nullable=True),
@@ -167,7 +167,7 @@ def upgrade() -> None:
     )
     op.create_geospatial_table('district_boundaries',
     sa.Column('district_id', sa.UUID(), nullable=False),
-    sa.Column('geom', Geometry(geometry_type='POLYGON', srid=4326, dimension=2, spatial_index=False, from_text='ST_GeomFromEWKT', name='geometry', nullable=False), nullable=False),
+    sa.Column('geom', Geometry(geometry_type='MULTIPOLYGON', srid=4326, dimension=2, spatial_index=False, from_text='ST_GeomFromEWKT', name='geometry', nullable=False), nullable=False),
     sa.Column('version', sa.Integer(), nullable=False),
     sa.Column('source_doc', sa.Text(), nullable=True),
     sa.Column('id', sa.UUID(), nullable=False),
@@ -269,7 +269,7 @@ def upgrade() -> None:
     sa.Column('address', sa.String(length=300), nullable=True),
     sa.Column('jimok', sa.String(length=50), nullable=True),
     sa.Column('area_m2', sa.Numeric(precision=14, scale=2), nullable=True),
-    sa.Column('geom', Geometry(geometry_type='POLYGON', srid=4326, dimension=2, spatial_index=False, from_text='ST_GeomFromEWKT', name='geometry'), nullable=True),
+    sa.Column('geom', Geometry(geometry_type='MULTIPOLYGON', srid=4326, dimension=2, spatial_index=False, from_text='ST_GeomFromEWKT', name='geometry'), nullable=True),
     sa.Column('id', sa.UUID(), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),

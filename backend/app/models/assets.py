@@ -49,7 +49,7 @@ class DistrictBoundary(IdTimestampMixin, Base):
     district_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("districts.id"), nullable=False, index=True
     )
-    geom = mapped_column(Geometry("POLYGON", srid=4326), nullable=False)
+    geom = mapped_column(Geometry("MULTIPOLYGON", srid=4326), nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     source_doc: Mapped[str | None] = mapped_column(Text)
 
@@ -62,7 +62,7 @@ class Parcel(IdTimestampMixin, SourceMixin, Base):
     address: Mapped[str | None] = mapped_column(String(300))
     jimok: Mapped[str | None] = mapped_column(String(50))
     area_m2: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
-    geom = mapped_column(Geometry("POLYGON", srid=4326), nullable=True)
+    geom = mapped_column(Geometry("MULTIPOLYGON", srid=4326), nullable=True)
 
 
 class DistrictParcel(IdTimestampMixin, Base):
