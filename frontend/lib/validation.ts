@@ -1,0 +1,139 @@
+"use client";
+
+/** 데이터 검증: summary of data gaps and their drill-down lists (read-only). */
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { apiFetch } from "./api";
+
+export type Severity = "blocker" | "warning" | "info";
+
+export interface CheckSummary {
+  check: string;
+  label_ko: string;
+  severity: Severity;
+  description_ko: string;
+  /** false when the check does not apply yet (no boundary / no official list) */
+  available: boolean;
+  /** null = not applicable / unknown: shown as "—", never as 0 */
+  count: number | null;
+}
+
+export interface CheckList {
+  check: string;
+  available: boolean;
+  items: Record<string, unknown>[];
+  total: number | null;
+}
+
+export const SEVERITY_ORDER: Severity[] = ["blocker", "warning", "info"];
+export const SEVERITY_LABEL: Record<Severity, string> = {
+  blocker: "잠정 사유 (소유권 미확인)",
+  warning: "경고",
+  info: "참고",
+};
+
+export const VALIDATION_KEY = ["admin", "validation"] as const;
+
+export const useValidationSummary = () =>
+  useQuery({
+    queryKey: [...VALIDATION_KEY, "summary"] as const,
+    queryFn: () => apiFetch<{ items: CheckSummary[] }>("/api/admin/validation/summary", { cache: "no-store" }),
+  });
+
+export const useValidationList = (check: string | null, page: number, pageSize: number) =>
+  useQuery({
+    queryKey: [...VALIDATION_KEY, "list", check, page, pageSize] as const,
+    queryFn: () => apiFetch<CheckList>(`/api/admin/validation/${check}?page=${page}&page_size=${pageSize}`, { cache: "no-store" }),
+    enabled: !!check,
+    placeholderData: keepPreviousData,
+  });
+
+/** Count text: a real number (0 included) or "—" when unknown/failed. */
+export const countText = (c: number | null | undefined): string => (typeof c === "number" ? c.toLocaleString("ko-KR") : "—");
+
+export interface Column {
+  key: string;
+  label: string;
+}
+
+type Shape = "parcel" | "building" | "unit" | "owner" | "ownership" | "same_name" | "batch";
+
+const SHAPE: Record<string, Shape> = {
+  unverified_ownerships: "ownership",
+  parcels_without_ownership: "parcel",
+  buildings_without_ownership: "building",
+  units_without_ownership: "unit",
+  unclassified_buildings: "building",
+  suggestion_differs_from_confirmed: "building",
+  housing_type_warnings: "building",
+  owners_whereabouts_unknown: "owner",
+  owners_without_ownerships: "owner",
+  same_name_owners: "same_name",
+  parcels_without_geometry: "parcel",
+  parcels_outside_official_list: "parcel",
+  official_parcels_not_fetched: "parcel",
+  import_batches_preview_pending: "batch",
+};
+
+const COLUMNS: Record<Shape, Column[]> = {
+  parcel: [
+    { key: "pnu", label: "PNU" },
+    { key: "address", label: "주소" },
+    { key: "source", label: "출처" },
+  ],
+  building: [
+    { key: "register_id", label: "대장 번호" },
+    { key: "name", label: "건물명" },
+    { key: "housing_type", label: "확정 유형" },
+    { key: "suggested_type", label: "제안 유형" },
+    { key: "warnings", label: "경고" },
+  ],
+  unit: [
+    { key: "building_label", label: "건축물" },
+    { key: "dong", label: "동" },
+    { key: "ho", label: "호" },
+  ],
+  owner: [
+    { key: "display_name", label: "소유자" },
+    { key: "kind", label: "구분" },
+  ],
+  ownership: [
+    { key: "owner_display_name", label: "소유자" },
+    { key: "asset_type", label: "자산 구분" },
+    { key: "asset_label", label: "자산" },
+    { key: "share", label: "지분" },
+  ],
+  same_name: [
+    { key: "display_name", label: "이름" },
+    { key: "owner_count", label: "등록된 소유자 수" },
+  ],
+  batch: [
+    { key: "kind", label: "종류" },
+    { key: "filename", label: "파일" },
+    { key: "created_at", label: "올린 시각" },
+  ],
+};
+
+const HOUSING_CHECKS = new Set(["unclassified_buildings", "suggestion_differs_from_confirmed", "housing_type_warnings"]);
+
+export function columnsFor(check: string): Column[] {
+  return COLUMNS[SHAPE[check] ?? "parcel"];
+}
+
+/** Screen that fixes a row of this check (list screens; there are no detail routes). */
+export function linkFor(check: string): { href: string; label: string } {
+  if (HOUSING_CHECKS.has(check)) return { href: "/admin/buildings/housing", label: "유형 확정 화면" };
+  switch (SHAPE[check]) {
+    case "building":
+      return { href: "/admin/buildings", label: "건축물 관리" };
+    case "unit":
+      return { href: "/admin/units", label: "세대 및 전유부 관리" };
+    case "owner":
+    case "ownership":
+    case "same_name":
+      return { href: "/admin/owners", label: "소유자 관리" };
+    case "batch":
+      return { href: "/admin/imports", label: "가져오기" };
+    default:
+      return { href: "/admin/parcels", label: "토지 관리" };
+  }
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ConsentSummaryStrip } from "@/components/admin/ConsentSummaryStrip";
 import { ConsentTable } from "@/components/admin/ConsentTable";
@@ -28,7 +29,12 @@ export function ConsentsView() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">동의 대상자 관리</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">동의 대상자 관리</h1>
+        <Link href="/admin/reports/history" className="text-sm font-medium text-primary underline-offset-4 hover:underline">
+          변경 이력 보기
+        </Link>
+      </div>
 
       <ConsentSummaryStrip summary={shown} loading={summary.isLoading} syncing={editor.busy.size > 0} />
 

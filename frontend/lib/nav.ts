@@ -37,7 +37,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/admin/reports", label: "통계 및 보고서", icon: BarChart3, roles: ALL },
   // read-only view of connections for everyone; API key entry inside is SUPER_ADMIN (backend-enforced)
   { href: "/admin/public-data", label: "공공데이터 연계", icon: ShieldCheck, roles: ALL },
-  // import preview / approval workflow: a write workflow, so READ_ONLY and CONSENT_REVIEWER do not get it
+  // data-gap review for the roles that fix the data; the page itself is readable by every role (backend READ)
   { href: "/admin/validation", label: "데이터 검증", icon: ClipboardCheck, roles: ["SUPER_ADMIN", "ADMIN", "DATA_ENTRY"] },
   { href: "/admin/settings", label: "시스템 설정", icon: Settings, roles: ["SUPER_ADMIN"] },
 ];

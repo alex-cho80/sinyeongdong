@@ -139,6 +139,16 @@ export function ReportsView() {
         ))}
       </div>
 
+      <section aria-labelledby="rep-history" className="rounded-lg border border-border bg-surface p-4">
+        <h2 id="rep-history" className="text-base font-semibold">
+          변경 이력
+        </h2>
+        <p className="mt-1 text-sm text-muted-foreground">동의 의사·서류 상태와 소유 정보가 언제, 누구에 의해 바뀌었는지 확인합니다.</p>
+        <Link href="/admin/reports/history" className="mt-2 inline-block text-sm font-medium text-primary underline-offset-4 hover:underline">
+          변경 이력 보기
+        </Link>
+      </section>
+
       <section aria-labelledby="rep-import" className="rounded-lg border border-border bg-surface p-4">
         <h2 id="rep-import" className="text-base font-semibold">
           자료 가져오기
