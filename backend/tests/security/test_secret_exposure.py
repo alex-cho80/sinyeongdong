@@ -54,6 +54,9 @@ def is_alphabet_constant(tok: str) -> bool:
     return False
 
 
+SELF = "backend/tests/security/test_secret_exposure.py"
+
+
 def entropy(s: str) -> float:
     return -sum(s.count(c) / len(s) * math.log2(s.count(c) / len(s)) for c in set(s))
 
@@ -108,6 +111,8 @@ def test_no_secrets_in_git_tracked_files():
     for p, content in _text_files(root):
         n += 1
         rel = str(p.relative_to(root))
+        if rel == SELF:  # this file plants fake secrets to prove the scanner works
+            continue
         findings += secret_findings(rel, content)
     assert n > 100
     assert not findings, findings
@@ -444,4 +449,7 @@ def test_frontend_has_no_hardcoded_keys_or_backend_secrets():
     assert not bad, bad
     cfg = (root / "frontend" / "next.config.ts").read_text()
     # BACKEND_URL is read server-side (rewrites) and never inlined via `env:`
-    assert "BACKEND_URL" in cfg and not re.search(r"\benv\s*:\s*\{", cfg)
+    assert "BACKEND_URL" in cfg
+    # the only value inlined into the bundle is the non-secret e2e switch
+    inlined = re.findall(r"\benv\s*:\s*\{([^}]*)\}", cfg)
+    assert len(inlined) == 1 and re.findall(r"[A-Z0-9_]+(?=\s*:)", inlined[0]) == ["NEXT_PUBLIC_E2E"], inlined

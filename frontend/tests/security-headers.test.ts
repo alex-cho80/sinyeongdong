@@ -70,7 +70,9 @@ describe("production security headers (next.config.ts)", () => {
   it("BACKEND_URL stays server-side: only used in rewrites, never exposed through `env`", async () => {
     vi.stubEnv("BACKEND_URL", "http://sentinel-backend.invalid:9");
     const { cfg } = await headersFor("production");
-    expect(cfg.env).toBeUndefined();
+    // the only inlined value is the (non-secret) e2e switch; BACKEND_URL & co are never inlined
+    expect(Object.keys(cfg.env ?? {})).toEqual(["NEXT_PUBLIC_E2E"]);
+    expect(JSON.stringify(cfg.env)).not.toMatch(/sentinel/);
     const rewrites = (await cfg.rewrites!()) as { source: string; destination: string }[];
     expect(rewrites).toEqual([{ source: "/api/:path*", destination: "http://sentinel-backend.invalid:9/api/:path*" }]);
     expect(JSON.stringify(cfg.publicRuntimeConfig ?? {})).not.toMatch(/sentinel/);

@@ -39,6 +39,11 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // Inline the e2e switch at build time. Without this Next leaves `process.env.NEXT_PUBLIC_E2E`
+  // as a runtime lookup when the variable is unset, which keeps the e2e inspection hook
+  // (window.__gisTest) as dead-but-shipped code in the production bundle. With a constant the
+  // minifier removes the hook entirely (verified by scripts/security-scan-build.mjs).
+  env: { NEXT_PUBLIC_E2E: process.env.NEXT_PUBLIC_E2E ?? "" },
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },
