@@ -68,12 +68,27 @@ export function invalidateAfterPeopleChange(qc: QueryClient) {
   void qc.invalidateQueries({ queryKey: ASSET_KEYS.owners });
 }
 
-/** 010-1234-5678 -> 010-****-5678 ; anything short or odd is fully masked. */
+/**
+ * Contact masking (display only; the real value is not in the DOM until revealed).
+ * - plain domestic number (digits, spaces, hyphens; 9-11 digits): 010-****-1234
+ * - other numeric forms (8+ digits, may contain + ( ) ): every digit but the last 4 is masked
+ * - anything with text (extension notes etc.) or too short to judge: all but the last 2 characters
+ *   (values of 4 characters or fewer are masked entirely)
+ */
 export function maskContact(value: string): string {
-  const digits = value.replace(/\D/g, "");
-  if (digits.length < 8) return "****";
-  const head = digits.length >= 10 ? digits.slice(0, 3) : digits.slice(0, 2);
-  return `${head}-****-${digits.slice(-4)}`;
+  const v = value.trim();
+  const digits = v.replace(/\D/g, "");
+  if (/^[\d\s-]+$/.test(v) && digits.length >= 9 && digits.length <= 11) {
+    const head = digits.length >= 10 ? digits.slice(0, 3) : digits.slice(0, 2);
+    return `${head}-****-${digits.slice(-4)}`;
+  }
+  if (/^[\d\s+()-]+$/.test(v) && digits.length >= 8) {
+    let seen = 0;
+    const total = digits.length;
+    return [...v].map((ch) => (/\d/.test(ch) ? (++seen > total - 4 ? ch : "*") : ch)).join("");
+  }
+  if (v.length <= 4) return "****";
+  return "*".repeat(v.length - 2) + v.slice(-2);
 }
 
 export const shareText = (o: { share_num: number; share_den: number }) => `${o.share_num}/${o.share_den}`;

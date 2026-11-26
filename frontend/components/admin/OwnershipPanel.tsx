@@ -11,12 +11,13 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { apiFetch } from "@/lib/api";
-import { adminErrorMessage, canWriteAssets, useUnitList, type AssetOption } from "@/lib/assets";
+import { adminErrorMessage, canWriteAssets, useDebounced, useUnitList, type AssetOption } from "@/lib/assets";
 import { ASSET_TYPE_LABEL, OWNER_PATH, invalidateAfterPeopleChange, shareText, useAssetLabel, type AssetType, type Ownership } from "@/lib/people";
 import { useSession } from "@/lib/session";
 
 export const CONSEQUENCE = "동의 대상이 다시 계산(재산정)되어 동의 현황의 수치가 바뀔 수 있습니다.";
-const ALL_UNITS = { q: "", sort: "", page: 1, pageSize: 200 };
+const unitLabel = (u: { dong: string | null; ho: string | null; register_unit_id: string | null; id: string }) =>
+  [u.dong ? `${u.dong}동` : null, u.ho ? `${u.ho}호` : null].filter(Boolean).join(" ") || u.register_unit_id || u.id.slice(0, 8);
 
 export function validateShare(num: string, den: string): { num?: string; den?: string } {
   const out: { num?: string; den?: string } = {};
@@ -34,16 +35,18 @@ function OwnershipDialog({ ownerId, ownership, onClose, onSaved }: { ownerId: st
   const [type, setType] = useState<AssetType | "">(ownership?.asset_type ?? "");
   const [asset, setAsset] = useState<AssetOption | null>(null);
   const [building, setBuilding] = useState<AssetOption | null>(null);
-  const [unitId, setUnitId] = useState("");
+  const [unit, setUnit] = useState<AssetOption | null>(null);
+  const [unitQ, setUnitQ] = useState("");
+  const dq = useDebounced(unitQ.trim());
   const [num, setNum] = useState(ownership ? String(ownership.share_num) : "1");
   const [den, setDen] = useState(ownership ? String(ownership.share_den) : "1");
   const [verified, setVerified] = useState<"yes" | "no" | "">(ownership ? (ownership.verified ? "yes" : "no") : "");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
-  const units = useUnitList(type === "UNIT" ? (building?.id ?? null) : null, ALL_UNITS);
+  const units = useUnitList(type === "UNIT" ? (building?.id ?? null) : null, { q: dq, sort: "", page: 1, pageSize: 50 });
   const label = useAssetLabel(ownership?.asset_type ?? "LAND", ownership?.asset_id ?? null);
 
-  const assetId = type === "UNIT" ? unitId : (asset?.id ?? "");
+  const assetId = type === "UNIT" ? (unit?.id ?? "") : (asset?.id ?? "");
 
   const save = useMutation({
     mutationFn: () => {
@@ -97,7 +100,7 @@ function OwnershipDialog({ ownerId, ownership, onClose, onSaved }: { ownerId: st
                     setType(e.target.value as AssetType | "");
                     setAsset(null);
                     setBuilding(null);
-                    setUnitId("");
+                    setUnit(null);
                   }}
                   className="h-10 w-full rounded-md border border-input bg-surface px-3 text-sm"
                 >
@@ -124,20 +127,38 @@ function OwnershipDialog({ ownerId, ownership, onClose, onSaved }: { ownerId: st
                     value={building}
                     onChange={(v) => {
                       setBuilding(v);
-                      setUnitId("");
+                      setUnit(null);
+                      setUnitQ("");
                     }}
                   />
                   {building && (
-                    <div className="space-y-1">
-                      <Label htmlFor="own-unit">동·호</Label>
-                      <select id="own-unit" value={unitId} onChange={(e) => setUnitId(e.target.value)} className="h-10 w-full rounded-md border border-input bg-surface px-3 text-sm">
-                        <option value="">{units.isLoading ? "불러오는 중…" : "선택"}</option>
-                        {units.data?.items.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {[u.dong ? `${u.dong}동` : null, u.ho ? `${u.ho}호` : null].filter(Boolean).join(" ") || u.register_unit_id || u.id.slice(0, 8)}
-                          </option>
-                        ))}
-                      </select>
+                    <div className="space-y-2">
+                      <TextField label="동·호 검색" value={unitQ} onChange={setUnitQ} autoComplete="off" hint="동 또는 호의 일부를 입력하면 서버에서 찾습니다." />
+                      <div className="space-y-1">
+                        <Label htmlFor="own-unit">동·호</Label>
+                        <select
+                          id="own-unit"
+                          value={unit?.id ?? ""}
+                          onChange={(e) => {
+                            const u = units.data?.items.find((x) => x.id === e.target.value);
+                            setUnit(u ? { id: u.id, label: unitLabel(u) } : null);
+                          }}
+                          className="h-10 w-full rounded-md border border-input bg-surface px-3 text-sm"
+                        >
+                          <option value="">{units.isLoading ? "불러오는 중…" : "선택"}</option>
+                          {unit && !units.data?.items.some((x) => x.id === unit.id) && <option value={unit.id}>{unit.label}</option>}
+                          {units.data?.items.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {unitLabel(u)}
+                            </option>
+                          ))}
+                        </select>
+                        {units.data && units.data.total > units.data.items.length && (
+                          <p className="text-xs text-muted-foreground">
+                            전체 {units.data.total}건 중 {units.data.items.length}건만 표시합니다. 동·호를 검색해 좁혀 주세요.
+                          </p>
+                        )}
+                      </div>
                     </div>
                   )}
                 </>
@@ -259,7 +280,7 @@ export function OwnershipPanel({ ownerId, ownerships, onChanged }: { ownerId: st
         </Button>
       </div>
       {ownerships.length === 0 ? (
-        <p className="rounded-md border border-border bg-surface p-4 text-sm text-muted-foreground">등록된 소유 정보가 없습니다. 소유 정보가 없어도 소유자는 동의 대상 계산에 포함될 수 있으니, 자산을 연결해 주세요.</p>
+        <p className="rounded-md border border-border bg-surface p-4 text-sm text-muted-foreground">등록된 소유 정보가 없습니다. 소유 정보가 있어야 동의 대상에 포함됩니다.</p>
       ) : (
         <div className="overflow-x-auto rounded-md border border-border">
           <table aria-label="소유 정보 목록" className="w-full min-w-[34rem] text-left text-sm">

@@ -90,7 +90,7 @@ function OwnerDialog({ owner, onClose, onSaved }: { owner: Owner | null; onClose
     },
     onSuccess: (o) => {
       invalidateAfterPeopleChange(qc);
-      onSaved(editing ? `${o.display_name} 소유자를 수정했습니다.` : `${o.display_name} 소유자를 등록했습니다. 동의 대상이 다시 계산되었습니다. 이어서 소유 정보(토지·건축물·전유부)를 추가하세요.`);
+      onSaved(editing ? `${o.display_name} 소유자를 수정했습니다.` : `${o.display_name} 소유자를 등록했습니다. 소유 정보(토지·건축물·전유부)를 추가해야 동의 대상에 포함됩니다.`);
     },
     onError: (e) => {
       setFormError(adminErrorMessage(e));
@@ -158,6 +158,10 @@ function OwnerDialog({ owner, onClose, onSaved }: { owner: Owner | null; onClose
                 autoComplete="off"
                 inputMode="tel"
                 maxLength={200}
+                data-1p-ignore
+                data-lpignore="true"
+                data-bwignore
+                data-form-type="other"
                 hint={editing && owner.contact ? "등록된 연락처가 있습니다. 바꿀 때만 새 값을 입력하세요." : "관리자만 입력·열람할 수 있습니다."}
               />
               {editing && owner.contact && <CheckField label="등록된 연락처 지우기" checked={clearContact} onChange={setClearContact} />}
@@ -291,7 +295,7 @@ export function OwnersView() {
                     </td>
                     {showContact && (
                       <td className="px-3 py-2">
-                        <ContactCell name={o.display_name} contact={o.contact} />
+                        <ContactCell key={`${o.id}:${q.dataUpdatedAt}`} name={o.display_name} contact={o.contact} />
                       </td>
                     )}
                     <td className="space-x-1 px-3 py-2">

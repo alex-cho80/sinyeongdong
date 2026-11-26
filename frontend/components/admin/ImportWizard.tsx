@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -7,6 +8,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiFetch } from "@/lib/api";
+import { invalidateAssets } from "@/lib/assets";
+import { invalidateAfterPeopleChange } from "@/lib/people";
 import {
   CONFLICT_REASONS,
   MAX_UPLOAD_BYTES,
@@ -50,6 +53,7 @@ const n = (v: unknown) => formatNumber(typeof v === "number" ? v : 0);
  */
 export function ImportWizard({ kind, label, columns = [], extraFields, onDone }: Props) {
   const ids = useId();
+  const qc = useQueryClient();
   const { user } = useSession();
   const canUpload = hasRole(user, "SUPER_ADMIN", "ADMIN", "DATA_ENTRY");
   const canApprove = hasRole(user, "SUPER_ADMIN", "ADMIN");
@@ -74,6 +78,12 @@ export function ImportWizard({ kind, label, columns = [], extraFields, onDone }:
     setConflicts(null);
     if (input.current) input.current.value = "";
   };
+
+  /** approve and rollback make the server rebuild voter units and recalculate, whatever the kind */
+  function refreshSummaries() {
+    invalidateAssets(qc);
+    invalidateAfterPeopleChange(qc);
+  }
 
   async function upload() {
     if (!file) return setError("파일을 선택하세요.");
@@ -105,6 +115,7 @@ export function ImportWizard({ kind, label, columns = [], extraFields, onDone }:
       const done = await apiFetch<ImportBatch>(`/api/admin/imports/${batch.id}/approve`, { method: "POST", body: { skip_error_rows: skipErrors } });
       setPhase({ name: "approved", batch: done });
       toast.success("가져오기를 승인했습니다.");
+      refreshSummaries();
       onDone?.();
     } catch (e) {
       setError(importErrorMessage(e));
@@ -139,6 +150,7 @@ export function ImportWizard({ kind, label, columns = [], extraFields, onDone }:
       const summary = { ...(done.summary as NonNullable<ImportBatch["summary"]>), rollback: done.rollback ?? done.summary?.rollback };
       setPhase({ name: "rolled_back", batch: { ...done, summary } });
       toast.success("가져오기를 되돌렸습니다.");
+      refreshSummaries();
       onDone?.();
     } catch (e) {
       const c = rollbackConflicts(e);

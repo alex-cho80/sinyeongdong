@@ -1,14 +1,11 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { ImportWizard } from "@/components/admin/ImportWizard";
 import { canSeeContact } from "@/lib/assets";
 import { IMPORT_SPECS, columnsFor, sampleCsv, sampleCsvHref, visibleKinds, type ImportKind } from "@/lib/importSpec";
-import { invalidateAfterPeopleChange } from "@/lib/people";
 import { useSession } from "@/lib/session";
-import { invalidateAssets } from "@/lib/assets";
 import { cn } from "@/lib/utils";
 
 export const NUMERIC_WARNING =
@@ -17,7 +14,6 @@ export const NUMERIC_WARNING =
 /** 가져오기: one tab per kind, the column guide from the backend SPEC, a header-only sample CSV and the ImportWizard. */
 export function ImportsView() {
   const { user } = useSession();
-  const qc = useQueryClient();
   const isAdmin = canSeeContact(user);
   const kinds = visibleKinds(isAdmin);
   const asked = useSearchParams().get("kind") as ImportKind | null;
@@ -95,7 +91,16 @@ export function ImportsView() {
               </tbody>
             </table>
           </div>
-          {hiddenCols.length > 0 && <p className="text-xs text-muted-foreground">연락처(contact) 열은 관리자만 사용할 수 있습니다. 이 열이 파일에 있어도 현재 권한으로는 처리되지 않습니다.</p>}
+          {hiddenCols.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              연락처(contact) 열은 관리자만 사용할 수 있습니다. 파일에 이 열이 있으면 모든 행이 오류로 처리되므로, 올리기 전에 열을 삭제하세요.
+            </p>
+          )}
+          {kind !== "owners" && (
+            <p data-testid="contact-note" className="text-xs text-muted-foreground">
+            소유자 가져오기 외에는 contact 열을 넣지 마세요. 해당 열이 있으면 모든 행이 오류로 처리되며 승인할 수 없습니다.
+            </p>
+          )}
           {user && !isAdmin && <p className="text-xs text-muted-foreground">미리보기까지는 올릴 수 있고, 승인·되돌리기는 관리자만 할 수 있습니다.</p>}
         </section>
 
@@ -108,10 +113,6 @@ export function ImportsView() {
             kind={kind}
             label={spec.label}
             columns={cols.map((c) => c.name)}
-            onDone={() => {
-              invalidateAssets(qc);
-              if (kind !== "parcels" && kind !== "buildings") invalidateAfterPeopleChange(qc);
-            }}
           />
         </section>
       </div>

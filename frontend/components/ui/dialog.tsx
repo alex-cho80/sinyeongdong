@@ -20,11 +20,17 @@ DialogOverlay.displayName = "DialogOverlay";
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+>(({ className, children, onEscapeKeyDown, ...props }, ref) => (
   <DialogPrimitive.Portal>
     <DialogOverlay />
     <DialogPrimitive.Content
       ref={ref}
+      onEscapeKeyDown={(e) => {
+        // Escape inside an open combobox listbox closes the listbox only, not the whole dialog
+        const t = e.target as HTMLElement | null;
+        if (t?.closest?.('[role="combobox"][aria-expanded="true"]')) e.preventDefault();
+        onEscapeKeyDown?.(e);
+      }}
       className={cn(
         "fixed left-1/2 top-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg border border-border bg-surface p-6 shadow-lg",
         className,

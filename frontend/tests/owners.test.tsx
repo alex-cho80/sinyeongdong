@@ -114,7 +114,7 @@ describe("owners", () => {
 
   it("maskContact fully masks short or odd values", () => {
     expect(maskContact("010-1234-5678")).toBe("010-****-5678");
-    expect(maskContact("12345")).toBe("****");
+    expect(maskContact("12345")).toBe("***45"); // ruling: all but the last 2 characters when unsure
     expect(maskContact("")).toBe("****");
   });
 
