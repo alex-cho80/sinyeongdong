@@ -1,3 +1,4 @@
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
@@ -35,7 +36,17 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Consent Management", lifespan=lifespan)
+def docs_kwargs(app_env: str | None) -> dict:
+    """Interactive API docs and the OpenAPI schema enumerate every internal route;
+    serve them only in dev/test, never when APP_ENV is anything else (e.g. prod)."""
+    if (app_env or "dev") in ("dev", "test"):
+        return {}
+    return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+
+
+app = FastAPI(
+    title="Consent Management", lifespan=lifespan, **docs_kwargs(os.environ.get("APP_ENV"))
+)
 register_error_handlers(app)
 # 64 KB of headroom for multipart framing; the handler enforces the exact 5 MB.
 app.add_middleware(UploadSizeLimit, path="/api/admin/imports", max_body=MAX_BYTES + 64 * 1024)
