@@ -63,6 +63,9 @@ class Parcel(IdTimestampMixin, SourceMixin, Base):
     jimok: Mapped[str | None] = mapped_column(String(50))
     area_m2: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     geom = mapped_column(Geometry("MULTIPOLYGON", srid=4326), nullable=True)
+    # Set when a SUCCESSFUL building-register lookup found no building on this lot
+    # (나대지); cleared when a building is linked. NULL + no building = unmatched.
+    no_building_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DistrictParcel(IdTimestampMixin, Base):

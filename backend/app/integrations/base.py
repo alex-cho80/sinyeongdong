@@ -21,6 +21,11 @@ class TransientAdapterError(AdapterError):
     """Retryable failure: HTTP 429/5xx, timeouts, connection resets."""
 
 
+class FatalAdapterError(AdapterError):
+    """Non-retriable failure of the connection itself (bad/expired key, quota exhausted,
+    access denied). A district sync stops using that connection for the rest of the run."""
+
+
 class NoAdapterError(Exception):
     """No adapter is registered for the connection's service kind."""
 
@@ -74,6 +79,31 @@ class BuildingDTO:
     dwelling_count: int | None
     parcel_pnus: tuple[str, ...]
     source: str
+    plat_plc: str | None = None  # register's 대지위치 text (used as an address search term)
+
+
+@dataclass(frozen=True)
+class AddressDTO:
+    """One road-name address search result (주소기반산업지원서비스). No owner data exists."""
+
+    road_address: str | None
+    jibun_address: str | None
+    building_name: str | None
+    building_mgmt_no: str | None
+    adm_cd: str | None  # 행정구역코드 (10 digits = 법정동코드)
+    sigungu_cd: str | None  # admCd[:5]
+    mountain: bool | None  # mtYn
+    main_no: int | None  # lnbrMnnm
+    sub_no: int | None  # parsed from jibunAddr "본번-부번" (see docs/04)
+
+
+@dataclass(frozen=True)
+class AttachedJibunDTO:
+    """건축HUB 부속지번: the register ``register_id`` also stands on ``attached_pnu``."""
+
+    register_id: str
+    main_pnu: str | None
+    attached_pnu: str | None  # None when the attached lot cannot be expressed as a PNU
 
 
 class PublicDataAdapter(Protocol):

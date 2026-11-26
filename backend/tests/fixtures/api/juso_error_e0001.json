@@ -1,0 +1,13 @@
+{
+  "_comment": "SYNTHETIC fixture shaped like the documented E0001 error (observed shape: HTTP 200 + errorCode, juso null). Not real data.",
+  "results": {
+    "common": {
+      "countPerPage": "10",
+      "errorMessage": "승인되지 않은 KEY 입니다.",
+      "errorCode": "E0001",
+      "totalCount": "0",
+      "currentPage": "1"
+    },
+    "juso": null
+  }
+}

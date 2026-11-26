@@ -1,0 +1,154 @@
+"""Admin dashboard: connection health, data provenance and the latest snapshot.
+
+Status per service kind (best connection of that kind wins):
+- CONNECTED       enabled, has a key (MOCK needs none) and its most recent event
+                  (connection test or finished sync) succeeded
+- ERROR           enabled, has a key and its most recent event failed
+- NOT_CONFIGURED  no connection, no key, disabled, or never tested/synced yet
+Never returns keys or owner data.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import exists, func, select
+from sqlalchemy.orm import Session
+
+from app.db import get_session
+from app.integrations.redact import scrub
+from app.models import (
+    ApiConnection,
+    ApiSyncLog,
+    Building,
+    BuildingParcel,
+    CalculationSnapshot,
+    DistrictBoundary,
+    HousingType,
+    Parcel,
+    ServiceKind,
+    Source,
+    User,
+)
+from app.security.crypto import decrypt
+from app.security.rbac import Role, require_role
+
+router = APIRouter(prefix="/api/admin", tags=["admin-dashboard"])
+
+READ = require_role(
+    Role.ADMIN, Role.DATA_ENTRY, Role.CONSENT_REVIEWER, Role.READ_ONLY, Role.SUPER_ADMIN
+)
+ALWAYS = (ServiceKind.ADDRESS, ServiceKind.BUILDING_REGISTER, ServiceKind.LAND_REGISTER)
+_RANK = {"CONNECTED": 2, "ERROR": 1, "NOT_CONFIGURED": 0}
+
+
+def _secret(c: ApiConnection) -> list[str]:
+    if not c.key_encrypted:
+        return []
+    try:
+        return [decrypt(c.key_encrypted)]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _conn_status(db: Session, c: ApiConnection) -> dict:
+    last_log = db.scalars(
+        select(ApiSyncLog)
+        .where(ApiSyncLog.connection_id == c.id, ApiSyncLog.finished_at.is_not(None))
+        .order_by(ApiSyncLog.finished_at.desc(), ApiSyncLog.id)
+        .limit(1)
+    ).first()
+    events: list[tuple[datetime, bool, str | None]] = []
+    if c.last_test_at is not None and c.last_test_ok is not None:
+        events.append((c.last_test_at, bool(c.last_test_ok), c.last_test_message))
+    if last_log is not None:
+        events.append((last_log.finished_at, bool(last_log.ok), last_log.error))
+    latest = max(events, key=lambda e: e[0]) if events else None
+    keyed = bool(c.key_encrypted) or c.service_kind == ServiceKind.MOCK
+    if not (c.enabled and keyed) or latest is None:
+        status = "NOT_CONFIGURED"
+    else:
+        status = "CONNECTED" if latest[1] else "ERROR"
+    err = None
+    if status == "ERROR" and latest[2]:
+        err = scrub(latest[2], _secret(c))[:300]
+    return {
+        "status": status,
+        "last_sync_at": last_log.finished_at if last_log else None,
+        "last_error": err,
+    }
+
+
+def _connections(db: Session) -> list[dict]:
+    rows = db.scalars(select(ApiConnection).order_by(ApiConnection.created_at, ApiConnection.id))
+    by_kind: dict[ServiceKind, list[dict]] = {k: [] for k in ALWAYS}
+    for c in rows:
+        by_kind.setdefault(c.service_kind, []).append(_conn_status(db, c))
+    out = []
+    for kind, states in by_kind.items():
+        if not states:
+            out.append({"service_kind": kind.value, "status": "NOT_CONFIGURED",
+                        "last_sync_at": None, "last_error": None})
+            continue
+        best = max(states, key=lambda s: _RANK[s["status"]])
+        syncs = [s["last_sync_at"] for s in states if s["last_sync_at"] is not None]
+        out.append({"service_kind": kind.value, "status": best["status"],
+                    "last_sync_at": max(syncs) if syncs else None,
+                    "last_error": best["last_error"]})
+    return out
+
+
+def _by_source(db: Session, model) -> dict[str, int]:
+    counts = {s.value: 0 for s in (Source.MOCK, Source.IMPORT, Source.API, Source.MANUAL)}
+    for src, n in db.execute(select(model.source, func.count()).group_by(model.source)):
+        counts[Source(src).value] = int(n)
+    return counts
+
+
+def _latest_snapshot(db: Session) -> dict | None:
+    snap = db.scalars(
+        select(CalculationSnapshot)
+        .order_by(CalculationSnapshot.created_at.desc(), CalculationSnapshot.id)
+        .limit(1)
+    ).first()
+    if snap is None:
+        return None
+    r = snap.result or {}
+    ds = r.get("data_source") or {}
+    return {
+        "as_of": r.get("as_of"),
+        "created_at": snap.created_at,
+        "policy_version": snap.policy_version,
+        "provisional": r.get("provisional"),
+        "denominator": r.get("denominator"),
+        "intent_rate": r.get("intent_rate_float"),
+        "official_rate": r.get("official_rate_float"),
+        "target_reached": r.get("target_reached"),
+        "counts_by_intent": r.get("counts_by_intent"),
+        "unverified_asset_count": ds.get("unverified_asset_count"),
+    }
+
+
+@router.get("/dashboard")
+def dashboard(_: User = Depends(READ), db: Session = Depends(get_session)) -> dict:
+    parcels, buildings = _by_source(db, Parcel), _by_source(db, Building)
+    linked = exists().where(BuildingParcel.parcel_id == Parcel.id)
+    unmatched = db.scalar(
+        select(func.count()).select_from(Parcel)
+        .where(~linked, Parcel.no_building_at.is_(None))
+    ) or 0
+    unclassified = db.scalar(
+        select(func.count()).select_from(Building)
+        .where(Building.housing_type == HousingType.UNCLASSIFIED)
+    ) or 0
+    has_boundary = db.scalar(select(exists().where(DistrictBoundary.id.is_not(None))))
+    return {
+        "connections": _connections(db),
+        "counts_by_source": {k: parcels[k] + buildings[k] for k in parcels},
+        "counts_by_source_detail": {"parcels": parcels, "buildings": buildings},
+        "unclassified_buildings": int(unclassified),
+        "unmatched_parcels": int(unmatched),
+        "boundary": "AVAILABLE" if has_boundary else "UNAVAILABLE",
+        "latest_snapshot": _latest_snapshot(db),
+    }

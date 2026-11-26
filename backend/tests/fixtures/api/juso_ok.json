@@ -1,0 +1,66 @@
+{
+  "_comment": "SYNTHETIC fixture shaped from the official juso search API spec (docs/04). Not real data.",
+  "results": {
+    "common": {
+      "totalCount": "2",
+      "currentPage": "1",
+      "countPerPage": "10",
+      "errorCode": "0",
+      "errorMessage": "정상"
+    },
+    "juso": [
+      {
+        "roadAddr": "가상시 모의구 시험로 12 (시험동)",
+        "roadAddrPart1": "가상시 모의구 시험로 12",
+        "roadAddrPart2": " (시험동)",
+        "jibunAddr": "가상시 모의구 시험동 12",
+        "engAddr": "12 Siheom-ro, Moui-gu, Gasang-si",
+        "zipNo": "00001",
+        "admCd": "9999910100",
+        "rnMgtSn": "999993000001",
+        "bdMgtSn": "9999910100100120000000001",
+        "detBdNmList": "",
+        "bdNm": "시험빌라",
+        "bdKdcd": "0",
+        "siNm": "가상시",
+        "sggNm": "모의구",
+        "emdNm": "시험동",
+        "liNm": "",
+        "rn": "시험로",
+        "udrtYn": "0",
+        "buldMnnm": 12,
+        "buldSlno": 0,
+        "mtYn": "0",
+        "lnbrMnnm": 12,
+        "lnbrSlno": 0,
+        "emdNo": "01"
+      },
+      {
+        "roadAddr": "가상시 모의구 시험로 14 (시험동)",
+        "roadAddrPart1": "가상시 모의구 시험로 14",
+        "roadAddrPart2": " (시험동)",
+        "jibunAddr": "가상시 모의구 시험동 12-3",
+        "engAddr": "14 Siheom-ro, Moui-gu, Gasang-si",
+        "zipNo": "00001",
+        "admCd": "9999910100",
+        "rnMgtSn": "999993000001",
+        "bdMgtSn": "9999910100100120003000001",
+        "detBdNmList": "",
+        "bdNm": "",
+        "bdKdcd": "0",
+        "siNm": "가상시",
+        "sggNm": "모의구",
+        "emdNm": "시험동",
+        "liNm": "",
+        "rn": "시험로",
+        "udrtYn": "0",
+        "buldMnnm": 14,
+        "buldSlno": 0,
+        "mtYn": "0",
+        "lnbrMnnm": 12,
+        "lnbrSlno": 3,
+        "emdNo": "01"
+      }
+    ]
+  }
+}

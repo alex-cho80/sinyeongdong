@@ -8,6 +8,7 @@ from app.api import (
     admin_assets,
     admin_connections,
     admin_consents,
+    admin_dashboard,
     admin_housing,
     admin_people,
     auth,
@@ -34,6 +35,7 @@ app.include_router(admin_connections.router)
 app.include_router(admin_people.router)
 app.include_router(admin_consents.router)
 app.include_router(admin_housing.router)
+app.include_router(admin_dashboard.router)
 app.include_router(public.router)
 
 

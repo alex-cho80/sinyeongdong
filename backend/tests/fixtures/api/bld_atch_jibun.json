@@ -1,0 +1,18 @@
+{
+  "_comment": "SYNTHETIC fixture shaped from the official 건축HUB getBrAtchJibunInfo swagger (docs/04): building 99999-100000001 also stands on lot 13. Single item returned as an object. Not real data.",
+  "response": {
+    "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE."},
+    "body": {
+      "items": {
+        "item": {
+          "rnum": 1, "platPlc": "가상시 모의구 시험동 12번지",
+          "sigunguCd": "99999", "bjdongCd": "10100", "platGbCd": "0", "bun": "0012", "ji": "0000",
+          "mgmBldrgstPk": "99999-100000001", "bldNm": "시험빌라", "regstrKindCdNm": "일반건축물",
+          "atchRegstrGbCdNm": "일반", "atchSigunguCd": "99999", "atchBjdongCd": "10100",
+          "atchPlatGbCd": "0", "atchBun": "0013", "atchJi": "0000", "crtnDay": "20260101"
+        }
+      },
+      "numOfRows": 10, "pageNo": 1, "totalCount": 1
+    }
+  }
+}

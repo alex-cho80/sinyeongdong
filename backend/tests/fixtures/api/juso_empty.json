@@ -1,0 +1,13 @@
+{
+  "_comment": "SYNTHETIC fixture (juso search API, zero results). Not real data.",
+  "results": {
+    "common": {
+      "totalCount": "0",
+      "currentPage": "1",
+      "countPerPage": "10",
+      "errorCode": "0",
+      "errorMessage": "정상"
+    },
+    "juso": []
+  }
+}

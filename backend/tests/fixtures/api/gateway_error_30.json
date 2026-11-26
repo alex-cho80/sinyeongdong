@@ -1,0 +1,10 @@
+{
+  "_comment": "SYNTHETIC fixture shaped like the observed data.go.kr gateway error body (docs/04). Not real data.",
+  "OpenAPI_ServiceResponse": {
+    "cmmMsgHeader": {
+      "errMsg": "SERVICE_KEY_IS_NOT_REGISTERED_ERROR",
+      "returnAuthMsg": "등록되지 않은 서비스키",
+      "returnReasonCode": "30"
+    }
+  }
+}

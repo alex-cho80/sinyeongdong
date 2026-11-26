@@ -24,7 +24,9 @@ from app.integrations.base import (
 from app.integrations.redact import describe_error, scrub
 from app.integrations.registry import get_adapter
 from app.integrations.runner import SyncInProgressError, run_sync, sync_guard
+from app.integrations.templates import VERIFIED_TEMPLATES
 from app.models import ApiConnection, ApiSyncLog, ServiceKind, User
+from app.services.sync_service import district_sync_lock_id, sync_district
 from app.schemas.connections import (
     ConnectionCreate,
     ConnectionOut,
@@ -125,6 +127,12 @@ def _check_outbound(conn: ApiConnection) -> None:
 
 
 # ---- reads ---------------------------------------------------------------------
+@router.get("/templates")
+def list_templates(_: User = Depends(READ)) -> list[dict]:
+    """Templates for services verified in docs/04 only (no keys, no unverified entries)."""
+    return [t.public() for t in VERIFIED_TEMPLATES]
+
+
 @router.get("", response_model=list[ConnectionOut])
 def list_connections(_: User = Depends(READ), db: Session = Depends(get_session)):
     rows = db.scalars(select(ApiConnection).order_by(ApiConnection.created_at, ApiConnection.id))
@@ -262,6 +270,9 @@ def sync_connection(
     if not conn.enabled:
         raise _err(409, "connection_disabled")
     adapter = _adapter(conn)
+    if getattr(adapter, "district_only", False):
+        # per-PNU registers: only POST /sync-district/{id} (official target parcels) applies
+        raise _err(422, "use_district_sync")
     _check_outbound(conn)
     try:
         with sync_guard(db, conn.id):
@@ -274,3 +285,19 @@ def sync_connection(
     )
     db.commit()
     return log
+
+
+@router.post("/sync-district/{district_id}")
+def sync_district_endpoint(
+    district_id: uuid.UUID, actor: User = Depends(OPERATE), db: Session = Depends(get_session)
+) -> dict:
+    """Fill the district's OFFICIAL target parcels (DistrictParcel rows) from the enabled
+    ADDRESS / BUILDING_REGISTER / LAND_REGISTER connections. Never discovers parcels."""
+    try:
+        with sync_guard(db, district_sync_lock_id()):
+            report = sync_district(db, district_id, actor.id)
+    except SyncInProgressError:
+        raise _err(409, "sync_in_progress") from None
+    except LookupError:
+        raise _err(404, "district_not_found") from None
+    return report.to_dict()

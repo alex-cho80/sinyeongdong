@@ -1,0 +1,29 @@
+{
+  "_comment": "SYNTHETIC fixture shaped from the official 건축HUB getBrTitleInfo swagger (docs/04): two buildings on one parcel. Not real data.",
+  "response": {
+    "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE."},
+    "body": {
+      "items": {
+        "item": [
+          {
+            "rnum": 1, "platPlc": "가상시 모의구 시험동 12번지", "newPlatPlc": "가상시 모의구 시험로 12",
+            "sigunguCd": "99999", "bjdongCd": "10100", "platGbCd": "0", "bun": "0012", "ji": "0000",
+            "mgmBldrgstPk": "99999-100000001", "regstrKindCdNm": "일반건축물", "mainAtchGbCdNm": "주건축물",
+            "bldNm": "시험빌라", "dongNm": "", "mainPurpsCdNm": "공동주택", "etcPurps": "다세대주택",
+            "grndFlrCnt": 4, "ugrndFlrCnt": 1, "totArea": 412.35, "platArea": 220.5,
+            "hhldCnt": 8, "fmlyCnt": 0, "hoCnt": 8, "bylotCnt": 1, "useAprDay": "19990101", "crtnDay": "20260101"
+          },
+          {
+            "rnum": 2, "platPlc": "가상시 모의구 시험동 12번지", "newPlatPlc": "가상시 모의구 시험로 12-1",
+            "sigunguCd": "99999", "bjdongCd": "10100", "platGbCd": "0", "bun": "0012", "ji": "0000",
+            "mgmBldrgstPk": "99999-100000002", "regstrKindCdNm": "일반건축물", "mainAtchGbCdNm": "주건축물",
+            "bldNm": "", "dongNm": "", "mainPurpsCdNm": "단독주택", "etcPurps": "다가구주택",
+            "grndFlrCnt": "3", "ugrndFlrCnt": "0", "totArea": "198.4", "platArea": "",
+            "hhldCnt": "1", "fmlyCnt": "5", "hoCnt": "0", "bylotCnt": "0", "useAprDay": "", "crtnDay": "20260101"
+          }
+        ]
+      },
+      "numOfRows": 10, "pageNo": 1, "totalCount": 2
+    }
+  }
+}

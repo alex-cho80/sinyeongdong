@@ -8,7 +8,9 @@ Design choices (see task report):
   fields may be filled, differing values are recorded as conflicts and left alone.
 - The run's source is forced (MOCK for MOCK connections, API otherwise); DTO ``source`` is
   ignored. A MOCK run never touches non-MOCK rows.
-- ``housing_type*`` and all ownership/owner rows are never touched.
+- The confirmed ``housing_type`` and all ownership/owner rows are never touched; every
+  building created or merged gets its ``housing_type_suggested``/basis/warnings/
+  ``name_hint_villa`` recomputed (Task 9B).
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from decimal import Decimal
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from app.domain.housing import apply_suggestion, suggest_for_building
 from app.integrations import net
 from app.integrations.base import (
     AdapterError,
@@ -234,6 +237,9 @@ def _upsert_buildings(
         else:
             changed, conflicts, protected = _merge(row, dto, BUILDING_FIELDS, src)
             _tally(st, "buildings", dto.register_id, changed, conflicts)
+        # Suggestion fields only (never the confirmed housing_type), from the row's
+        # current values so MANUAL/IMPORT values win over conflicting API values.
+        apply_suggestion(row, *suggest_for_building(row))
         if protected:
             continue  # do not alter the parcel links of a manually curated building
         for pnu in dict.fromkeys(dto.parcel_pnus):

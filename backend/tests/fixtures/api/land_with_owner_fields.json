@@ -1,0 +1,29 @@
+{
+  "_comment": "SYNTHETIC fixture shaped from the official V-World ladfrlList output list (docs/04). posesnSeCode/posesnSeCodeNm/cnrsPsnCo are documented owner-related fields; ownerNm/ownerAddr are PLANTED test fields (not part of the spec) to prove that anything owner-like is discarded. Not real data.",
+  "ladfrlVOList": {
+    "ladfrlVOList": [
+      {
+        "pnu": "9999910100100120000",
+        "ldCode": "9999910100",
+        "ldCodeNm": "가상시 모의구 시험동",
+        "mnnmSlno": "12",
+        "regstrSeCode": "1",
+        "regstrSeCodeNm": "토지대장",
+        "lndcgrCode": "08",
+        "lndcgrCodeNm": "대",
+        "lndpclAr": "220.5",
+        "posesnSeCode": "01",
+        "posesnSeCodeNm": "개인",
+        "cnrsPsnCo": "2",
+        "ladFrtlSc": "06",
+        "ladFrtlScNm": "1:600",
+        "lastUpdtDt": "2026-11-01",
+        "ownerNm": "홍길순테스트",
+        "ownerAddr": "가상시 비밀로 99"
+      }
+    ],
+    "numOfRows": "10",
+    "pageNo": "1",
+    "totalCount": "1"
+  }
+}

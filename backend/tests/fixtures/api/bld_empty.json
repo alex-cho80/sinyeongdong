@@ -1,0 +1,7 @@
+{
+  "_comment": "SYNTHETIC fixture: 건축HUB response with zero items (items given as an empty string). Not real data.",
+  "response": {
+    "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE."},
+    "body": {"items": "", "numOfRows": 10, "pageNo": 1, "totalCount": 0}
+  }
+}

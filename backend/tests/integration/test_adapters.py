@@ -72,13 +72,17 @@ def test_encrypt_roundtrip():
 
 # ---- registry / mock adapter --------------------------------------------------------
 def test_registry_mock_and_no_adapter():
+    from app.integrations.bld_hub import BldHubAdapter
+    from app.integrations.juso import JusoAdapter
+    from app.integrations.land_register import LandRegisterAdapter
+
     assert isinstance(get_adapter(ServiceKind.MOCK, "mock"), MockAdapter)
-    for kind in (
-        ServiceKind.CUSTOM, ServiceKind.ADDRESS,
-        ServiceKind.BUILDING_REGISTER, ServiceKind.LAND_REGISTER,
-    ):
-        with pytest.raises(NoAdapterError):
-            get_adapter(kind, "whatever")
+    # Task 9B: the verified services are registered
+    assert isinstance(get_adapter(ServiceKind.ADDRESS, "x"), JusoAdapter)
+    assert isinstance(get_adapter(ServiceKind.BUILDING_REGISTER, "x"), BldHubAdapter)
+    assert isinstance(get_adapter(ServiceKind.LAND_REGISTER, "x"), LandRegisterAdapter)
+    with pytest.raises(NoAdapterError):
+        get_adapter(ServiceKind.CUSTOM, "whatever")
 
 
 def test_registry_is_extensible_without_touching_runner():
