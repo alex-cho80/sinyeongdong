@@ -1,0 +1,188 @@
+# 15. 배포 · 운영
+
+기준 커밋 `4ed0885`. 여기 적힌 절차 중 **실제로 실행해 확인한 것**과 **코드에서 도출했지만 실행하지 않은 것**을 구분해 표시한다(✔ 확인 / ⚠ 미검증).
+
+## 1. 구성
+
+| 파일 | 용도 |
+|---|---|
+| `docker-compose.yml` | 개발: `db`, `backend`(uvicorn `--reload`, 코드 바인드 마운트, 8000 호스트 공개), `frontend`(`node server.mjs` + next dev). 프로필 `e2e`: 별도 DB `${POSTGRES_DB}_e2e`, 공개 포트 없음 |
+| `docker-compose.prod.yml` | 운영 override: 프론트 운영 빌드(`target: prod`, 바인드 마운트 없음, **유일한 공개 포트**), 백엔드 `INSTALL_DEV=0`(pytest 없음), `--reload` 없음, 비루트(uid 10001), 8000은 `expose`만, `APP_ENV=production`, 읽기 전용 루트 파일시스템 + tmpfs, 헬스체크, `restart: unless-stopped` |
+
+✔ 운영 override로 스택을 띄워 확인한 내용(Final fix wave, 별도 프로젝트 `ffw-prod`): `/api/health` 200, `/` 200, `/openapi.json` 404, 백엔드 8000 미공개, 백엔드 uid 10001·`APP_ENV=production`·`--reload` 없음·pytest 없음·루트 FS 읽기 전용, 프론트 uid 1000·`NODE_ENV=production`, 세 서비스 healthy. **HTTPS 프록시 뒤 배포는 검증하지 않았다.**
+
+compose는 서비스를 이름 있는 네트워크 `app`(`APP_SUBNET`, 기본 `10.89.30.0/24`)에 두고 Next 컨테이너에 고정 주소 `FRONTEND_IP`(기본 `10.89.30.10`)를 준다. 같은 호스트에 compose 프로젝트를 하나 더 띄우면 `APP_SUBNET`, `FRONTEND_IP`, `FRONTEND_E2E_IP` 세 값을 모두 다르게 지정한다(`scripts/security-checks.sh`는 기본으로 다른 값을 쓴다).
+
+## 2. 최초 배포
+
+```bash
+cp .env.example .env     # 실제 값 입력 (§10). change-me… 값이면 백엔드가 기동을 거부한다.
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend alembic upgrade head
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend python -m app.cli create-superadmin --email <관리자 이메일>
+```
+
+`create-superadmin`은 초기 비밀번호와 TOTP 등록 URI를 **한 번만** 출력한다. 첫 로그인 → MFA 등록 → 비밀번호 변경(강제)을 거친다. 기본 계정은 없다.
+
+## 3. 마이그레이션
+
+- 0001, 0002는 **FROZEN**(파일 상단 주석 + `tests/integration/test_migration.py::test_frozen_migrations_are_unchanged`가 SHA-256 고정). 스키마 변경은 새 리비전(0006…)으로만 한다.
+- ✔ 빈 DB에서 0001→0005 업그레이드, 0005→0003 단계별 다운그레이드·재업그레이드, `alembic check` "No new upgrade operations detected."(Final fix wave, 스크래치 DB).
+
+### 3.1 0001이 개발 중 제자리 수정되었다 — 이전 0001로 만든 DB
+
+0001은 FROZEN 전까지 여러 번 직접 수정되었다(`docs/07` §3). 같은 리비전 번호 `0001`이라 Alembic은 차이를 모른다. **최종 0001 이전 커밋으로 만든 DB**에는 아래 컬럼·제약이 없을 수 있다. 현재 알려진 개발 DB(`phase1-mvp`)는 Task 13 시점(모든 제자리 수정 이후)에 만들어졌으므로 해당하지 않는 것으로 보이지만, **배포 전에 반드시 확인**한다.
+
+확인: `alembic upgrade head` 후 `docker compose exec backend alembic check` — 차이가 나오면 아래를 적용한다.
+
+⚠ 아래 SQL은 diff에서 도출했으며 **실행해 보지 않았다**. 먼저 백업하고, 스크래치 복구본에서 시험한 뒤 적용한다.
+
+```sql
+-- Task 9B / 9: 공공데이터 연계
+ALTER TABLE api_connections ADD COLUMN IF NOT EXISTS extra_params jsonb;
+ALTER TABLE parcels         ADD COLUMN IF NOT EXISTS no_building_at timestamptz;
+ALTER TABLE api_sync_logs   ADD COLUMN IF NOT EXISTS diff jsonb;
+-- Task 5 / 7
+ALTER TABLE sessions        ADD COLUMN IF NOT EXISTS mfa_verified_at timestamptz;
+ALTER TABLE voter_unit_rows ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true;
+-- Task 10
+ALTER TABLE owners          ADD COLUMN IF NOT EXISTS external_key varchar(100);
+ALTER TABLE owners          ADD CONSTRAINT uq_owners_external_key UNIQUE (external_key);
+ALTER TABLE import_batches  ADD COLUMN IF NOT EXISTS parsed_rows jsonb,
+                            ADD COLUMN IF NOT EXISTS undo jsonb,
+                            ADD COLUMN IF NOT EXISTS approved_at timestamptz;
+ALTER TABLE import_batches  DROP CONSTRAINT IF EXISTS ck_import_batches_status;
+ALTER TABLE import_batches  ADD CONSTRAINT ck_import_batches_status
+  CHECK (status IN ('PREVIEW','APPROVED','ROLLED_BACK','DISCARDED','EXPIRED'));
+-- Task 7 (중복 소유권이 있으면 실패: 먼저 중복 정리)
+ALTER TABLE ownerships ADD CONSTRAINT uq_ownerships_owner_id UNIQUE (owner_id, asset_type, asset_id);
+-- Task 4 (초기): 기본값·도형 타입
+ALTER TABLE consent_records ALTER COLUMN intent SET DEFAULT 'UNKNOWN';
+ALTER TABLE parcels ALTER COLUMN geom TYPE geometry(MULTIPOLYGON, 4326) USING ST_Multi(geom);
+ALTER TABLE district_boundaries ALTER COLUMN geom TYPE geometry(MULTIPOLYGON, 4326) USING ST_Multi(geom);
+```
+
+### 3.2 0002 사전 조건 — 경계 버전 중복
+
+0002는 `district_boundaries(district_id, version)` UNIQUE를 만든다. 0001 시절 같은 구역에 같은 `version` 값이 둘 이상 있으면 **업그레이드가 실패한다**. 업그레이드 전 확인:
+
+```sql
+SELECT district_id, version, count(*) FROM district_boundaries
+GROUP BY 1, 2 HAVING count(*) > 1;
+```
+
+결과가 있으면 ⚠(미검증) 생성 순서대로 번호를 다시 매긴다:
+
+```sql
+UPDATE district_boundaries b SET version = r.rn
+FROM (SELECT id, row_number() OVER (PARTITION BY district_id ORDER BY created_at, id) AS rn
+      FROM district_boundaries) r
+WHERE b.id = r.id;
+```
+
+### 3.3 0003~0005 배포 후
+
+0003은 기존 소수 비율을 `limit_denominator(1000)`으로 분수로 바꾼다(0.666667→2/3). 기존 `joint_agree_ratio`가 있던 행은 공유자 **인원 수가 아니라 비율에서 만든 수**가 들어간다(R5) — 공유 단위의 동의 인원/전체 인원을 다시 확인한다.
+
+## 4. 클라이언트 IP 신뢰 모델 (X-Forwarded-For)
+
+공개 API 한도, 로그인 잠금 키, 감사 IP는 클라이언트 IP에 의존한다.
+
+1. 브라우저는 Next 서버(`frontend/server.mjs`)에만 연결한다. Next의 rewrite 프록시는 클라이언트 주소를 붙이지 않으므로, `server.mjs`가 **실제 연결 상대(peer) 주소를 `X-Forwarded-For` 끝에 덧붙인다**(`"<클라이언트가 보낸 값>, <peer>"`).
+2. 백엔드 uvicorn은 `--proxy-headers --forwarded-allow-ips "$FORWARDED_ALLOW_IPS"`로 실행되며 compose가 이 값을 `FRONTEND_IP`로 넣는다. 신뢰 주소에서 온 요청에 대해서만 XFF를 쓰고, 가장 오른쪽의 신뢰되지 않은 주소를 클라이언트로 본다. 클라이언트가 왼쪽에 써 넣은 값은 무시된다.
+3. `FORWARDED_ALLOW_IPS='*'`는 설정 단계에서 거부된다.
+
+✔ 실측(Final fix wave, 한도 3): 서로 다른 클라이언트는 별도 버킷, XFF를 위조해도 같은 클라이언트로 집계, 신뢰되지 않은 주체가 백엔드에 직접 XFF를 보내도 무시. 릴리스 게이트에서도 `proxy appends the real peer to X-Forwarded-For -- 6.6.6.6, 127.0.0.1` PASS(이번 재실행 포함).
+
+**TLS 리버스 프록시를 앞에 둘 때 (⚠ 검증 안 됨)**
+
+- 경로: 브라우저 → TLS 프록시(XFF에 브라우저 IP) → Next(`server.mjs`가 프록시 주소를 덧붙임) → 백엔드.
+- 이때 XFF 맨 오른쪽은 **Next가 본 프록시 주소**다. 이 주소를 `FORWARDED_ALLOW_IPS`에 **추가하지 않으면** 모든 방문자가 프록시 주소 하나로 보여 공개 한도가 다시 한 버킷이 된다(오류 없이 조용히 발생).
+- Next가 보는 프록시 주소는 배치에 따라 다르다(호스트 포트 포워딩이면 보통 `APP_SUBNET`의 게이트웨이). 운영에서 백엔드 접근 로그로 **실측해서** 넣는다.
+- 그 주소를 신뢰하면, 같은 경로로 들어오는 다른 연결도 XFF를 위조할 수 있다 → 프론트 포트를 TLS 프록시만 접근 가능하게 묶는다(예: `127.0.0.1:` 바인드 또는 방화벽).
+- 현재 compose 변수는 `FORWARDED_ALLOW_IPS: ${FRONTEND_IP}` 하나만 넣는다. 프록시 주소를 추가하려면 backend `environment`의 `FORWARDED_ALLOW_IPS`를 쉼표 목록으로 바꾼다(예: `10.89.30.10,10.89.30.1`).
+
+## 5. 단일 워커 · 메모리 한도
+
+- 백엔드는 uvicorn **단일 프로세스**다(`--workers` 없음). 공개 캐시, 공개 한도, 로그인 잠금 카운터, 비밀번호 변경 한도는 **프로세스 메모리**에 있다. 워커/인스턴스를 늘리면 한도가 워커 수만큼 느슨해지고 캐시도 따로 논다 → 늘리기 전에 공유 저장소(예: Redis)로 옮겨야 한다.
+- 재시작하면 모든 카운터와 캐시가 초기화된다.
+- **계정 잠금 피해 복구**: 계정별 잠금(10회/15분, IP 무관)은 이메일만 아는 사람이 계속 실패시켜 정상 사용자를 막을 수 있다(victim lockout, 의도한 트레이드오프 — `docs/19` 후속 과제). 15분을 기다리거나, 급하면 **백엔드를 재시작**한다: `docker compose -f docker-compose.yml -f docker-compose.prod.yml restart backend`. 감사로그에서 실패 출처를 확인한다. 이 복구 절차는 코드에서 도출했으며 운영에서 실행해 보지는 않았다.
+- 구역 동기화는 요청 안에서 최대 1800초 동기로 돈다. 그동안 그 워커를 점유한다.
+
+## 6. 키 교체 (⚠ 교체 도구 없음, 절차 미검증)
+
+| 키 | 쓰는 곳 | 교체하면 |
+|---|---|---|
+| `CONNECTION_ENC_KEY` | 공공 API 인증키(`api_connections.key_encrypted`), **소유자 연락처**(`owners.contact_encrypted`), 가져오기 미리보기의 암호화 연락처 | 단일 Fernet 키다(MultiFernet 없음). 기존 암호문을 읽을 수 없게 된다. API 키는 `stored_key_unreadable`로 표시되므로 화면에서 "키 교체"로 다시 입력하면 된다. **연락처는 복구 수단이 없다** — 코드상 소유자 조회의 복호화 실패를 처리하지 않으므로 ADMIN의 소유자 목록 조회가 오류가 날 수 있다(코드 열람, 미실행). 교체가 꼭 필요하면 이전 키로 복호화 → 새 키로 재암호화하는 일회성 스크립트가 먼저 있어야 한다(미제공). |
+| `APP_SECRET_KEY` | MFA 비밀값 암호화 키(HKDF `mfa-secret`), CSRF HMAC 키(HKDF `csrf-token`) | 모든 사용자의 **MFA 등록이 무효**(비밀값 복호화 불가)가 되고 기존 세션의 CSRF 토큰도 맞지 않는다. 슈퍼관리자도 로그인할 수 없으므로, 교체와 함께 DB에서 MFA를 초기화해야 한다 — 화면의 "MFA 재설정"과 같은 동작: `UPDATE users SET mfa_secret_encrypted = NULL, mfa_enrolled = false; DELETE FROM sessions;` 그러면 각 사용자가 다음 로그인 때 다시 등록한다(신뢰 기반 등록이므로 비밀번호도 함께 재설정 권장). 운영(`APP_ENV`≠dev/test)에서는 32자 이상이어야 기동한다. |
+| DB 비밀번호 | `POSTGRES_PASSWORD`, `DATABASE_URL` | 일반 PostgreSQL 절차. 기존 볼륨은 `POSTGRES_PASSWORD` 변경만으로 바뀌지 않는다(`ALTER USER` 필요). |
+
+## 7. 백업 · 복구
+
+```bash
+COMPOSE_FILES="-f docker-compose.yml -f docker-compose.prod.yml" scripts/backup.sh
+#  -> ./backups/consent-<db>-<UTC>.dump  (pg_dump -Fc, 디렉터리 700, 파일 umask 077, pg_restore --list로 확인)
+COMPOSE_FILES="..." TARGET_DB=consent_restore_check scripts/restore.sh backups/<파일>.dump   # 다른 DB로 시험 복구
+```
+
+- 덤프에는 **소유자 이름과 암호화된 연락처**가 들어 있다. 암호화해서 서버 밖에도 보관한다. 연락처를 다시 읽으려면 같은 `CONNECTION_ENC_KEY`가 필요하다 → 키는 덤프와 **따로** 안전하게 보관한다.
+- 운영 DB로 복구: 백엔드를 먼저 멈추고(`stop backend`), 대상 DB 이름을 입력해 확인(또는 `CONFIRM=<db>`), 복구 후 `alembic upgrade head`(덤프가 오래됐으면)와 `python -m app.cli recalc`.
+- ⚠ `restore.sh`는 `pg_restore --clean --if-exists --exit-on-error`이며 **`--single-transaction`이 아니다**(R11). 중간에 실패하면 대상 DB가 일부만 복구된 상태로 남는다 → 운영 DB로 복구하기 전에 반드시 새 백업을 하나 더 떠 둔다.
+- ✔ 검증 범위: **스크래치 DB로의 백업→복구 왕복만** 확인했다(Final fix wave). 운영 DB 덮어쓰기 복구는 시험하지 않았다.
+
+## 8. 재산정 CLI (`recalc`)
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend python -m app.cli recalc
+# 개발 스택: make recalc
+```
+
+동의 대상 단위를 다시 만들고 새 스냅샷을 저장한다(한 트랜잭션, 감사 `calc.recalc`, 활성/신규/비활성 단위 수·분모·잠정 사유 출력). 엔진·범위가 바뀐 버전을 배포한 뒤 한 번 실행한다.
+
+> **경고 — 기존 동의 기록이 초기화된다.** 이번 브랜치에서 `voter_id` 생성 방식이 바뀌었고(I6, 정규 JSON 키) 산정 범위도 편입 필지 목록으로 좁혀졌다(C1). 이전 버전에서 동의를 입력해 둔 DB에서 `recalc`를 실행하면 **모든 기존 단위가 비활성(superseded)이 되고, 새 `voter_id`의 단위가 `intent=UNKNOWN`으로 새로 생긴다. 기존 동의 의사·서류 상태는 자동으로 옮겨지지 않는다**(의도된 설계). 이전 기록은 지우지 않고 "재검토 필요" 목록에 남으므로, 관리자가 보고 다시 입력해야 한다. 그 사이 공개 포털의 의사 확인 기준 동의율은 **0%로 표시될 수 있다**(재입력 전 상태가 실제 값처럼 보임).
+>
+> 실행 전 확인: `SELECT intent, count(*) FROM consent_records GROUP BY intent;` — UNKNOWN 외 값이 있으면 위원회와 일정을 정하고 먼저 백업한다.
+
+> **경고 — recalc 전까지 옛 OFFICIAL 스냅샷이 그대로 보인다.** 공개 상태는 최신 스냅샷의 `provisional` 값만 본다. 이전 버전이 만든 스냅샷(차단 사유 `blockers` 키 없음)은 편입 필지 목록 누락·MOCK 데이터 같은 새 차단 조건을 모르므로, **배포 후 recalc(또는 첫 데이터 변경)가 실행될 때까지 OFFICIAL로 남는다**(R3). 배포 직후 바로 recalc를 실행한다.
+
+## 9. HTTPS · Secure 쿠키
+
+세션 쿠키는 항상 `Secure`다. 브라우저는 `http://localhost`에서는 예외로 저장하지만(Chromium/Firefox), **LAN IP·도메인으로 http 접속하면 쿠키를 저장하지 않아 로그인할 수 없다**(Safari는 localhost도 다를 수 있음). localhost 밖에서 쓰려면 TLS 리버스 프록시가 필수이며, 그 주소를 §4대로 `FORWARDED_ALLOW_IPS`에 넣는다. ⚠ TLS 프록시 구성은 이 브랜치에서 검증하지 않았다.
+
+## 10. 빌드 시점에 고정되는 값
+
+- **`BACKEND_URL`은 운영 이미지 빌드 인자**다(`docker-compose.prod.yml` `build.args`, 기본 `http://backend:8000`). Next가 빌드 때 rewrite 대상을 `.next/routes-manifest.json`(서버 디스크)에 굳히므로 **컨테이너 환경변수로 바꿔도 반영되지 않는다** → 바꾸면 이미지를 다시 빌드한다. 브라우저 번들에는 나타나지 않는다(빌드 점검 sentinel PASS).
+- `NEXT_PUBLIC_SITE_TITLE`도 빌드 인자(비밀 아님).
+- `NEXT_PROXY_TIMEOUT_MS`(기본 1,800,000ms = 구역 동기화 최대 시간)는 `next.config.ts`에서 읽는다. 운영 override는 이 값을 넘기지 않으므로 기본값이 적용된다. ✔ 측정: 40초 걸리는 상류에 대해 기본값은 200, 30,000ms로 두면 30초에 500(Final fix wave). 운영 이미지에서 이 값을 바꿀 때 빌드 시 고정인지 시작 시 읽는지는 확인하지 않았다(⚠).
+- `NEXT_PUBLIC_E2E`는 e2e 프로필에서만 설정한다. 운영 빌드에서는 상수 ""로 인라인되어 점검 훅이 제거된다(빌드 점검 PASS).
+
+## 11. 환경변수
+
+| 변수 | 기본 | 설명 |
+|---|---|---|
+| `APP_ENV` | 코드 기본 `production`(compose 개발은 `dev`) | 정확히 `dev`/`test`일 때만 `/docs`·`/openapi.json`. **`test`는 비밀값 검사를 건너뛰므로 운영에 절대 쓰지 않는다.** |
+| `DATABASE_URL`, `POSTGRES_USER/PASSWORD/DB` | — | DB |
+| `APP_SECRET_KEY` | 없음(필수) | 운영 32자 이상, `change-me…` 거부 |
+| `CONNECTION_ENC_KEY` | 없음(필수) | Fernet 키(urlsafe base64 32바이트) |
+| `PUBLIC_MIN_CELL` | 5 | 작은 집계 임계 |
+| `PUBLIC_CACHE_SECONDS` | 60 | 공개 요약 캐시 |
+| `PUBLIC_RATE_LIMIT` / `PUBLIC_RATE_WINDOW_S` | 60 / 60 | 캐시 미스만 클라이언트별 계산 |
+| `FORWARDED_ALLOW_IPS` | 코드 `127.0.0.1`, compose는 `FRONTEND_IP` | `*` 금지 |
+| `SESSION_TTL_MINUTES` / `PENDING_SESSION_TTL_MINUTES` | 60 / 5 | 세션 |
+| `IMPORT_PREVIEW_TTL_DAYS` | 7 | 미리보기 보존 |
+| `FEATURE_MAP` | true | false면 `/api/admin/gis/*` 404 |
+| `APP_SUBNET` / `FRONTEND_IP` / `FRONTEND_E2E_IP` | `10.89.30.0/24` / `.10` / `.11` | compose 네트워크 |
+| `FRONTEND_PORT` | 3000 | 개발 프론트 호스트 포트 |
+| `NEXT_PROXY_TIMEOUT_MS` | 1800000 | `/api/*` 프록시 제한 |
+| `NEXT_PUBLIC_SITE_TITLE` | 빈 값 | 공개 화면 제목(빌드 시) |
+| `BACKUP_DIR` | `./backups` | 백업 위치 |
+
+## 12. 배포 체크리스트
+
+1. `.env` 실제 값, `APP_ENV`는 `production`(override가 고정).
+2. 0001 이전 DB면 §3.1, 경계 버전 중복 §3.2 확인 → `alembic upgrade head` → `alembic check`.
+3. 동의 기록 상태 확인 후 `app.cli recalc`(§8 경고).
+4. TLS 프록시 + `FORWARDED_ALLOW_IPS`(§4) + 프론트 포트 접근 제한.
+5. 백엔드 접근 로그에서 서로 다른 클라이언트 IP가 찍히는지 확인(한 IP만 보이면 §4 설정 오류).
+6. `scripts/security-checks.sh all` 통과(`docs/17`).
+7. 백업 일정 + 스크래치 복구 시험 + 키 별도 보관.

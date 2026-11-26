@@ -120,3 +120,41 @@ Semgrep 은 `docker run --rm -v "$PWD:/src:ro" -w /src semgrep/semgrep semgrep s
 | 개인정보 마스킹 | 연락처·이름·RRN·공개 스키마·로그 스캔 |
 | Secret 노출 | 저장소/compose/.env.example/API 키 흐름/프론트 번들 |
 | SQLi / XSS / CSRF / rate limit / CORS / 보안 헤더 | §2 각 행 (한계: N1–N6) |
+
+## 7. 후속 과제 (Task 17B 추가, 2026-11-27)
+
+위 §1~§6은 Task 17A 시점 기록이며 수정하지 않았다. 이후 Final fix wave(커밋 `3f3c7d6..4ed0885`)에서 바뀐 상태와 남은 과제를 여기에 덧붙인다. 근거: `.superpowers/sdd/2026-11-26-phase1-mvp/final-fix-wave-report.md`, 코드(`4ed0885`).
+
+### 7.1 §4 미수정 항목의 현재 상태
+
+| # | 현재 상태 |
+|---|---|
+| N1 로그인 잠금 키 | **수정됨.** (이메일, IP) 5회/15분 + 계정별 10회/15분(IP 무관). xfail → 통과(`test_account_lockout_is_independent_of_source_ip`, `test_account_limit_is_ten_and_ip_limit_stays_five`). 대신 아래 7.2-4 트레이드오프가 생김. |
+| N2 TOTP 재사용 | **수정됨.** `users.last_totp_step`(0004), 같은/이전 스텝 코드 거부. xfail → 통과(`test_totp_code_cannot_be_replayed`). 단 경쟁 조건 남음(7.2-8). |
+| N3 프록시 뒤 단일 버킷 | **수정됨.** `frontend/server.mjs` + uvicorn `--proxy-headers --forwarded-allow-ips`(7.2-5). 실제 프록시로 측정(Final fix wave). 공개 한도는 이제 캐시 미스만 60회/60초(§2의 "30/분"은 당시 값). |
+| N4 관리자 API 한도 | 미수정(7.2-3). |
+| N5 메모리 한도 | 미수정, `docs/15` §5에 운영 제약으로 기재. |
+| N6 nonce CSP | 미수정(7.2-2). |
+| N8 개발용 compose | `docker-compose.prod.yml` 추가로 해소(`docs/15` §1). |
+| N12 BACKEND_URL 빌드 고정 | `docs/15` §10에 기재. |
+
+### 7.2 남은 과제
+
+| # | 심각도 | 과제 | 내용·근거 |
+|---|---|---|---|
+| 1 | 중(일정) | **maplibre-gl, next/postcss 메이저 업그레이드** | `maplibre-gl` 5.24.1 critical(GHSA-jrc7-96c5-q579, 수정 6.19.0, 도달 불가 판단), `next` 15.5.29 내부 postcss high/moderate(수정 next 16.x). 둘 다 메이저 업그레이드라 회귀 테스트(지도 e2e 10건 포함)와 함께 별도 작업으로 한다. |
+| 2 | 저 | **nonce 기반 CSP** | 현재 `script-src 'self' 'unsafe-inline'`. nonce는 미들웨어 + 동적 렌더링이 필요(`next.config.ts` 주석). |
+| 3 | 저~중 | **관리자 API 레이트리밋** | 로그인·비밀번호 변경·공개 요약에만 한도가 있다. 인증된 관리자의 대량 내보내기·동기화 반복 등은 제한 없음. 내보내기는 감사로 추적만 된다. |
+| 4 | 저~중 | **피해자 계정 잠금(victim lockout) 트레이드오프** | 계정별 카운터 때문에 이메일만 아는 사람이 15분마다 10회 실패를 반복해 정상 관리자를 계속 막을 수 있다. 완화: MFA(비밀번호를 알아도 못 들어옴), 감사로그, 15분 창. 복구: 기다리거나 백엔드 재시작(메모리 카운터 초기화, `docs/15` §5). 근본 대책(CAPTCHA, 관리자 IP 허용 목록 등)은 미정. |
+| 5 | 중(운영) | **X-Forwarded-For 신뢰 모델** | 백엔드는 `FORWARDED_ALLOW_IPS`(= Next 컨테이너 고정 주소)에서 온 XFF만 믿고, Next `server.mjs`가 실제 peer를 덧붙인다. TLS 프록시를 앞에 두면 **Next가 보는 그 프록시 주소를 추가해야** 하며, 빠뜨리면 오류 없이 모든 방문자가 한 버킷이 된다. 그 주소를 신뢰하면 같은 경로의 다른 연결이 XFF를 위조할 수 있으므로 프론트 포트를 프록시 전용으로 묶어야 한다. 시작 시 자체 점검은 없다. 상세 `docs/15` §4. TLS 구성은 미검증. |
+| 6 | 정보 | **`APP_ENV=test`는 비밀값 검사를 건너뜀** | `config.py`의 `_require_secrets`는 `app_env != "test"`일 때만 필수·placeholder·길이 검사를 한다. `/docs`도 `test`에서 열린다. 운영에서 `test`를 쓰면 placeholder 키로 기동된다 → 운영 override는 `production`을 고정하며, 문서(`docs/15` §11)에 금지로 기재. 코드 가드는 없다. |
+| 7 | 저 | **슈퍼관리자 잠금 전에 요청자 역할을 읽음** | `PATCH /api/super/users/{id}`는 의존성(`require_role(SUPER_ADMIN)`)에서 요청자 역할을 확인한 **뒤에** 활성 SUPER_ADMIN 행을 `ORDER BY id`로 잠근다(I10 교착 수정). 그래서 방금 강등된 요청자의 동시 요청이 역할 검사를 통과할 수 있는 짧은 창이 있다. "활성 슈퍼관리자 0명"은 잠금 안의 검사가 막는다. |
+| 8 | 저 | **TOTP 재사용 경쟁 조건** | `mfa_verify`는 `last_totp_step`을 읽고 쓸 때 사용자 행을 잠그지 않는다(`SELECT … FOR UPDATE` 없음, R9). 같은 코드로 두 요청이 거의 동시에 오면 둘 다 통과할 수 있다. 공격자가 비밀번호와 실시간 코드를 모두 가져야 하는 상황에 한정. |
+| 9 | 정보 | 키 교체 도구 없음 | `CONNECTION_ENC_KEY` 단일 Fernet(MultiFernet 없음), 연락처 재암호화 도구 없음, `APP_SECRET_KEY` 교체 시 전원 MFA 재등록. `docs/15` §6. |
+| 10 | 정보 | 백업 파일 | 개인정보 포함, `restore.sh`는 단일 트랜잭션 아님. `docs/15` §7. |
+| 11 | 정보 | `/api/health/db` | DB 장애 시 예외 응답(500) 그대로, `postgis` 값은 쿼리 성공 시 항상 true(Task 1 기록). 익명 공개. |
+| 12 | 정보 | 공개 집계 시간 추론(D1) | 캐시 60초 + 분 단위 `updated_at`이지만, 페이지를 지켜보면 단일 변경을 1분 안팎으로 알 수 있다. 일 단위 공개 모드 없음. |
+
+### 7.3 이번(17B) 재실행 결과
+
+`SEC_PROJECT=d17b scripts/security-checks.sh all` → `EXIT=0`(백엔드 945 passed, Vitest 309 passed + tsc, 빌드 점검 16/16, served 점검 포함 PASS 73 / FAIL 0). 원문 출력은 `docs/17-verification-report.md` §2.
