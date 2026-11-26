@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.api._listing import paginate, search_clause
 from app.audit import write_audit
 from app.db import get_session
+from app.domain.housing import apply_suggestion, suggest_for_building
 from app.models import Building, BuildingParcel, BuildingUnit, Parcel, Source, User
 from app.schemas.admin import (
     BuildingCreate,
@@ -190,6 +191,7 @@ def create_building(
         raise HTTPException(status_code=409, detail="register_id already exists")
     parcel_ids = _check_parcels_exist(db, body.parcel_ids)
     building = Building(**body.model_dump(exclude={"parcel_ids"}), source=Source.MANUAL)
+    apply_suggestion(building, *suggest_for_building(building))
     db.add(building)
     try:
         db.flush()
@@ -236,6 +238,7 @@ def update_building(
         db.add_all([BuildingParcel(building_id=b.id, parcel_id=p) for p in new_parcels])
     for k, v in changes.items():
         setattr(b, k, v)
+    apply_suggestion(b, *suggest_for_building(b))
     db.flush()
     fields = sorted(changes) + (["parcel_ids"] if new_parcels is not None else [])
     write_audit(db, actor.id, "building.update", f"building:{b.id}", {"fields": fields})
