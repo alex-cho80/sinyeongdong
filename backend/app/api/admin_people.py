@@ -81,6 +81,16 @@ def _owner_payload(
     return model.model_dump(mode="json", exclude=None if ownerships is not None else {"ownerships"})
 
 
+def _audit_pii_view(db: Session, user: User, target: str, owners: list[Owner]) -> None:
+    """Spec 11: reads of personal data are audited. One row per request, only when the
+    caller may see contact AND at least one returned owner actually carries one."""
+    if _can_see_contact(user):
+        n = sum(1 for o in owners if o.contact_encrypted)
+        if n:
+            write_audit(db, user.id, "owner.view_pii", target, {"owners": len(owners), "with_contact": n})
+            db.commit()
+
+
 def _json(payload, status_code: int = 200) -> Response:
     return Response(
         content=json.dumps(payload, ensure_ascii=False),
@@ -116,7 +126,9 @@ def list_owners(
         db, stmt, id_col=Owner.id, sortable=OWNER_SORT, sort=sort,
         default_sort=Owner.created_at.desc(), page=page, page_size=page_size,
     )
-    return _json({"items": [_owner_payload(o, user) for o in rows], "total": total})
+    payload = {"items": [_owner_payload(o, user) for o in rows], "total": total}
+    _audit_pii_view(db, user, "owners:list", list(rows))
+    return _json(payload)
 
 
 def _get_owner(db: Session, owner_id: uuid.UUID) -> Owner:
@@ -136,7 +148,9 @@ def get_owner(
         .where(Ownership.owner_id == o.id)
         .order_by(Ownership.created_at, Ownership.id)
     ).all()
-    return _json(_owner_payload(o, user, list(ownerships)))
+    payload = _owner_payload(o, user, list(ownerships))
+    _audit_pii_view(db, user, f"owner:{o.id}", [o])
+    return _json(payload)
 
 
 @router.post("/owners")
