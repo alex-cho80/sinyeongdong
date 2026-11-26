@@ -68,6 +68,7 @@ async def create_import(
     file: UploadFile = File(...),
     kind: str = Form(...),
     column_map: str | None = Form(default=None),
+    district_id: uuid.UUID | None = Form(default=None),
     actor: User = Depends(WRITE),
     db: Session = Depends(get_session),
 ):
@@ -82,7 +83,8 @@ async def create_import(
     def work():
         try:
             batch = svc.create_preview(
-                db, actor, kind, filename, data, cmap, can_contact=actor.role in _ADMIN_ROLES)
+                db, actor, kind, filename, data, cmap, can_contact=actor.role in _ADMIN_ROLES,
+                district_id=district_id)
             db.commit()
             return svc.batch_out(batch)
         except BaseException:

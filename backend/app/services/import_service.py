@@ -27,7 +27,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import Enum
 
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 from sqlalchemy import delete, func, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -42,6 +42,7 @@ from app.models import (
     BuildingUnit,
     ConsentHistory,
     ConsentRecord,
+    District,
     DistrictParcel,
     ImportBatch,
     Owner,
@@ -54,7 +55,14 @@ from app.models import (
 )
 from app.config import get_settings
 from app.models.system import BatchStatus
-from app.schemas.admin import BuildingCreate, OwnerCreate, OwnershipCreate, ParcelCreate
+from app.schemas.admin import (
+    PNU,
+    BuildingCreate,
+    OwnerCreate,
+    OwnershipCreate,
+    ParcelCreate,
+    Strict,
+)
 from app.schemas.consent import ConsentPatch
 from app.security import crypto
 from app.services import consent_service as svc
@@ -70,11 +78,12 @@ MAX_NAME = 100
 MAX_PREVIEWS_PER_USER = 5
 IDENTIFIER_COLS = {
     "pnu", "register_id", "mgmt_bld_no", "owner_key", "voter_id", "agency_id", "dong", "ho",
+    "contact",  # a numeric phone cell has lost its leading 0
 }
 NUMERIC_OK_COLS = {"dong", "ho"}  # plain non-negative ints < 10^6 only
 ERROR_CAP = 200
 LOOKUP_CHUNK = 5000
-KINDS = ("parcels", "buildings", "owners", "ownerships", "consents")
+KINDS = ("parcels", "buildings", "owners", "ownerships", "consents", "district_parcels")
 
 SPEC: dict[str, dict[str, set[str]]] = {
     "parcels": {"required": {"pnu"}, "optional": {"address", "jimok", "area_m2"}},
@@ -96,6 +105,8 @@ SPEC: dict[str, dict[str, set[str]]] = {
         "required": {"owner_key", "asset_type", "verified"},
         "optional": {"pnu", "register_id", "dong", "ho", "share_num", "share_den"},
     },
+    # district_id is NOT a column: the batch gets it from the upload form field.
+    "district_parcels": {"required": {"pnu"}, "optional": {"included_area_m2"}},
     "consents": {
         "required": {"voter_id"},
         "optional": {"intent", "document_submitted", "confirmed_on", "method", "note"},
@@ -423,6 +434,16 @@ def _validate_consent(rec):
     return data, None
 
 
+class _DistrictParcelRow(Strict):
+    pnu: PNU
+    included_area_m2: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+
+
+def _validate_district_parcel(rec):
+    m = _DistrictParcelRow.model_validate(rec)
+    return m.model_dump(mode="json", exclude_none=True), None
+
+
 class _Errors(Exception):
     def __init__(self, errs: list[list[str]]):
         self.errs = errs
@@ -434,6 +455,7 @@ _VALIDATORS = {
     "owners": _validate_owner,
     "ownerships": _validate_ownership,
     "consents": _validate_consent,
+    "district_parcels": _validate_district_parcel,
 }
 
 
@@ -444,7 +466,7 @@ def _chunked(seq, n=LOOKUP_CHUNK):
 
 
 def _row_key(kind: str, data: dict):
-    if kind == "parcels":
+    if kind in ("parcels", "district_parcels"):
         return data["pnu"]
     if kind == "buildings":
         return data["register_id"]
@@ -525,7 +547,8 @@ def _existing_ownership_keys(db: Session, owner_ids) -> set[tuple]:
 
 # ---- preview -----------------------------------------------------------------------------
 def build_preview(
-    db: Session, kind: str, table: list[list[str]], column_map: dict | None, can_contact: bool
+    db: Session, kind: str, table: list[list[str]], column_map: dict | None, can_contact: bool,
+    district_id: uuid.UUID | None = None,
 ) -> tuple[list[dict], dict]:
     headers = table[0] if table else []
     cols, ignored = map_columns(kind, headers, column_map)
@@ -573,7 +596,7 @@ def build_preview(
             "errors": errs, "dup": False, "conflict": False,
         })
 
-    _check_against_db(db, kind, entries)
+    _check_against_db(db, kind, entries, district_id)
 
     errors_flat = []
     for e in entries:
@@ -597,9 +620,28 @@ def build_preview(
     return entries, summary
 
 
-def _check_against_db(db: Session, kind: str, entries: list[dict]) -> None:
+def _linked_pnus(db: Session, district_id: uuid.UUID, pnus) -> set[str]:
+    found: set[str] = set()
+    for chunk in _chunked(pnus):
+        found.update(db.scalars(
+            select(Parcel.pnu).join(DistrictParcel, DistrictParcel.parcel_id == Parcel.id)
+            .where(DistrictParcel.district_id == district_id, Parcel.pnu.in_(chunk))))
+    return found
+
+
+def _check_against_db(
+    db: Session, kind: str, entries: list[dict], district_id: uuid.UUID | None = None
+) -> None:
     live = [e for e in entries if not e["errors"]]
-    if kind in ("parcels", "buildings", "owners"):
+    if kind == "district_parcels":
+        linked = _linked_pnus(db, district_id, {e["data"]["pnu"] for e in live})
+        seen = set()
+        for e in live:
+            k = e["data"]["pnu"]
+            if k in linked or k in seen:
+                e["dup"] = True
+            seen.add(k)
+    elif kind in ("parcels", "buildings", "owners"):
         col = {"parcels": Parcel.pnu, "buildings": Building.register_id,
                "owners": Owner.external_key}[kind]
         existing = _existing(db, col, {_row_key(kind, e["data"]) for e in live})
@@ -647,8 +689,15 @@ def _check_against_db(db: Session, kind: str, entries: list[dict]) -> None:
 
 def create_preview(
     db: Session, actor: User, kind: str, filename: str | None, data: bytes,
-    column_map: dict | None, can_contact: bool,
+    column_map: dict | None, can_contact: bool, district_id: uuid.UUID | None = None,
 ) -> ImportBatch:
+    if kind == "district_parcels":
+        if district_id is None:
+            raise ImportRejected(422, "district_id is required for this kind")
+        if db.get(District, district_id) is None:
+            raise ImportRejected(404, "district not found")
+    elif district_id is not None:
+        raise ImportRejected(422, "district_id is only valid for district_parcels")
     name = display_filename(filename)
     purge_expired(db)
     open_previews = db.scalar(
@@ -658,7 +707,9 @@ def create_preview(
     if open_previews >= MAX_PREVIEWS_PER_USER:
         raise ImportRejected(429, "too_many_previews")
     table = parse_upload(filename or "", data)
-    entries, summary = build_preview(db, kind, table, column_map, can_contact)
+    entries, summary = build_preview(db, kind, table, column_map, can_contact, district_id)
+    if district_id is not None:
+        summary["district_id"] = str(district_id)
     batch = ImportBatch(
         kind=kind, filename=name, status=BatchStatus.PREVIEW, summary=summary,
         parsed_rows=entries, created_by=actor.id,
@@ -668,13 +719,19 @@ def create_preview(
     write_audit(
         db, actor.id, "import.preview", f"import:{batch.id}",
         {"kind": kind, "filename": name, "rows": summary["rows"], "valid": summary["valid"],
-         "error_rows": summary["error_rows"], "duplicates": summary["duplicates"]},
+         "error_rows": summary["error_rows"], "duplicates": summary["duplicates"],
+         **({"district_id": str(district_id)} if district_id else {})},
     )
     return batch
 
 
 # ---- fingerprints --------------------------------------------------------------------------
-_MODELS = {"parcels": Parcel, "buildings": Building, "owners": Owner, "ownerships": Ownership}
+# district_parcels: the rows a batch creates in this table are the Parcel stubs
+# (the DistrictParcel links are tracked separately in ``undo["links"]``).
+_MODELS = {
+    "parcels": Parcel, "buildings": Building, "owners": Owner, "ownerships": Ownership,
+    "district_parcels": Parcel,
+}
 _FP_SKIP = {"id", "created_at", "updated_at", "geom"}
 
 
@@ -793,6 +850,48 @@ def _apply_ownerships(db, batch, actor, rows):
         n += 1
     db.flush()
     return {"applied": n, "skipped_duplicates": dup, "skipped_unresolved": unresolved}
+
+
+def _apply_district_parcels(db, batch, actor, rows, undo: dict):
+    district_id = uuid.UUID((batch.summary or {}).get("district_id", ""))
+    if db.get(District, district_id) is None:
+        raise ImportConflict("district no longer exists")
+    pnus = {r["data"]["pnu"] for r in rows}
+    linked = _linked_pnus(db, district_id, pnus)
+    parcels: dict[str, uuid.UUID] = {}
+    for chunk in _chunked(pnus):
+        parcels.update({p: i for p, i in db.execute(
+            select(Parcel.pnu, Parcel.id).where(Parcel.pnu.in_(chunk)))})
+    todo, seen = [], set()
+    for r in rows:
+        pnu = r["data"]["pnu"]
+        if pnu in linked or pnu in seen:
+            continue
+        seen.add(pnu)
+        todo.append(r["data"])
+    stubs = []
+    for d in todo:
+        if d["pnu"] not in parcels:
+            # Stub: pnu only. Attributes arrive later via the API sync (Task 9B).
+            stub = Parcel(pnu=d["pnu"], source=Source.IMPORT, import_batch_id=batch.id)
+            db.add(stub)
+            stubs.append((d["pnu"], stub))
+    db.flush()
+    parcels.update({p: s.id for p, s in stubs})
+    links = []
+    for d in todo:
+        area = d.get("included_area_m2")
+        link = DistrictParcel(
+            district_id=district_id, parcel_id=parcels[d["pnu"]],
+            included_area_m2=Decimal(area) if area is not None else None)
+        db.add(link)
+        links.append(link)
+    db.flush()
+    undo["links"] = {str(link.id): fingerprint(link) for link in links}
+    return {
+        "applied": len(links), "created_parcel_stubs": len(stubs),
+        "skipped_duplicates": len(rows) - len(links), "district_id": str(district_id),
+    }
 
 
 def _apply_consents(db, batch, actor, rows, undo: dict):
@@ -916,6 +1015,10 @@ def approve_batch(db: Session, batch_id: uuid.UUID, actor: User, skip_error_rows
         undo: dict = {}
         if kind == "consents":
             counts = _apply_consents(db, batch, actor, valid, undo)
+        elif kind == "district_parcels":
+            counts = _apply_district_parcels(db, batch, actor, valid, undo)
+            undo["fp"] = {
+                str(o.id): fingerprint(o) for o in _created_rows(db, kind, batch.id)}
         else:
             counts = _APPLY[kind](db, batch, actor, valid)
             undo["fp"] = {
@@ -1036,6 +1139,59 @@ def _rollback_created(db, batch, actor, rows, removable) -> int:
     return len(ids)
 
 
+def _rollback_district_parcels(db: Session, batch: ImportBatch) -> tuple[list[dict], list, list]:
+    """-> (conflicts, removable links, removable stub parcels)."""
+    undo = batch.undo or {}
+    fps, fp_links = undo.get("fp", {}), undo.get("links", {})
+    approved_at = batch.approved_at
+
+    def edited(o, fp) -> bool:
+        return fp != fingerprint(o) or (
+            approved_at is not None and o.updated_at > approved_at)
+
+    link_ids = [uuid.UUID(i) for i in fp_links]
+    links = []
+    for chunk in _chunked(link_ids):
+        links += db.scalars(
+            select(DistrictParcel).where(DistrictParcel.id.in_(chunk))
+            .execution_options(populate_existing=True)).all()
+    conflicts: list[dict] = []
+    removable_links = []
+    for lk in links:
+        if edited(lk, fp_links.get(str(lk.id))):
+            conflicts.append({"table": "district_parcels", "id": str(lk.id),
+                              "reason": "edited_since_import"})
+        else:
+            removable_links.append(lk)
+    removing = {lk.id for lk in removable_links}
+    stubs = _created_rows(db, "district_parcels", batch.id)
+    ids = [p.id for p in stubs]
+    used = (
+        _referenced(db, Ownership.asset_id, ids, Ownership.asset_type == AssetType.LAND)
+        | _referenced(db, BuildingParcel.parcel_id, ids)
+    )
+    other_links = set()
+    for chunk in _chunked(ids):
+        other_links.update(
+            pid for pid, lid in db.execute(
+                select(DistrictParcel.parcel_id, DistrictParcel.id)
+                .where(DistrictParcel.parcel_id.in_(chunk)))
+            if lid not in removing)
+    removable_stubs = []
+    for p in stubs:
+        reason = None
+        if edited(p, fps.get(str(p.id))):
+            reason = "edited_since_import"
+        elif p.id in used or p.id in other_links:
+            reason = "referenced_by_other_rows"
+        if reason:
+            conflicts.append({"table": "parcels", "id": str(p.id), "reason": reason,
+                              "pnu": p.pnu})
+        else:
+            removable_stubs.append(p)
+    return conflicts, removable_links, removable_stubs
+
+
 def _restore_consents(db, batch, actor) -> tuple[int, list[dict]]:
     restored, conflicts = 0, []
     for entry in (batch.undo or {}).get("consents", []):
@@ -1083,6 +1239,18 @@ def rollback_batch(db: Session, batch_id: uuid.UUID, actor: User, force_partial:
                 raise ImportConflict("rollback conflicts", {"conflicts": conflicts[:ERROR_CAP],
                                                             "conflict_count": len(conflicts)})
             removed, _ = _restore_consents(db, batch, actor)
+        elif batch.kind == "district_parcels":
+            conflicts, rm_links, rm_stubs = _rollback_district_parcels(db, batch)
+            if conflicts and not force_partial:
+                raise ImportConflict("rollback conflicts", {"conflicts": conflicts[:ERROR_CAP],
+                                                            "conflict_count": len(conflicts)})
+            for chunk in _chunked([lk.id for lk in rm_links]):
+                db.execute(delete(DistrictParcel).where(DistrictParcel.id.in_(chunk)))
+            db.flush()  # links first: they reference the stub parcels
+            for chunk in _chunked([p.id for p in rm_stubs]):
+                db.execute(delete(Parcel).where(Parcel.id.in_(chunk)))
+            db.flush()
+            removed = len(rm_links) + len(rm_stubs)
         else:
             rows = _created_rows(db, batch.kind, batch.id)
             conflicts, removable = _conflicts_for(db, batch, rows)

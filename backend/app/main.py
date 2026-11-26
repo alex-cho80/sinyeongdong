@@ -9,6 +9,7 @@ from app.api import (
     admin_connections,
     admin_consents,
     admin_dashboard,
+    admin_districts,
     admin_exports,
     admin_housing,
     admin_imports,
@@ -42,6 +43,7 @@ app.include_router(admin_people.router)
 app.include_router(admin_consents.router)
 app.include_router(admin_housing.router)
 app.include_router(admin_dashboard.router)
+app.include_router(admin_districts.router)
 app.include_router(admin_imports.router)
 app.include_router(admin_exports.router)
 app.include_router(public.router)
