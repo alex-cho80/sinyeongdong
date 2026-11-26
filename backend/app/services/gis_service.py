@@ -21,7 +21,7 @@ from functools import lru_cache
 import numpy as np
 import shapely
 from geoalchemy2.shape import from_shape
-from pyproj import Transformer
+from pyproj import CRS, Transformer
 from shapely.geometry import MultiPolygon, Polygon, shape
 from shapely.validation import explain_validity
 from sqlalchemy import bindparam, func, select, text, update
@@ -53,6 +53,7 @@ ERROR_CAP = 200
 LON_RANGE = (124.0, 132.0)
 LAT_RANGE = (33.0, 39.0)
 # Overlap at or below this (m2) is edge contact with a neighbour, not inclusion.
+AREA_MARGIN_DEG = 0.2
 TOUCH_EPS_M2 = 0.01
 PARTIAL_ABS_M2 = 0.5
 PARTIAL_REL = 0.005
@@ -140,6 +141,32 @@ def _crs_code(obj) -> int | None:
     raise GisError(422, "unsupported_crs")
 
 
+def _reproject(g, epsg: int):
+    tr = _transformer(epsg)
+    return shapely.transform(g, lambda a: np.column_stack(tr.transform(a[:, 0], a[:, 1])))
+
+
+@lru_cache(maxsize=8)
+def _area_of_use(epsg: int) -> tuple[float, float, float, float]:
+    b = CRS.from_epsg(epsg).area_of_use.bounds
+    m = AREA_MARGIN_DEG
+    return b[0] - m, b[1] - m, b[2] + m, b[3] + m
+
+
+def _in_range(g, epsg: int) -> bool:
+    """Shared by boundary and parcel imports: Korea-wide box AND the CRS area of use."""
+    minx, miny, maxx, maxy = g.bounds
+    if not all(math.isfinite(v) for v in (minx, miny, maxx, maxy)):
+        return False
+    if not (LON_RANGE[0] <= minx and maxx <= LON_RANGE[1]
+            and LAT_RANGE[0] <= miny and maxy <= LAT_RANGE[1]):
+        return False
+    if epsg == 4326:
+        return True
+    ax0, ay0, ax1, ay1 = _area_of_use(epsg)
+    return ax0 <= minx and maxx <= ax1 and ay0 <= miny and maxy <= ay1
+
+
 def geometry_from_geojson(geom: dict, declared_epsg: int | None = None) -> tuple[MultiPolygon, int]:
     """Validate one Polygon/MultiPolygon dict -> (MultiPolygon in EPSG:4326, vertex count)."""
     epsg = 4326 if declared_epsg is None else declared_epsg
@@ -165,13 +192,14 @@ def geometry_from_geojson(geom: dict, declared_epsg: int | None = None) -> tuple
     if g.has_z:
         g = shapely.force_2d(g)
     if epsg != 4326:
-        tr = _transformer(epsg)
-        g = shapely.transform(g, lambda a: np.column_stack(tr.transform(a[:, 0], a[:, 1])))
-    minx, miny, maxx, maxy = g.bounds
-    if not all(math.isfinite(v) for v in (minx, miny, maxx, maxy)) or not (
-        LON_RANGE[0] <= minx and maxx <= LON_RANGE[1]
-        and LAT_RANGE[0] <= miny and maxy <= LAT_RANGE[1]
-    ):
+        g0 = g
+        g = _reproject(g0, epsg)
+        if not _in_range(g, epsg):
+            # Would the pair be plausible with northing/easting swapped (EPSG axis order)?
+            if _in_range(_reproject(shapely.transform(g0, lambda a: a[:, ::-1]), epsg), epsg):
+                raise GisError(422, "axis_order_suspected")
+            raise GisError(422, "coordinates_out_of_range")
+    elif not _in_range(g, 4326):
         raise GisError(422, "coordinates_out_of_range")
     if not g.is_valid:
         raise GisError(422, "invalid_geometry", invalid_reason(g))

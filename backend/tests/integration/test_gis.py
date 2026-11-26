@@ -189,12 +189,73 @@ def test_5179_known_origin_maps_to_127_5_38(db_session, district):
         38.0, abs=1e-7)
 
 
-@pytest.mark.parametrize("epsg", [5174, 5181])
-def test_other_korean_systems_accepted(db_session, district, epsg):
-    g = reproject(box(X0, Y0, X0 + S, Y0 + S), epsg)
-    gis.import_boundary(db_session, district.id, gj(g), "d", "v1", declared_epsg=epsg)
-    xmin = db_session.scalar(select(func.ST_XMin(DistrictBoundary.geom)))
-    assert xmin == pytest.approx(X0, abs=1e-6)
+# Fixed control points (pyproj/EPSG forward transform of lon 126.978, lat 37.5665, hard-coded).
+CONTROL = {
+    5174: (197986.7455, 451579.8510),
+    5181: (198056.3667, 451885.0305),
+    5186: (198056.3667, 551885.0305),
+    5179: (953901.1653, 1952032.0810),
+}
+
+
+@pytest.mark.parametrize("epsg", sorted(CONTROL))
+def test_control_points_accepted_in_correct_axis_order(db_session, district, epsg):
+    x, y = CONTROL[epsg]
+    ring = [(x, y), (x + 100, y), (x + 100, y + 100), (x, y + 100), (x, y)]
+    gis.import_boundary(db_session, district.id, {"type": "Polygon", "coordinates": [ring]},
+                        "d", "v1", declared_epsg=epsg)
+    # the SW corner is the control point: within ~1 m (1e-5 deg)
+    assert db_session.scalar(select(func.ST_XMin(DistrictBoundary.geom))) == pytest.approx(
+        126.978, abs=1e-5)
+    assert db_session.scalar(select(func.ST_YMin(DistrictBoundary.geom))) == pytest.approx(
+        37.5665, abs=1e-5)
+
+
+@pytest.mark.parametrize("epsg", sorted(CONTROL))
+def test_swapped_axes_in_projected_crs_rejected(sclient, login_as, district, db_session, epsg):
+    csrf = login_as()
+    x, y = CONTROL[epsg]
+    # (northing, easting) as an EPSG-axis-order tool would export
+    ring = [(y, x), (y + 100, x), (y + 100, x + 100), (y, x + 100), (y, x)]
+    r = post(sclient, csrf, "/boundary", {
+        "geojson": {"type": "Polygon", "coordinates": [ring]}, "source_doc": "d",
+        "version": "v1", "declared_epsg": epsg})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] in ("coordinates_out_of_range", "axis_order_suspected")
+    assert str(int(x)) not in r.text
+    assert db_session.scalar(select(func.count()).select_from(DistrictBoundary)) == 0
+    assert db_session.get(District, district.id).boundary_status == "UNAVAILABLE"
+
+
+@pytest.mark.parametrize("epsg", [5186, 5174, 5181])
+def test_swapped_northing_first_gets_axis_order_hint(db_session, district, epsg):
+    x, y = CONTROL[epsg]
+    ring = [(y, x), (y + 100, x), (y + 100, x + 100), (y, x + 100), (y, x)]
+    with pytest.raises(gis.GisError) as e:
+        gis.import_boundary(db_session, district.id, {"type": "Polygon", "coordinates": [ring]},
+                            "d", "v1", declared_epsg=epsg)
+    assert e.value.code == "axis_order_suspected"
+
+
+def test_swapped_projected_feature_in_parcels_geojson(sclient, login_as, db_session):
+    csrf = login_as()
+    add_parcel(db_session, 1)
+    add_parcel(db_session, 2)
+    db_session.commit()
+    x, y = CONTROL[5186]
+    good = [(x, y), (x + 100, y), (x + 100, y + 100), (x, y + 100), (x, y)]
+    bad = [(b, a) for a, b in good]
+    gj_ = lambda ring: {"type": "Polygon", "coordinates": [ring]}  # noqa: E731
+    feats = fc({"type": "Feature", "properties": {"pnu": pnu(1)}, "geometry": gj_(good)},
+               {"type": "Feature", "properties": {"pnu": pnu(2)}, "geometry": gj_(bad)})
+    r = post(sclient, csrf, "/parcels-geojson", {"geojson": feats, "declared_epsg": 5186})
+    assert r.status_code == 422
+    assert r.json()["detail"]["errors"] == [{"index": 1, "code": "axis_order_suspected"}]
+    assert db_session.scalar(select(func.count()).select_from(Parcel).where(
+        Parcel.geom.is_not(None))) == 0
+    r = post(sclient, csrf, "/parcels-geojson",
+             {"geojson": feats, "declared_epsg": 5186, "skip_invalid": True})
+    assert r.status_code == 200 and r.json()["updated"] == 1 and r.json()["invalid_count"] == 1
 
 
 def test_invalid_polygon_rejected(sclient, login_as, district, db_session):
@@ -832,3 +893,25 @@ def test_map_feature_flag_off_returns_404(sclient, login_as, district, flag_off)
 
 def test_feature_flag_hides_routes_even_when_anonymous(sclient, flag_off):
     assert sclient.get(f"{G}/status").status_code == 404
+
+
+def test_excluded_unit_does_not_change_status_of_live_units(sclient, login_as, db_session):
+    login_as()
+    p = add_parcel(db_session, 700, cell(0, 0), address="addr-ex")
+    b1, _ = _building(db_session, "RX-1", p)
+    b2, _ = _building(db_session, "RX-2", p)
+    ox = _owner(db_session, "제외", unknown=True)
+    oa = _owner(db_session, "찬성")
+    od = _owner(db_session, "반대")
+    _own(db_session, ox, "LAND", p)
+    _own(db_session, oa, "BUILDING", b1)
+    rebuild_voter_units(db_session)
+    _intent(db_session, oa, Intent.AGREE)
+    db_session.commit()
+    assert _statuses(sclient)["addr-ex"]["status"] == "ALL_AGREE"
+    _own(db_session, od, "BUILDING", b2)
+    rebuild_voter_units(db_session)
+    _intent(db_session, oa, Intent.AGREE)
+    _intent(db_session, od, Intent.DISAGREE)
+    db_session.commit()
+    assert _statuses(sclient)["addr-ex"]["status"] == "MIXED"
