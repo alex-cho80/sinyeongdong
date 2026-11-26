@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "consent-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi",
+  "uvicorn[standard]",
+  "sqlalchemy>=2",
+  "alembic",
+  "pydantic>=2",
+  "pydantic-settings",
+  "psycopg[binary]",
+  "geoalchemy2",
+  "shapely",
+  "pyproj",
+  "argon2-cffi",
+  "pyotp",
+  "cryptography",
+  "openpyxl",
+  "python-multipart",
+  "httpx",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-cov"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "provisional_policy: test encodes a provisional (unconfirmed) policy decision",
+]

@@ -1,0 +1,65 @@
+import os
+
+os.environ["APP_ENV"] = "test"
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
+
+TEST_DB = "consent_test"
+
+
+def _test_url() -> str:
+    base = make_url(os.environ["DATABASE_URL"])
+    return base.set(database=TEST_DB).render_as_string(hide_password=False)
+
+
+def _ensure_test_db() -> None:
+    admin_url = make_url(os.environ["DATABASE_URL"]).set(database="postgres")
+    eng = create_engine(admin_url, isolation_level="AUTOCOMMIT")
+    with eng.connect() as c:
+        if not c.execute(
+            text("SELECT 1 FROM pg_database WHERE datname=:n"), {"n": TEST_DB}
+        ).scalar():
+            c.execute(text(f'CREATE DATABASE "{TEST_DB}"'))
+    eng.dispose()
+    t = create_engine(_test_url(), isolation_level="AUTOCOMMIT")
+    with t.connect() as c:
+        c.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
+    t.dispose()
+
+
+@pytest.fixture(scope="session")
+def engine():
+    _ensure_test_db()
+    os.environ["DATABASE_URL"] = _test_url()
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    eng = create_engine(_test_url())
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture
+def db_session(engine):
+    conn = engine.connect()
+    trans = conn.begin()
+    session = Session(bind=conn, join_transaction_mode="create_savepoint")
+    yield session
+    session.close()
+    trans.rollback()
+    conn.close()
+
+
+@pytest.fixture
+def client(db_session):
+    from app.db import get_session
+    from app.main import app
+
+    app.dependency_overrides[get_session] = lambda: db_session
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
