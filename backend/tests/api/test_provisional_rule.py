@@ -172,6 +172,9 @@ def test_building_gap_keeps_public_summary_provisional(sclient, login_as, db_ses
     a = _owner(db_session)
     p = _parcel(db_session, "1" * 19, a)
     b = _building(db_session, "R-1", p)
+    from tests.factories import official_list
+
+    official_list(db_session, p)  # C1: OFFICIAL needs the official parcel list
     _approve(db_session)
     svc.rebuild_voter_units(db_session)
     svc.recalculate(db_session)

@@ -35,6 +35,7 @@ from app.models import (
 from app.models.assets import HousingType
 from app.services import consent_service as svc
 from app.services import data_checks
+from app.services.scope import scope_sql
 
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 CHUNK = 1000
@@ -93,12 +94,12 @@ def _names_of(names: dict[str, str], ids) -> str:
 
 
 def _parcels(db: Session) -> Report:
-    stmt = select(Parcel.pnu, Parcel.address, Parcel.jimok, Parcel.area_m2, Parcel.source).order_by(
-        Parcel.pnu
-    )
+    # in_scope: same rule as the calculation (app.services.scope)
+    stmt = select(Parcel.pnu, Parcel.address, Parcel.jimok, Parcel.area_m2, Parcel.source,
+                  scope_sql(db).parcel()).order_by(Parcel.pnu)
     return (
-        ["pnu", "address", "jimok", "area_m2", "source"],
-        ([r[0], r[1], r[2], r[3], r[4].value] for r in _stream(db, stmt)),
+        ["pnu", "address", "jimok", "area_m2", "source", "in_scope"],
+        ([r[0], r[1], r[2], r[3], r[4].value, bool(r[5])] for r in _stream(db, stmt)),
     )
 
 
@@ -107,11 +108,13 @@ def _buildings(db: Session) -> Report:
         Building.register_id, Building.mgmt_bld_no, Building.name, Building.main_use_name,
         Building.etc_use_text, Building.floors, Building.total_floor_area_m2,
         Building.household_count, Building.dwelling_count, Building.housing_type, Building.source,
+        scope_sql(db).building(),
     ).order_by(Building.register_id)
     head = ["register_id", "mgmt_bld_no", "name", "main_use_name", "etc_use_text", "floors",
-            "total_floor_area_m2", "household_count", "dwelling_count", "housing_type", "source"]
+            "total_floor_area_m2", "household_count", "dwelling_count", "housing_type", "source",
+            "in_scope"]
     return head, (
-        [*r[:9], r[9].value, r[10].value] for r in _stream(db, stmt)
+        [*r[:9], r[9].value, r[10].value, bool(r[11])] for r in _stream(db, stmt)
     )
 
 
@@ -163,6 +166,8 @@ def _calculation(db: Session) -> Report:
 
 
 def _data_gaps(db: Session) -> Report:
+    """Same gaps and the same scope as the provisional rule / 데이터 검증 screen."""
+    s = scope_sql(db)
     ub = aliased(Building)
     unverified = (
         select(
@@ -173,28 +178,33 @@ def _data_gaps(db: Session) -> Report:
         .outerjoin(Building, (Ownership.asset_type == AssetType.BUILDING) & (Building.id == Ownership.asset_id))
         .outerjoin(BuildingUnit, (Ownership.asset_type == AssetType.UNIT) & (BuildingUnit.id == Ownership.asset_id))
         .outerjoin(ub, ub.id == BuildingUnit.building_id)
-        .where(Ownership.verified.is_(False))
+        .where(Ownership.verified.is_(False), s.ownership())
         .order_by(Ownership.created_at, Ownership.id)
     )
-    orphan = select(Parcel.pnu).where(data_checks.orphan_parcels_where()).order_by(Parcel.pnu)
+    orphan = (select(Parcel.pnu).where(data_checks.orphan_parcels_where(), s.parcel())
+              .order_by(Parcel.pnu))
     lonely = (
         select(Building.register_id)
-        .where(data_checks.buildings_without_ownership_where())
+        .where(data_checks.buildings_without_ownership_where(), s.building())
         .order_by(Building.register_id)
     )
     units = (
         select(Building.register_id, BuildingUnit.dong, BuildingUnit.ho)
         .join(Building, Building.id == BuildingUnit.building_id)
-        .where(data_checks.units_without_ownership_where())
+        .where(data_checks.units_without_ownership_where(), s.unit())
         .order_by(Building.register_id, BuildingUnit.dong, BuildingUnit.ho, BuildingUnit.id)
     )
     unclassified = (
         select(Building.register_id)
-        .where(Building.housing_type == HousingType.UNCLASSIFIED)
+        .where(Building.housing_type == HousingType.UNCLASSIFIED, s.building())
         .order_by(Building.register_id)
     )
 
+    blockers = data_checks.blocker_codes(db, s)
+
     def rows():
+        for code in blockers:
+            yield [code, "", "", "result stays provisional"]
         for at, pnu, reg, ureg, dong, ho, num, den in _stream(db, unverified):
             at = AssetType(at)
             key = pnu if at is AssetType.LAND else reg if at is AssetType.BUILDING else (

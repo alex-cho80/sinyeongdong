@@ -61,7 +61,10 @@ def compute_rates(
     consents: Sequence[ConsentInput],
     policy: Policy,
     unverified_asset_count: int,
+    blockers: Sequence[str] = (),
 ) -> RateResult:
+    """``blockers``: data-level reason codes (e.g. OFFICIAL_LIST_MISSING,
+    MOCK_DATA_PRESENT) that keep the result provisional; added to ``reasons``."""
     by_voter = {c.voter_id: c for c in consents}
     den = 0
     intent_agree = 0
@@ -88,6 +91,10 @@ def compute_rates(
     if unverified_asset_count > 0:
         provisional = True
         reasons.append("UNVERIFIED_ASSETS")
+    for b in blockers:
+        provisional = True
+        if b not in reasons:
+            reasons.append(b)
     if den == 0:
         reasons.append("ZERO_DENOMINATOR")
 

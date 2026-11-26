@@ -37,6 +37,7 @@ from app.models import (
 )
 from app.schemas.consent import ConsentPatch
 from app.services import data_checks
+from app.services.scope import scope_sql
 
 KST = timezone(timedelta(hours=9))  # Korea has no DST
 
@@ -180,7 +181,9 @@ def rebuild_voter_units(db: Session) -> list[VoterUnitRow]:
     acquire_lock(db)
     policy = current_policy(db)
     owners = db.scalars(select(Owner)).all()
-    ownerships = db.scalars(select(Ownership)).all()
+    # Only ownerships of IN-SCOPE assets (official 편입 필지 list) create voter
+    # units; an owner whose only ownerships are outside gets none (OUTSIDE_DISTRICT).
+    ownerships = db.scalars(select(Ownership).where(scope_sql(db).ownership())).all()
     units = build_voter_units(
         [EOwner(str(o.id), OwnerKind(o.kind), o.agency_id, o.whereabouts_unknown)
          for o in owners],
@@ -312,9 +315,11 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
         .order_by(ConsentRecord.voter_id)
     ).all() if unit_ids else []
     consents = [consent_input(r) for r in recs]
-    breakdown = unverified_breakdown(db)
+    scope = scope_sql(db)
+    breakdown = data_checks.unverified_breakdown(db, scope)
     unverified = unverified_asset_count(db, breakdown)
-    res: RateResult = compute_rates(units, consents, policy, unverified)
+    blockers = data_checks.blocker_codes(db, scope)
+    res: RateResult = compute_rates(units, consents, policy, unverified, blockers)
 
     intents = {c.voter_id: c.intent for c in consents}
     counts = {i.value: 0 for i in Intent}
@@ -324,7 +329,9 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
     by_source = {
         s.value: n
         for s, n in db.execute(
-            select(Ownership.source, func.count()).group_by(Ownership.source)
+            select(Ownership.source, func.count())
+            .where(scope.ownership())
+            .group_by(Ownership.source)
         )
     }
     provisional = res.provisional
@@ -334,6 +341,8 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
         "policy": policy_json(policy),
         "provisional": provisional,
         "reasons": list(res.reasons),
+        # data-level reasons forcing 잠정 (OFFICIAL_LIST_MISSING, ...), subset of reasons
+        "blockers": list(blockers),
         "denominator": res.denominator,
         "counts_by_intent": counts,
         "intent_agree": res.intent_agree,
@@ -352,6 +361,9 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
             "voter_units": len(units),
             "excluded_units": sum(1 for u in units if u.excluded),
             "ownerships_by_source": by_source,
+            "official_list": scope.official_list,
+            # None until the official list exists (the check does not apply yet)
+            "ownerships_outside_scope": data_checks.ownerships_outside_scope_count(db, scope),
         },
     }
     input_hash = _canonical_hash({
@@ -370,6 +382,7 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
             for c in consents
         ],
         "unverified_asset_count": unverified,
+        "blockers": list(blockers),
         "as_of": as_of_date.isoformat(),
     })
     snap = CalculationSnapshot(
@@ -397,7 +410,7 @@ SUMMARY_KEYS = (
     "as_of", "policy_version", "provisional", "reasons", "denominator",
     "counts_by_intent", "intent_agree", "intent_rate", "intent_rate_float",
     "official_agree", "official_rate", "official_rate_float",
-    "target_reached", "additional_needed", "unverified_breakdown",
+    "target_reached", "additional_needed", "unverified_breakdown", "blockers",
 )
 
 

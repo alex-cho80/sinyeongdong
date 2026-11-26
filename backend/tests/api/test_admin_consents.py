@@ -75,6 +75,9 @@ def world(db_session):
     _own(db, a, AssetType.LAND, p1)
     _own(db, a, AssetType.LAND, p2)
     _own(db, b, AssetType.UNIT, u1)
+    from tests.factories import official_list
+
+    official_list(db, p1, p2)  # C1: without the official list nothing is ever OFFICIAL
     rebuild_voter_units(db)
     recalculate(db)
     return dict(p1=p1, p2=p2, b1=b1, u1=u1, a=a, b=b)
@@ -532,6 +535,9 @@ def test_data_entry_joint_ratio_edit_resets_verification(sclient, login_as, worl
     db.flush()
     _own(db, c, AssetType.LAND, p3)
     _own(db, d, AssetType.LAND, p3)
+    from tests.factories import official_list
+
+    official_list(db, p3)  # the world has an official list: p3 must be on it to count
     rebuild_voter_units(db)
     recalculate(db)
     vid = _vid(db, c)

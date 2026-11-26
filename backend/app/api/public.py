@@ -22,6 +22,7 @@ from app.models.base import Source
 from app.schemas.public import PublicSummary
 from app.security import ratelimit
 from app.services.consent_service import KST, latest_snapshot
+from app.services.scope import scope_sql
 
 router = APIRouter(prefix="/api/public")
 
@@ -189,12 +190,14 @@ def build_summary(db: Session) -> dict:
         trend = []
         note += SUPPRESSION_NOTE
 
+    # Asset counts follow the calculation scope (official 편입 필지 list once it exists).
+    scope = scope_sql(db)
     households, dwellings, buildings = db.execute(
         select(func.coalesce(func.sum(Building.household_count), 0),
                func.coalesce(func.sum(Building.dwelling_count), 0),
-               func.count())
+               func.count()).where(scope.building())
     ).one()
-    parcels = db.scalar(select(func.count()).select_from(Parcel)) or 0
+    parcels = db.scalar(select(func.count()).select_from(Parcel).where(scope.parcel())) or 0
 
     updated = snap.created_at if snap is not None else None
     as_of = date.fromisoformat(res["as_of"]) if res.get("as_of") else None

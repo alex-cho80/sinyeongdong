@@ -91,6 +91,7 @@ def seeded(db_session):
 
 
 EXPECTED_ALWAYS = {
+    "official_list_missing": 1,  # C1: no DistrictParcel rows yet -> blocker
     "unverified_ownerships": 1,
     "parcels_without_ownership": 1,
     "buildings_without_ownership": 1,
@@ -104,7 +105,7 @@ EXPECTED_ALWAYS = {
     "import_batches_preview_pending": 1,
 }
 CONDITIONAL = ("parcels_without_geometry", "parcels_outside_official_list",
-               "official_parcels_not_fetched")
+               "official_parcels_not_fetched", "ownerships_outside_scope")
 
 
 def _summary(sclient):
@@ -126,7 +127,7 @@ def test_summary_counts_without_boundary_or_official_list(sclient, as_role, seed
         assert r["severity"] in {"blocker", "warning", "info"}
         assert r["label_ko"] and r["description_ko"]
     assert {k for k, r in rows.items() if r["severity"] == "blocker"} == {
-        "unverified_ownerships", "parcels_without_ownership",
+        "official_list_missing", "unverified_ownerships", "parcels_without_ownership",
         "buildings_without_ownership", "units_without_ownership"}
     assert rows["same_name_owners"]["severity"] == "info"
     assert rows["owners_without_ownerships"]["severity"] == "info"
@@ -135,10 +136,17 @@ def test_summary_counts_without_boundary_or_official_list(sclient, as_role, seed
 def test_blocker_counts_match_the_provisional_rule(sclient, as_role, seeded, db_session):
     from app.services.consent_service import unverified_asset_count
 
+    from app.services.data_checks import BLOCKER_KEYS, blocker_codes
+
     as_role()
     rows = _summary(sclient)
-    blockers = sum(r["count"] for r in rows.values() if r["severity"] == "blocker")
-    assert blockers == unverified_asset_count(db_session) == 4
+    # count-type blockers = the provisional rule's 소유권 미확인 total
+    assert sum(rows[k]["count"] for k in BLOCKER_KEYS) == unverified_asset_count(db_session) == 4
+    # data-level blockers (no official list) are reported separately, never as a count
+    assert rows["official_list_missing"]["count"] == 1
+    assert blocker_codes(db_session) == ["OFFICIAL_LIST_MISSING"]
+    others = {k for k, r in rows.items() if r["severity"] == "blocker"} - set(BLOCKER_KEYS)
+    assert others == {"official_list_missing"}
 
 
 def test_conditional_checks_once_boundary_and_official_list_exist(sclient, as_role, seeded, db_session):

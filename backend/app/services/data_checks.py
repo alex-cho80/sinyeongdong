@@ -1,13 +1,17 @@
 """Data-quality checks shared by the provisional rule, the data_gaps export and
 the 데이터 검증 screen. One definition per gap, so the three never disagree.
 
-Provisional rule v0 (needs 행정기관 확인) — "소유권 미확인" is the sum of:
+Provisional rule v0 (needs 행정기관 확인) — "소유권 미확인" is the sum of, over
+the IN-SCOPE assets only (``app.services.scope``: the official 편입 필지 list):
 - Ownership rows with ``verified = False``;
 - Parcels with no LAND ownership;
 - Buildings WITHOUT any units that have no BUILDING ownership;
 - Building units that have no UNIT ownership.
 A building that has units is judged by its units only, so it is never counted
 twice. Any non-zero total keeps the official rate 잠정.
+
+Data blockers (``blocker_codes``) keep it 잠정 as well, independently of counts:
+OFFICIAL_LIST_MISSING (no DistrictParcel row yet: everything stored is in scope).
 
 Nothing here selects owner contact.
 """
@@ -17,7 +21,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from sqlalchemy import String, case, cast, exists, func, select
+from sqlalchemy import String, case, cast, exists, func, literal, select
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -33,6 +37,13 @@ from app.models import (
     Ownership,
     Parcel,
     Source,
+)
+from app.services.scope import (
+    OFFICIAL_LIST_MISSING,
+    OUTSIDE_DISTRICT,
+    ScopeSql,
+    has_official_list,
+    scope_sql,
 )
 
 
@@ -87,14 +98,35 @@ BLOCKER_KEYS = (
 )
 
 
-def unverified_breakdown(db: Session) -> dict[str, int]:
-    """Counts behind the provisional rule v0 (see module docstring)."""
+def unverified_breakdown(db: Session, s: ScopeSql | None = None) -> dict[str, int]:
+    """Counts behind the provisional rule v0 (see module docstring), in scope only."""
+    s = s or scope_sql(db)
     return {
-        "unverified_ownerships": _count(db, Ownership, Ownership.verified.is_(False)),
-        "parcels_without_ownership": _count(db, Parcel, orphan_parcels_where()),
-        "buildings_without_ownership": _count(db, Building, buildings_without_ownership_where()),
-        "units_without_ownership": _count(db, BuildingUnit, units_without_ownership_where()),
+        "unverified_ownerships": _count(
+            db, Ownership, Ownership.verified.is_(False), s.ownership()),
+        "parcels_without_ownership": _count(db, Parcel, orphan_parcels_where(), s.parcel()),
+        "buildings_without_ownership": _count(
+            db, Building, buildings_without_ownership_where(), s.building()),
+        "units_without_ownership": _count(
+            db, BuildingUnit, units_without_ownership_where(), s.unit()),
     }
+
+
+def blocker_codes(db: Session, s: ScopeSql | None = None) -> list[str]:
+    """Data-level reasons that force the result provisional (never a count)."""
+    s = s or scope_sql(db)
+    out: list[str] = []
+    if not s.official_list:
+        out.append(OFFICIAL_LIST_MISSING)
+    return out
+
+
+def ownerships_outside_scope_count(db: Session, s: ScopeSql | None = None) -> int | None:
+    """None when there is no official list yet (the check does not apply)."""
+    s = s or scope_sql(db)
+    if not s.official_list:
+        return None
+    return _count(db, Ownership, s.ownership_outside())
 
 
 # ---- labels -------------------------------------------------------------------------
@@ -150,7 +182,7 @@ def _has_boundary(db: Session) -> bool:
 
 
 def _has_official_list(db: Session) -> bool:
-    return bool(db.scalar(select(exists().where(DistrictParcel.id.is_not(None)))))
+    return has_official_list(db)
 
 
 def _in_official_list():
@@ -187,14 +219,38 @@ def _owner_rows(_db, rows) -> list[dict]:
     return [{"owner_id": str(i), "display_name": n, "kind": getattr(k, "value", k)} for i, n, k in rows]
 
 
-def _q_unverified(_db):
-    return (
+def _q_unverified(db):
+    return _q_ownerships(Ownership.verified.is_(False), scope_sql(db).ownership())
+
+
+def _q_ownerships(*where):
+    stmt = (
         select(Ownership.id, Ownership.owner_id, Owner.display_name, Ownership.asset_type,
                Ownership.asset_id, Ownership.share_num, Ownership.share_den)
         .join(Owner, Owner.id == Ownership.owner_id)
-        .where(Ownership.verified.is_(False))
-        .order_by(Ownership.created_at, Ownership.id)
     )
+    for w in where:
+        stmt = stmt.where(w)
+    return stmt.order_by(Ownership.created_at, Ownership.id)
+
+
+def _q_outside(db):
+    s = scope_sql(db)
+    return _q_ownerships(s.ownership_outside()) if s.official_list else None
+
+
+def _r_outside(db, rows) -> list[dict]:
+    return [{**r, "reason": OUTSIDE_DISTRICT} for r in _r_unverified(db, rows)]
+
+
+def _q_list_missing(_db):
+    return select(literal(OFFICIAL_LIST_MISSING).label("code")).where(
+        ~exists().where(DistrictParcel.id.is_not(None)))
+
+
+def _r_list_missing(_db, rows) -> list[dict]:
+    return [{"code": c, "message": "정비구역 편입 필지 목록이 아직 등록되지 않았습니다. "
+             "목록이 없으면 저장된 모든 자료를 대상으로 잠정 집계만 합니다."} for (c,) in rows]
 
 
 def _r_unverified(db, rows) -> list[dict]:
@@ -210,12 +266,12 @@ def _r_unverified(db, rows) -> list[dict]:
     return out
 
 
-def _q_units(_db):
+def _q_units(db):
     return (
         select(BuildingUnit.id, BuildingUnit.building_id, BuildingUnit.dong, BuildingUnit.ho,
                Building.name, Building.register_id)
         .join(Building, Building.id == BuildingUnit.building_id)
-        .where(units_without_ownership_where())
+        .where(units_without_ownership_where(), scope_sql(db).unit())
         .order_by(Building.register_id, BuildingUnit.dong, BuildingUnit.ho, BuildingUnit.id)
     )
 
@@ -285,34 +341,42 @@ _not_fetched = (
 )
 
 CHECKS: dict[str, Check] = {c.key: c for c in (
+    Check("official_list_missing", "편입 필지 목록 없음", "blocker",
+          "정비구역 편입 필지 목록(공식 목록)이 없습니다. 목록이 없으면 저장된 모든 자료로 "
+          "잠정 집계만 하며 공식 동의율은 산정하지 않습니다.",
+          _q_list_missing, _r_list_missing),
     Check("unverified_ownerships", "소유권 미확인(검증 안 됨)", "blocker",
           "검증되지 않은 소유 정보입니다. 등기·대장으로 확인한 뒤 '검증됨'으로 바꾸세요.",
           _q_unverified, _r_unverified),
     Check("parcels_without_ownership", "소유자 없는 토지", "blocker",
           "토지 소유 정보가 하나도 없는 필지입니다.",
-          lambda _db: _parcels(orphan_parcels_where()), _parcel_rows),
+          lambda db: _parcels(orphan_parcels_where(), scope_sql(db).parcel()), _parcel_rows),
     Check("buildings_without_ownership", "소유자 없는 건축물(전유부 없음)", "blocker",
           "전유부가 없는 건축물인데 건물 소유 정보가 없습니다. 전유부가 있는 건축물은 전유부 기준으로 봅니다.",
-          lambda _db: _buildings(buildings_without_ownership_where()), _building_rows),
+          lambda db: _buildings(buildings_without_ownership_where(), scope_sql(db).building()),
+          _building_rows),
     Check("units_without_ownership", "소유자 없는 전유부", "blocker",
           "전유부(세대) 소유 정보가 없습니다.",
           _q_units, _r_units),
     Check("unclassified_buildings", "주택 유형 미분류", "warning",
           "주택 유형이 확정되지 않은 건축물입니다.",
-          lambda _db: _buildings(Building.housing_type == HousingType.UNCLASSIFIED), _building_rows),
+          lambda db: _buildings(Building.housing_type == HousingType.UNCLASSIFIED,
+                                scope_sql(db).building()), _building_rows),
     Check("suggestion_differs_from_confirmed", "제안 유형과 확정 유형 불일치", "warning",
           "자동 제안된 유형과 확정된 유형이 다릅니다. 확정 근거를 다시 확인하세요.",
-          lambda _db: _buildings(
+          lambda db: _buildings(
+              scope_sql(db).building(),
               Building.housing_type != HousingType.UNCLASSIFIED,
               Building.housing_type_suggested.is_not(None),
               Building.housing_type_suggested != cast(Building.housing_type, String),
           ), _building_rows),
     Check("housing_type_warnings", "주택 유형 경고", "warning",
           "유형 판정 중 경고가 기록된 건축물입니다.",
-          lambda _db: _buildings(_warnings_nonempty()), _building_rows),
+          lambda db: _buildings(_warnings_nonempty(), scope_sql(db).building()), _building_rows),
     Check("owners_whereabouts_unknown", "소재불명 소유자", "warning",
           "소재불명으로 표시된 소유자입니다. 산정에서 제외되므로 근거를 확인하세요.",
-          lambda _db: _owners(Owner.whereabouts_unknown.is_(True)), _owner_rows),
+          lambda db: _owners(Owner.whereabouts_unknown.is_(True), scope_sql(db).owner()),
+          _owner_rows),
     Check("owners_without_ownerships", "소유 정보 없는 소유자", "info",
           "소유 정보가 없어 동의 대상에 포함되지 않는 소유자입니다.",
           lambda _db: _owners(~_owner_has_ownership), _owner_rows),
@@ -321,10 +385,15 @@ CHECKS: dict[str, Check] = {c.key: c for c in (
           _q_same_name, _r_same_name),
     Check("parcels_without_geometry", "도형 없는 필지", "warning",
           "정비구역 경계가 있지만 필지 도형이 없습니다. 지도에 표시되지 않습니다.",
-          lambda db: _parcels(Parcel.geom.is_(None)) if _has_boundary(db) else None, _parcel_rows),
+          lambda db: _parcels(Parcel.geom.is_(None), scope_sql(db).parcel())
+          if _has_boundary(db) else None, _parcel_rows),
     Check("parcels_outside_official_list", "편입 목록 밖 필지", "warning",
           "공식 편입 필지 목록에 없는 필지입니다.",
           lambda db: _parcels(~_in_official_list()) if _has_official_list(db) else None, _parcel_rows),
+    Check("ownerships_outside_scope", "편입 목록 밖 소유 정보", "warning",
+          "편입 필지 목록 밖의 토지·건축물·전유부에 대한 소유 정보입니다. 동의 대상 산정에서 "
+          "제외됩니다(OUTSIDE_DISTRICT).",
+          _q_outside, _r_outside),
     Check("official_parcels_not_fetched", "공공데이터 미조회 편입 필지", "warning",
           "편입 필지 목록에 있으나 공공데이터(토지대장)로 조회된 지목·면적이 없습니다.",
           lambda db: _parcels(_in_official_list(), _not_fetched) if _has_official_list(db) else None,
