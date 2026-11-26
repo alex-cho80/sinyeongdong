@@ -145,10 +145,12 @@ def seed_gis() -> None:
     with sessionmaker(bind=get_engine())() as db:
         db.add(District(name="E2E 지도 시험 구역", boundary_status="UNAVAILABLE"))
         wanted: list[tuple[Owner, str]] = []
+        parcels: dict[int, Parcel] = {}
         for k, intents in GIS_PLAN.items():
             parcel = Parcel(pnu=GIS_PNU.format(k), address=GIS_ADDR.format(k), jimok="대", area_m2=100 + k)
             db.add(parcel)
             db.flush()
+            parcels[k] = parcel
             for n, intent in enumerate(intents):
                 owner = Owner(kind="PRIVATE", display_name=f"지도소유자 {k}-{n}", external_key=f"E2E-GIS-{k}-{n}")
                 db.add(owner)
@@ -164,6 +166,19 @@ def seed_gis() -> None:
                 db.add(Ownership(owner_id=owner.id, asset_type=asset_type, asset_id=asset_id,
                                  share_num=1, share_den=1, verified=True))
                 wanted.append((owner, intent))
+        # ONE building standing on parcels 3 and 6 with a single owner (voter unit): editing it from one
+        # parcel must recolour the other one too (parcel 3 also has its own land owner)
+        shared = Building(register_id="E2E-GIS-SHARED", name="지도시험 공유건물", household_count=1, dwelling_count=1)
+        db.add(shared)
+        db.flush()
+        for k in (3, 6):
+            db.add(BuildingParcel(building_id=shared.id, parcel_id=parcels[k].id))
+        so = Owner(kind="PRIVATE", display_name="지도소유자 S", external_key="E2E-GIS-SHARED-OWNER")
+        db.add(so)
+        db.flush()
+        db.add(Ownership(owner_id=so.id, asset_type=AssetType.BUILDING, asset_id=shared.id,
+                         share_num=1, share_den=1, verified=True))
+        wanted.append((so, "UNKNOWN"))
         db.flush()
         rebuild_voter_units(db)
         db.flush()

@@ -46,6 +46,8 @@ export const mapColors = {
   excluded: "#2563EB",
   /** 연결된 동의 대상 없음 */
   none: "#F8FAFC",
+  /** a status value this UI does not know: neutral grey, never a consent colour */
+  other: "#CBD5E1",
   parcelOutline: "#334155",
   stripeDark: "#334155",
   stripeLight: "#FFFFFF",

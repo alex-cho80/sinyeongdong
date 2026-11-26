@@ -21,6 +21,10 @@ export type ParcelStatus =
   | "EXCLUDED"
   | "NONE";
 
+/** Legend/filter keys: the closed status set plus "OTHER" (any value this UI does not know). */
+export type LegendKey = ParcelStatus | "OTHER";
+export const isKnownStatus = (s: string): s is ParcelStatus => (PARCEL_STATUSES as readonly string[]).includes(s);
+
 export const PARCEL_STATUSES: readonly ParcelStatus[] = [
   "ALL_AGREE",
   "ALL_DISAGREE",
@@ -190,13 +194,14 @@ export function centerOf(geometry: { coordinates: unknown } | null | undefined):
   return b ? [(b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2] : null;
 }
 
-export type StatusCounts = Record<ParcelStatus, number> & { partial: number };
+export type StatusCounts = Record<ParcelStatus, number> & { partial: number; other: number };
 
 export function countByStatus(features: readonly ParcelFeature[]): StatusCounts {
-  const out = { partial: 0 } as StatusCounts;
+  const out = { partial: 0, other: 0 } as StatusCounts;
   for (const s of PARCEL_STATUSES) out[s] = 0;
   for (const f of features) {
-    out[f.properties.status] = (out[f.properties.status] ?? 0) + 1;
+    if (isKnownStatus(f.properties.status)) out[f.properties.status] += 1;
+    else out.other += 1;
     if (f.properties.partial) out.partial += 1;
   }
   return out;

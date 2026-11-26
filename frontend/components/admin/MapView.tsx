@@ -16,6 +16,7 @@ import {
   LIST_LIMIT,
   PARCEL_LIMIT,
   PARCEL_STATUSES,
+  isKnownStatus,
   centerOf,
   countByStatus,
   gisKeys,
@@ -26,6 +27,7 @@ import {
   useParcels,
   withStatus,
   type ParcelFeature,
+  type LegendKey,
   type ParcelStatus,
 } from "@/lib/gis";
 
@@ -38,6 +40,11 @@ const MapCanvas = dynamic(() => import("@/components/admin/MapCanvas"), {
     </div>
   ),
 });
+
+function districtRequired(e: ApiError): boolean {
+  const d = (e.body as { detail?: { code?: string } } | null)?.detail;
+  return typeof d === "object" && d?.code === "district_id_required";
+}
 
 function Notice({ featureOff }: { featureOff: boolean }) {
   return (
@@ -68,6 +75,10 @@ export function MapView() {
       </h1>
       {status.isLoading ? (
         <Skeleton className="h-64 w-full" />
+      ) : status.error instanceof ApiError && status.error.status === 422 && districtRequired(status.error) ? (
+        <p role="alert" className="max-w-2xl rounded-md border border-border bg-muted px-3 py-2 text-sm">
+          구역이 여러 개 등록되어 있어 지도를 표시할 수 없습니다. 하나의 구역만 사용하세요.
+        </p>
       ) : status.error instanceof ApiError && status.error.status === 404 ? (
         <Notice featureOff />
       ) : status.isError ? (
@@ -92,7 +103,7 @@ function MapWorkspace({ boundaryVersion }: { boundaryVersion: string | null }) {
   const qc = useQueryClient();
   const boundary = useBoundary(true);
   const parcels = useParcels(true);
-  const [visible, setVisible] = useState<ReadonlySet<ParcelStatus>>(() => new Set(PARCEL_STATUSES));
+  const [visible, setVisible] = useState<ReadonlySet<LegendKey>>(() => new Set<LegendKey>([...PARCEL_STATUSES, "OTHER"]));
   const [showBoundary, setShowBoundary] = useState(true);
   const [showParcels, setShowParcels] = useState(true);
   const [listView, setListView] = useState(false);
@@ -110,9 +121,9 @@ function MapWorkspace({ boundaryVersion }: { boundaryVersion: string | null }) {
 
   const data = useMemo(() => (parcels.data ? withStatus(parcels.data, overrides) : null), [parcels.data, overrides]);
   const counts = useMemo(() => countByStatus(data?.features ?? []), [data]);
-  const rows = useMemo(() => (data ? data.features.filter((f) => visible.has(f.properties.status)) : []), [data, visible]);
+  const rows = useMemo(() => (data ? data.features.filter((f) => visible.has(isKnownStatus(f.properties.status) ? f.properties.status : "OTHER")) : []), [data, visible]);
 
-  const toggle = useCallback((s: ParcelStatus) => {
+  const toggle = useCallback((s: LegendKey) => {
     setVisible((cur) => {
       const next = new Set(cur);
       if (next.has(s)) next.delete(s);

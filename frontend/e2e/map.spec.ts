@@ -9,7 +9,8 @@ import { READ_ONLY, SUPER, csrf, seeder, sessions, waitForEmptyPublicSummary } f
  *
  * Grid cell k = 3*j + i at lon X0 + i*S, lat Y0 + j*S. Seeded statuses:
  *   0 ALL_AGREE  1 ALL_DISAGREE  2 ALL_PENDING  3 ALL_UNKNOWN  4 ALL_AGREE (two units)
- *   5 ALL_UNKNOWN  6 NONE  7 MIXED  8 NONE        (column i=2 is only half inside the boundary)
+ *   5 ALL_UNKNOWN  6 ALL_UNKNOWN  7 MIXED  8 NONE  (column i=2 is only half inside the boundary)
+ * plus ONE shared building (owner 지도소유자 S, UNKNOWN) standing on parcels 3 and 6.
  *
  * Map-render tests need WebGL (headless Chromium + SwiftShader, see playwright.config.ts); when the
  * container has none they are SKIPPED with a message (never silently passed).
@@ -127,9 +128,9 @@ test.describe("with an imported boundary", () => {
     await expect(page.getByTestId("legend-count-ALL_AGREE")).toHaveText("2");
     await expect(page.getByTestId("legend-count-ALL_DISAGREE")).toHaveText("1");
     await expect(page.getByTestId("legend-count-ALL_PENDING")).toHaveText("1");
-    await expect(page.getByTestId("legend-count-ALL_UNKNOWN")).toHaveText("2");
+    await expect(page.getByTestId("legend-count-ALL_UNKNOWN")).toHaveText("3");
     await expect(page.getByTestId("legend-count-MIXED")).toHaveText("1");
-    await expect(page.getByTestId("legend-count-NONE")).toHaveText("2");
+    await expect(page.getByTestId("legend-count-NONE")).toHaveText("1");
     await expect(page.getByTestId("legend-count-partial")).toHaveText("3");
     await expect(page.getByText("필지가 많아 일부만 표시됩니다")).toHaveCount(0);
 
@@ -228,6 +229,49 @@ test.describe("with an imported boundary", () => {
     await ctx.close();
   });
 
+  test("editing a shared building's owner recolours BOTH parcels without pressing 지도 새로고침", async ({ browser }) => {
+    const ctx = await contextFor(browser, SUPER);
+    const page = await mapPage(ctx);
+    const before = {
+      agree: await legendCount(page, "ALL_AGREE"),
+      unknown: await legendCount(page, "ALL_UNKNOWN"),
+      mixed: await legendCount(page, "MIXED"),
+    };
+    expect(await page.evaluate((v) => window.__gisTest?.status(v), pnu(3))).toBe("ALL_UNKNOWN");
+    expect(await page.evaluate((v) => window.__gisTest?.status(v), pnu(6))).toBe("ALL_UNKNOWN");
+
+    await searchBox(page).fill(pnu(6));
+    await searchBox(page).press("Enter");
+    const panel = page.getByRole("complementary", { name: "필지 상세" });
+    await expect(panel.getByText(addr(6), { exact: true })).toBeVisible();
+    const put = page.waitForResponse((r) => /\/api\/admin\/consents\/[^/]+$/.test(new URL(r.url()).pathname) && r.request().method() === "PUT");
+    await panel.getByRole("combobox", { name: "지도소유자 S 동의 상태" }).click();
+    await page.getByRole("option", { name: "동의", exact: true }).click();
+    expect((await put).status()).toBe(200);
+
+    // parcel 6 (only the shared owner) -> ALL_AGREE; parcel 3 (own land owner UNKNOWN + shared owner AGREE) -> MIXED
+    await expect.poll(() => page.evaluate((v) => window.__gisTest?.status(v), pnu(6))).toBe("ALL_AGREE");
+    await expect.poll(() => page.evaluate((v) => window.__gisTest?.status(v), pnu(3))).toBe("MIXED");
+    await expect(page.getByTestId("legend-count-ALL_AGREE")).toHaveText(String(before.agree + 1));
+    await expect(page.getByTestId("legend-count-MIXED")).toHaveText(String(before.mixed + 1));
+    await expect(page.getByTestId("legend-count-ALL_UNKNOWN")).toHaveText(String(before.unknown - 2));
+    const green = blend("#16A34A");
+    await expect
+      .poll(async () => {
+        const q = await at(page, 6);
+        return near((await pixels(page, q.x, q.y))[0]!, green);
+      })
+      .toBe(true);
+    const q3 = await at(page, 3);
+    await expect
+      .poll(async () => {
+        const px = await pixels(page, q3.x, q3.y, 6);
+        return px.filter((q) => lum(q) < 130).length > 5 && px.filter((q) => lum(q) > 235).length > 5;
+      })
+      .toBe(true);
+    await ctx.close();
+  });
+
   test("READ_ONLY sees the panel but cannot edit", async ({ browser }) => {
     const ctx = await contextFor(browser, READ_ONLY);
     const page = await mapPage(ctx);
@@ -250,27 +294,39 @@ test.describe("with an imported boundary", () => {
     const table = page.getByRole("table", { name: "필지 목록" });
     await expect(table.getByRole("row")).toHaveCount(10); // header + 9 parcels
     await page.getByRole("checkbox", { name: /연결된 동의 대상 없음/ }).uncheck();
-    await expect(table.getByRole("row")).toHaveCount(8); // two NONE parcels hidden
+    await expect(table.getByRole("row")).toHaveCount(9); // the one NONE parcel hidden
     await ctx.close();
   });
 
   test("zero external network requests while on the map page", async ({ browser }) => {
     const ctx = await contextFor(browser, SUPER);
-    const urls: string[] = [];
-    ctx.on("request", (r) => urls.push(r.url()));
+    // every request is routed: anything that is not the app origin, blob: or data: is RECORDED and
+    // ABORTED, so a leak both fails this test and could not have reached the network
+    const leaked: string[] = [];
+    const seen: string[] = [];
+    const workers: string[] = [];
+    await ctx.route("**/*", async (route) => {
+      const url = route.request().url();
+      seen.push(url);
+      const u = new URL(url);
+      if (["data:", "blob:", "about:"].includes(u.protocol) || u.host === new URL(process.env.E2E_BASE_URL ?? "http://localhost:3000").host) return route.continue();
+      leaked.push(url);
+      return route.abort();
+    });
+    ctx.on("serviceworker", (w) => workers.push(w.url()));
+    ctx.on("page", (pg) => pg.on("worker", (w) => workers.push(w.url())));
     const page = await mapPage(ctx);
+
     const p = await at(page, 2);
     await page.mouse.move(p.x, p.y);
     await page.mouse.click(p.x, p.y);
     await expect(page.getByRole("complementary", { name: "필지 상세" }).getByText(addr(2), { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "확대" }).click();
-    expect(urls.length).toBeGreaterThan(0);
-    const origin = new URL(page.url()).host;
-    const foreign = urls.filter((u) => {
-      const x = new URL(u);
-      return !["data:", "blob:", "about:"].includes(x.protocol) && x.host !== origin;
-    });
-    expect(foreign, `external requests: ${foreign.join(", ")}`).toEqual([]);
+    await expect(page.getByTestId("map-canvas")).toHaveAttribute("data-ready", "true");
+    expect(seen.length).toBeGreaterThan(0);
+    expect(leaked, `external requests: ${leaked.join(", ")}`).toEqual([]);
+    // any worker (MapLibre's is a blob: URL) must also be same-origin/blob:
+    expect(workers.filter((w) => !w.startsWith("blob:") && new URL(w).host !== new URL(page.url()).host)).toEqual([]);
     await ctx.close();
   });
 });

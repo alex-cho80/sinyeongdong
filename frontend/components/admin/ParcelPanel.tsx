@@ -20,7 +20,8 @@ import {
   type ConsentRow,
   type Intent,
 } from "@/lib/consents";
-import { MIXED_SWATCH_CSS, PARTIAL_LABEL, STATUS_COLOR, statusLabel, useParcelDetail, type ParcelDetail, type ParcelStatus, type VoterUnit } from "@/lib/gis";
+import { mapColors } from "@/lib/theme";
+import { MIXED_SWATCH_CSS, isKnownStatus, PARTIAL_LABEL, STATUS_COLOR, gisKeys, statusLabel, useParcelDetail, type ParcelDetail, type ParcelStatus, type VoterUnit } from "@/lib/gis";
 import { useSession } from "@/lib/session";
 
 interface Props {
@@ -59,8 +60,11 @@ function rowOf(u: VoterUnit, d: ParcelDetail): ConsentRow {
 
 const fmtCount = (n: number | null) => (n === null || n === undefined ? "미확인" : String(n));
 
-export function Swatch({ status }: { status: ParcelStatus }) {
-  const style = status === "MIXED" ? { background: MIXED_SWATCH_CSS } : { background: STATUS_COLOR[status] };
+export function Swatch({ status }: { status: string }) {
+  const style =
+    status === "MIXED"
+      ? { background: MIXED_SWATCH_CSS }
+      : { background: isKnownStatus(status) ? STATUS_COLOR[status as Exclude<ParcelStatus, "MIXED">] : mapColors.other };
   return <span aria-hidden="true" style={style} className="inline-block h-3.5 w-3.5 shrink-0 rounded-sm border border-foreground/40" />;
 }
 
@@ -103,6 +107,11 @@ export function ParcelPanel({ pnu, onClose, onStatus }: Props) {
     prevBusy.current = editor.busy;
     if (done.length === 0) return;
     setRefreshing((s) => new Set([...s, ...done]));
+    // a voter unit can sit on several parcels (building on two lots, land here + building there): after
+    // EVERY save settles (success, rollback or 409) re-read all parcels so each recolours from the
+    // server's status, and the status counts with them
+    void qc.invalidateQueries({ queryKey: gisKeys.parcels });
+    void qc.invalidateQueries({ queryKey: gisKeys.status });
     void qc
       .invalidateQueries({ queryKey: ["gis", "parcel"], refetchType: "all" })
       .catch(() => undefined)

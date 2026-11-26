@@ -12,13 +12,14 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import {
   MIXED_PATTERN_ID,
+  PARCEL_STATUSES,
+  type LegendKey,
   STATUS_COLOR,
   boundsOf,
   makeStripePattern,
   statusLabel,
   type BoundaryFeature,
   type ParcelCollection,
-  type ParcelStatus,
 } from "@/lib/gis";
 import { mapColors, palette } from "@/lib/theme";
 
@@ -32,7 +33,7 @@ export interface MapControl {
 interface Props {
   boundary: BoundaryFeature;
   parcels: ParcelCollection;
-  visible: ReadonlySet<ParcelStatus>;
+  visible: ReadonlySet<LegendKey>;
   showBoundary: boolean;
   showParcels: boolean;
   selectedPnu: string | null;
@@ -56,8 +57,12 @@ const get = (k: string) => ["get", k];
 type Expr = unknown[];
 
 /** Layer filters for the set of visible statuses. MIXED is never part of the colour layer. */
-export function layerFilters(visible: ReadonlySet<ParcelStatus>): Record<string, Expr> {
-  const inList: Expr = ["in", get("status"), ["literal", [...visible]]];
+export function layerFilters(visible: ReadonlySet<LegendKey>): Record<string, Expr> {
+  const known = [...visible].filter((v) => v !== "OTHER");
+  // statuses outside the closed set stay visible (neutral grey) unless "OTHER" is switched off
+  const inList: Expr = visible.has("OTHER")
+    ? ["any", ["in", get("status"), ["literal", known]], ["!", ["in", get("status"), ["literal", [...PARCEL_STATUSES]]]]]
+    : ["in", get("status"), ["literal", known]];
   const never: Expr = ["==", 1, 0];
   return {
     "parcel-fill": ["all", inList, ["!=", get("status"), "MIXED"]],
@@ -72,7 +77,7 @@ const statusColorExpr = (): Expr => [
   "match",
   get("status"),
   ...Object.entries(STATUS_COLOR).flat(),
-  palette.mutedSurface, // unknown value: neutral, never a consent colour
+  mapColors.other, // unknown value: neutral grey, never a consent colour
 ];
 
 const reducedMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;

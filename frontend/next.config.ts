@@ -21,7 +21,6 @@ const csp = [
   "font-src 'self' data:",
   // MapLibre runs its tile/geojson workers from a blob: URL; still no remote origin anywhere
   "worker-src 'self' blob:",
-  "child-src 'self' blob:",
   `connect-src 'self'${isDev ? " ws: wss:" : ""}`,
   "object-src 'none'",
   "base-uri 'self'",

@@ -3,13 +3,13 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useId, useState } from "react";
 import { Swatch } from "@/components/admin/ParcelPanel";
-import { PARCEL_STATUSES, PARTIAL_LABEL, STATUS_LABEL, type ParcelStatus, type StatusCounts } from "@/lib/gis";
+import { PARCEL_STATUSES, PARTIAL_LABEL, STATUS_LABEL, type LegendKey, type StatusCounts } from "@/lib/gis";
 import { palette } from "@/lib/theme";
 
 interface Props {
   counts: StatusCounts;
-  visible: ReadonlySet<ParcelStatus>;
-  onToggle: (s: ParcelStatus) => void;
+  visible: ReadonlySet<LegendKey>;
+  onToggle: (s: LegendKey) => void;
 }
 
 /**
@@ -54,6 +54,18 @@ export function MapLegend({ counts, visible, onToggle }: Props) {
               </label>
             </li>
           ))}
+          {counts.other > 0 && (
+            <li>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input type="checkbox" checked={visible.has("OTHER")} onChange={() => onToggle("OTHER")} className="h-4 w-4 shrink-0 accent-primary" />
+                <Swatch status="OTHER" />
+                <span>알 수 없음</span>
+                <span data-testid="legend-count-OTHER" className="ml-auto tabular-nums text-muted-foreground">
+                  {counts.other}
+                </span>
+              </label>
+            </li>
+          )}
           <li className="flex items-center gap-2">
             <span className="inline-block h-4 w-4 shrink-0" aria-hidden="true" />
             <span

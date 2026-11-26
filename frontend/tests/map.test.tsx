@@ -354,10 +354,12 @@ describe("layers", () => {
     setup();
     const { user } = await renderMap();
     const m = await mapReady();
-    expect(JSON.stringify(m.filters["parcel-fill"])).toContain("ALL_DISAGREE");
+    // the statuses currently shown: the literal list inside the first "in" of the colour layer's filter
+    const shown = () => JSON.stringify((m.filters["parcel-fill"] as any)[1][1]);
+    expect(shown()).toContain("ALL_DISAGREE");
     await user.click(screen.getByRole("checkbox", { name: /전체 비동의/ }));
-    await waitFor(() => expect(JSON.stringify(m.filters["parcel-fill"])).not.toContain("ALL_DISAGREE"));
-    expect(JSON.stringify(m.filters["parcel-fill"])).toContain("ALL_AGREE");
+    await waitFor(() => expect(shown()).not.toContain("ALL_DISAGREE"));
+    expect(shown()).toContain("ALL_AGREE");
     // hiding MIXED updates the stripe layer, not the colour layer
     await user.click(screen.getByRole("checkbox", { name: /혼합 상태/ }));
     await waitFor(() => expect(JSON.stringify(m.filters["parcel-mixed"])).not.toContain('"MIXED"]'));
@@ -466,9 +468,17 @@ describe("panel", () => {
 
   it("intent change sends PUT with the unit's version and updates the map feature status (MIXED when units differ)", async () => {
     let units = twoUnits();
+    let saved = false;
     const s = setup({
+      // like the server: once B disagrees the parcel is MIXED
+      parcels: () => {
+        const fc = PARCELS();
+        if (saved) fc.features[1]!.properties.status = "MIXED";
+        return json(fc);
+      },
       detail: (pnu) => json(detailOf(units, units.every((u) => u.intent === units[0]!.intent) ? `ALL_${units[0]!.intent}` : "MIXED", pnu)),
       put: (id, body) => {
+        saved = true;
         units = units.map((u) => (u.voter_id === id ? { ...u, intent: String(body.intent), version: u.version + 1, document_verified: false } : u));
         const u = units.find((x) => x.voter_id === id)!;
         return json({ row: { ...u, jibun: null, active: true }, summary: null });
@@ -624,5 +634,92 @@ describe("fallback and robustness", () => {
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent("서울 종로구 신영동 3-1");
     expect(tip).toHaveTextContent("혼합 상태");
+  });
+});
+
+describe("review fixes", () => {
+  const units = () => [
+    unit({ voter_id: "voter-aaaaaaaa-1", owners: ["소유자 A"], intent: "AGREE", version: 3 }),
+  ];
+
+  it("a save refetches ALL parcels (a building on two parcels recolours the other one too)", async () => {
+    let saved = false;
+    const s = setup({
+      // P1 shares the edited voter unit (building on P1 and P2): after the save it becomes MIXED
+      parcels: () => {
+        const fc = PARCELS();
+        if (saved) fc.features[0]!.properties.status = "MIXED";
+        return json(fc);
+      },
+      detail: (pnu) => json(detailOf(units(), "ALL_AGREE", pnu)),
+      put: (id) => {
+        saved = true;
+        return json({ row: { ...units()[0]!, intent: "DISAGREE", version: 4, jibun: null, active: true }, summary: null });
+      },
+    });
+    const { user } = await renderMap();
+    const m = await mapReady();
+    gl.state.rendered = [{ properties: { pnu: P2 } }];
+    act(() => m.fire("click", { point: { x: 1, y: 1 } }));
+    await user.click(await screen.findByRole("combobox", { name: "소유자 A 동의 상태" }));
+    await user.click(await screen.findByRole("option", { name: "비동의" }));
+    await waitFor(() => expect(s.putCalls()).toHaveLength(1));
+    await waitFor(() => expect(s.calls.filter((c) => c.url.startsWith("/api/admin/gis/parcels.geojson"))).toHaveLength(2));
+    await waitFor(() => {
+      const last = m.setDataCalls.filter((c) => c.id === "parcels").at(-1);
+      expect(last?.data.features.find((f) => f.properties.pnu === P1)?.properties.status).toBe("MIXED");
+    });
+    expect(s.calls.filter((c) => c.url === "/api/admin/gis/status").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("a failed save (409) also refetches parcels.geojson", async () => {
+    const s = setup({
+      detail: (pnu) => json(detailOf(units(), "ALL_AGREE", pnu)),
+      put: () => json({ detail: "stale_version", current_version: 9 }, 409),
+    });
+    const { user } = await renderMap();
+    const m = await mapReady();
+    gl.state.rendered = [{ properties: { pnu: P2 } }];
+    act(() => m.fire("click", { point: { x: 1, y: 1 } }));
+    await user.click(await screen.findByRole("combobox", { name: "소유자 A 동의 상태" }));
+    await user.click(await screen.findByRole("option", { name: "미확인" }));
+    await waitFor(() => expect(s.calls.filter((c) => c.url.startsWith("/api/admin/gis/parcels.geojson"))).toHaveLength(2));
+  });
+
+  it("an unknown status is neutral grey, listed as 알 수 없음, with a legend entry only when present", async () => {
+    const weird = PARCELS();
+    weird.features[2]!.properties.status = "ALL_WEIRD";
+    setup({ parcels: () => json(weird) });
+    const { user } = await renderMap();
+    const m = await mapReady();
+    const legend = screen.getByRole("region", { name: "범례" });
+    expect(within(legend).getByText("알 수 없음")).toBeInTheDocument();
+    expect(screen.getByTestId("legend-count-OTHER")).toHaveTextContent("1");
+    expect(within(legend).getAllByRole("listitem")).toHaveLength(9);
+    // not hidden by the filter: the "unknown" branch is part of the expression
+    expect(JSON.stringify(m.filters["parcel-fill"])).toContain('"!"');
+    // grey fallback, never a consent colour
+    const fallback = (layer(m, "parcel-fill").paint["fill-color"] as unknown[]).at(-1);
+    for (const c of Object.values(consentColors)) expect(fallback).not.toBe(c.solid);
+    await user.click(screen.getByRole("button", { name: "목록으로 보기" }));
+    const table = await screen.findByRole("table", { name: "필지 목록" });
+    expect(within(table).getByText("알 수 없음")).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: /알 수 없음/ }));
+    await waitFor(() => expect(JSON.stringify(m.filters["parcel-fill"])).not.toContain('"!"'));
+    expect(within(table).queryByText("알 수 없음")).toBeNull();
+  });
+
+  it("no 알 수 없음 legend entry when every status is known", async () => {
+    setup();
+    await renderMap();
+    await mapReady();
+    expect(screen.queryByTestId("legend-count-OTHER")).toBeNull();
+  });
+
+  it("several districts (422 district_id_required) gets a clear Korean message", async () => {
+    setup({ status: () => json({ detail: { code: "district_id_required" } }, 422) });
+    await renderMap();
+    expect(await screen.findByText("구역이 여러 개 등록되어 있어 지도를 표시할 수 없습니다. 하나의 구역만 사용하세요.")).toBeInTheDocument();
+    expect(gl.state.instances).toHaveLength(0);
   });
 });
