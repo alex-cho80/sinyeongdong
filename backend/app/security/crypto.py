@@ -31,6 +31,11 @@ def decrypt(token: str) -> str:
     return _connection_fernet().decrypt(token.encode()).decode()
 
 
+def mask(plain: str) -> str:
+    """Display form of a secret: ``****`` + last 4 chars; ``****`` alone if shorter than 8."""
+    return "****" + plain[-4:] if len(plain) >= 8 else "****"
+
+
 def _mfa_fernet() -> Fernet:
     secret = get_settings().app_secret_key
     if not secret:

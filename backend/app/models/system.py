@@ -118,3 +118,5 @@ class ApiSyncLog(IdTimestampMixin, Base):
         Integer, default=0, server_default="0", nullable=False
     )
     error: Mapped[str | None] = mapped_column(Text)
+    # Change summary (counts + capped samples); never contains secrets.
+    diff = mapped_column(JSONB, nullable=True)

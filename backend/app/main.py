@@ -4,7 +4,15 @@ from fastapi import Depends, FastAPI
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api import admin_assets, admin_consents, admin_people, auth, public, super_users
+from app.api import (
+    admin_assets,
+    admin_connections,
+    admin_consents,
+    admin_people,
+    auth,
+    public,
+    super_users,
+)
 from app.config import get_settings
 from app.db import get_session
 from app.errors import register_error_handlers
@@ -21,6 +29,7 @@ register_error_handlers(app)
 app.include_router(auth.router)
 app.include_router(super_users.router)
 app.include_router(admin_assets.router)
+app.include_router(admin_connections.router)
 app.include_router(admin_people.router)
 app.include_router(admin_consents.router)
 app.include_router(public.router)

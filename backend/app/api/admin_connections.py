@@ -1,0 +1,272 @@
+"""API connection settings. The API key is write-only: it is encrypted at rest and never
+returned (only ``key_masked`` / ``has_key``), audited, logged or placed in error text."""
+
+import logging
+import time
+import uuid
+from datetime import UTC, datetime
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.audit import write_audit
+from app.db import get_session
+from app.integrations import net
+from app.integrations.base import (
+    ConnectionConfig,
+    NoAdapterError,
+    PublicDataAdapter,
+    TestResult,
+    UnsafeEndpointError,
+)
+from app.integrations.redact import describe_error, scrub
+from app.integrations.registry import get_adapter
+from app.integrations.runner import SyncInProgressError, run_sync, sync_guard
+from app.models import ApiConnection, ApiSyncLog, ServiceKind, User
+from app.schemas.connections import (
+    ConnectionCreate,
+    ConnectionOut,
+    ConnectionUpdate,
+    EnabledBody,
+    SyncLogOut,
+    TestResultOut,
+)
+from app.security.crypto import decrypt, encrypt, mask
+from app.security.rbac import Role, require_role
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/admin/connections", tags=["admin-connections"])
+
+READ = require_role(
+    Role.ADMIN, Role.DATA_ENTRY, Role.CONSENT_REVIEWER, Role.READ_ONLY, Role.SUPER_ADMIN
+)
+SUPER = require_role(Role.SUPER_ADMIN)
+OPERATE = require_role(Role.ADMIN, Role.SUPER_ADMIN)
+
+TEST_TIMEOUT_S = 10
+DEFAULT_MOCK_ENDPOINT = "mock://local"
+
+
+def _err(status: int, code: str) -> HTTPException:
+    return HTTPException(status_code=status, detail=code)
+
+
+def _get(db: Session, connection_id: uuid.UUID) -> ApiConnection:
+    conn = db.get(ApiConnection, connection_id)
+    if conn is None:
+        raise _err(404, "connection_not_found")
+    return conn
+
+
+def _plain_key(conn: ApiConnection) -> str:
+    if not conn.key_encrypted:
+        return ""
+    try:
+        return decrypt(conn.key_encrypted)
+    except Exception:  # wrong/rotated encryption key: never surface details
+        raise _err(422, "stored_key_unreadable") from None
+
+
+def _out(conn: ApiConnection) -> ConnectionOut:
+    masked = None
+    if conn.key_encrypted:
+        try:
+            masked = mask(decrypt(conn.key_encrypted))
+        except Exception:
+            masked = "****"
+    return ConnectionOut(
+        id=conn.id, service_kind=conn.service_kind.value, provider=conn.provider,
+        service_name=conn.service_name, dataset_ref=conn.dataset_ref, endpoint=conn.endpoint,
+        key_masked=masked, has_key=bool(conn.key_encrypted), status=conn.status,
+        last_test_at=conn.last_test_at, last_test_ok=conn.last_test_ok,
+        last_test_message=conn.last_test_message, enabled=conn.enabled,
+        created_at=conn.created_at, updated_at=conn.updated_at,
+    )
+
+
+def _check_endpoint(kind: ServiceKind, endpoint: str | None) -> str:
+    """Static validation (no DNS). Returns the endpoint to store."""
+    if kind == ServiceKind.MOCK:
+        if endpoint in (None, ""):
+            return DEFAULT_MOCK_ENDPOINT
+        if not endpoint.startswith("mock://") or any(c in endpoint for c in "?#@ "):
+            raise _err(422, "invalid_endpoint")
+        return endpoint
+    if not endpoint:
+        raise _err(422, "invalid_endpoint")
+    try:
+        net.check_url_syntax(endpoint)
+    except UnsafeEndpointError:
+        raise _err(422, "invalid_endpoint") from None
+    parts = urlsplit(endpoint)
+    if parts.query or parts.fragment:
+        # keys belong in api_key, never in the URL (it is returned in responses)
+        raise _err(422, "invalid_endpoint")
+    return endpoint
+
+
+def _adapter(conn: ApiConnection) -> PublicDataAdapter:
+    try:
+        return get_adapter(conn.service_kind, conn.provider)
+    except NoAdapterError:
+        raise _err(422, "no_adapter_for_service_kind") from None
+
+
+def _check_outbound(conn: ApiConnection) -> None:
+    if conn.service_kind == ServiceKind.MOCK:
+        return
+    try:
+        net.validate_outbound_url(conn.endpoint or "")
+    except UnsafeEndpointError:
+        raise _err(422, "unsafe_endpoint") from None
+
+
+# ---- reads ---------------------------------------------------------------------
+@router.get("", response_model=list[ConnectionOut])
+def list_connections(_: User = Depends(READ), db: Session = Depends(get_session)):
+    rows = db.scalars(select(ApiConnection).order_by(ApiConnection.created_at, ApiConnection.id))
+    return [_out(c) for c in rows]
+
+
+@router.get("/{connection_id}/logs", response_model=list[SyncLogOut])
+def list_logs(
+    connection_id: uuid.UUID, _: User = Depends(READ), db: Session = Depends(get_session)
+):
+    _get(db, connection_id)
+    return db.scalars(
+        select(ApiSyncLog)
+        .where(ApiSyncLog.connection_id == connection_id)
+        .order_by(ApiSyncLog.started_at.desc(), ApiSyncLog.id)
+        .limit(50)
+    ).all()
+
+
+# ---- writes (SUPER_ADMIN) ------------------------------------------------------------
+@router.post("", response_model=ConnectionOut, status_code=201)
+def create_connection(
+    body: ConnectionCreate, actor: User = Depends(SUPER), db: Session = Depends(get_session)
+):
+    endpoint = _check_endpoint(body.service_kind, body.endpoint)
+    if body.service_kind != ServiceKind.MOCK and body.api_key is None:
+        raise _err(422, "api_key_required")
+    conn = ApiConnection(
+        service_kind=body.service_kind, provider=body.provider,
+        service_name=body.service_name, dataset_ref=body.dataset_ref, endpoint=endpoint,
+        key_encrypted=encrypt(body.api_key.get_secret_value()) if body.api_key else None,
+        enabled=body.enabled,
+    )
+    db.add(conn)
+    db.flush()
+    write_audit(
+        db, actor.id, "connection.create", f"connection:{conn.id}",
+        {"service_kind": conn.service_kind.value, "has_key": conn.key_encrypted is not None},
+    )
+    db.commit()
+    return _out(conn)
+
+
+@router.put("/{connection_id}", response_model=ConnectionOut)
+def update_connection(
+    connection_id: uuid.UUID,
+    body: ConnectionUpdate,
+    actor: User = Depends(SUPER),
+    db: Session = Depends(get_session),
+):
+    conn = _get(db, connection_id)
+    changes = body.model_dump(exclude_unset=True, exclude={"api_key"})
+    kind = changes.get("service_kind") or conn.service_kind
+    endpoint = changes.get("endpoint", conn.endpoint)
+    if "endpoint" in changes or "service_kind" in changes:
+        endpoint = _check_endpoint(kind, endpoint)
+        changes["endpoint"] = endpoint
+    key_changed = body.api_key is not None
+    if kind != ServiceKind.MOCK and not key_changed and not conn.key_encrypted:
+        raise _err(422, "api_key_required")
+    for k, v in changes.items():
+        if k == "service_name" and v is None:
+            continue
+        setattr(conn, k, v)
+    if key_changed:
+        conn.key_encrypted = encrypt(body.api_key.get_secret_value())
+    security_relevant = key_changed or "endpoint" in changes or "service_kind" in changes
+    if security_relevant:
+        conn.status = "UNTESTED"
+        conn.last_test_at = conn.last_test_ok = conn.last_test_message = None
+    db.flush()
+    write_audit(
+        db, actor.id, "connection.update", f"connection:{conn.id}",
+        {"fields": sorted(changes), "key_changed": key_changed},
+    )
+    db.commit()
+    return _out(conn)
+
+
+# ---- operate (ADMIN+) ------------------------------------------------------------------
+@router.patch("/{connection_id}/enabled", response_model=ConnectionOut)
+def set_enabled(
+    connection_id: uuid.UUID,
+    body: EnabledBody,
+    actor: User = Depends(OPERATE),
+    db: Session = Depends(get_session),
+):
+    conn = _get(db, connection_id)
+    conn.enabled = body.enabled
+    db.flush()
+    write_audit(
+        db, actor.id, "connection.enabled", f"connection:{conn.id}", {"enabled": body.enabled}
+    )
+    db.commit()
+    return _out(conn)
+
+
+@router.post("/{connection_id}/test", response_model=TestResultOut)
+def test_connection(
+    connection_id: uuid.UUID, actor: User = Depends(OPERATE), db: Session = Depends(get_session)
+):
+    conn = _get(db, connection_id)
+    adapter = _adapter(conn)
+    _check_outbound(conn)
+    key = _plain_key(conn)
+    cfg = ConnectionConfig(
+        provider=conn.provider or "", endpoint=conn.endpoint or "", api_key=key,
+        params={"timeout_s": TEST_TIMEOUT_S, "dataset_ref": conn.dataset_ref},
+    )
+    t0 = time.monotonic()
+    try:
+        result = adapter.test_connection(cfg)
+    except Exception as e:  # noqa: BLE001
+        result = TestResult(False, describe_error(e, [key]), int((time.monotonic() - t0) * 1000))
+    message = scrub(result.message, [key])[:500]
+    conn.last_test_at = datetime.now(UTC)
+    conn.last_test_ok = result.ok
+    conn.last_test_message = message
+    conn.status = "OK" if result.ok else "FAILED"
+    db.flush()
+    write_audit(db, actor.id, "connection.test", f"connection:{conn.id}", {"ok": result.ok})
+    db.commit()
+    return TestResultOut(ok=result.ok, message=message, latency_ms=result.latency_ms)
+
+
+@router.post("/{connection_id}/sync", response_model=SyncLogOut)
+def sync_connection(
+    connection_id: uuid.UUID, actor: User = Depends(OPERATE), db: Session = Depends(get_session)
+):
+    conn = _get(db, connection_id)
+    if not conn.enabled:
+        raise _err(409, "connection_disabled")
+    adapter = _adapter(conn)
+    _check_outbound(conn)
+    try:
+        with sync_guard(db, conn.id):
+            log = run_sync(db, conn.id, adapter)
+    except SyncInProgressError:
+        raise _err(409, "sync_in_progress") from None
+    write_audit(
+        db, actor.id, "connection.sync", f"connection:{conn.id}",
+        {"ok": log.ok, "fetched": log.fetched, "log_id": str(log.id)},
+    )
+    db.commit()
+    return log
