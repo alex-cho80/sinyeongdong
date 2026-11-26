@@ -312,6 +312,8 @@ def put_policy(
     """Every PUT creates a new immutable version; only SUPER_ADMIN may approve."""
     if body.approved and actor.role != Role.SUPER_ADMIN.value:
         raise HTTPException(status_code=403, detail="forbidden")
+    if body.approved and body.area_requirement_applies:
+        raise HTTPException(status_code=422, detail=svc.AREA_RULE_NOT_IMPLEMENTED)
     try:
         svc.acquire_lock(db)  # serialise version allocation
         version = (db.scalar(select(func.max(ConsentPolicy.version))) or 0) + 1
@@ -363,6 +365,8 @@ def approve_policy(
             raise HTTPException(status_code=409, detail="policy already approved")
         if p.target_fraction is None:
             raise HTTPException(status_code=422, detail="an approved policy requires target_ratio")
+        if p.area_requirement_applies:  # the area rule is a Phase-2 gap (spec 7)
+            raise HTTPException(status_code=422, detail=svc.AREA_RULE_NOT_IMPLEMENTED)
         newer = svc.latest_approved_policy_row(db)
         if newer is not None and newer.version > p.version:
             raise HTTPException(status_code=409, detail="newer policy already approved")

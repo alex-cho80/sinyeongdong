@@ -23,7 +23,6 @@ from app.models import (
     ApiSyncLog,
     Building,
     BuildingParcel,
-    CalculationSnapshot,
     DistrictBoundary,
     HousingType,
     Parcel,
@@ -33,6 +32,8 @@ from app.models import (
 )
 from app.security.crypto import decrypt
 from app.security.rbac import Role, require_role
+from app.services import data_checks
+from app.services.consent_service import latest_snapshot
 
 router = APIRouter(prefix="/api/admin", tags=["admin-dashboard"])
 
@@ -107,11 +108,8 @@ def _by_source(db: Session, model) -> dict[str, int]:
 
 
 def _latest_snapshot(db: Session) -> dict | None:
-    snap = db.scalars(
-        select(CalculationSnapshot)
-        .order_by(CalculationSnapshot.created_at.desc(), CalculationSnapshot.id)
-        .limit(1)
-    ).first()
+    # one definition of "latest" (same tie-break as the consent screen and the public page)
+    snap = latest_snapshot(db)
     if snap is None:
         return None
     r = snap.result or {}
@@ -127,6 +125,8 @@ def _latest_snapshot(db: Session) -> dict | None:
         "target_reached": r.get("target_reached"),
         "counts_by_intent": r.get("counts_by_intent"),
         "unverified_asset_count": ds.get("unverified_asset_count"),
+        "blockers": r.get("blockers"),
+        "reasons": r.get("reasons"),
     }
 
 
@@ -151,4 +151,6 @@ def dashboard(_: User = Depends(READ), db: Session = Depends(get_session)) -> di
         "unmatched_parcels": int(unmatched),
         "boundary": "AVAILABLE" if has_boundary else "UNAVAILABLE",
         "latest_snapshot": _latest_snapshot(db),
+        # spec 7 items 2-3; null = unknown (some value missing), never 0
+        "area": data_checks.area_metrics(db),
     }

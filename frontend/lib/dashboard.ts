@@ -19,7 +19,28 @@ export interface DashSnapshot {
   target_reached: boolean | null;
   counts_by_intent: Record<string, number> | null;
   unverified_asset_count: number | null;
+  /** data-level reasons that keep the result 잠정 (absent on old snapshots) */
+  blockers?: string[] | null;
 }
+
+/** 면적 지표 (spec 7 items 2-3): null = unknown because `*_missing` rows lack the value. */
+export interface AreaMetrics {
+  official_list: boolean;
+  parcels: number;
+  land_area_m2: string | null;
+  land_area_missing: number;
+  listed_parcels: number;
+  included_area_m2: string | null;
+  included_area_missing: number;
+  /** Phase-2 gap: always null */
+  area_consent_rate: number | null;
+}
+
+export const BLOCKER_LABELS: Record<string, string> = {
+  OFFICIAL_LIST_MISSING: "정비구역 편입 필지 목록이 없어 저장된 모든 자료로 잠정 집계 중입니다.",
+  MOCK_DATA_PRESENT: "산정 대상에 시험(MOCK) 데이터가 섞여 있어 공식 동의율을 산정하지 않습니다.",
+  AREA_RULE_NOT_IMPLEMENTED: "승인된 정책이 면적 요건을 요구하지만 면적 기준 판정은 아직 구현되지 않아 잠정입니다.",
+};
 
 export interface Dashboard {
   connections: DashConnection[];
@@ -29,6 +50,7 @@ export interface Dashboard {
   unmatched_parcels: number;
   boundary: "AVAILABLE" | "UNAVAILABLE";
   latest_snapshot: DashSnapshot | null;
+  area?: AreaMetrics;
 }
 
 export const DASHBOARD_KEY = ["admin", "dashboard"] as const;

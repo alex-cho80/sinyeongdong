@@ -6,7 +6,7 @@ import { StatusBadge, type BadgeKind } from "@/components/admin/StatusBadge";
 import { RateBar } from "@/components/public/RateBar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { KIND_LABELS, describeProviderError, scrubText } from "@/lib/connections";
-import { SOURCE_LABELS, useDashboard, type DashConnection, type DashSnapshot } from "@/lib/dashboard";
+import { BLOCKER_LABELS, SOURCE_LABELS, useDashboard, type AreaMetrics, type DashConnection, type DashSnapshot } from "@/lib/dashboard";
 import { errorMessage } from "@/lib/errors";
 import { formatDate, formatDateTime, formatNumber, usePublicSummary, type OfficialStatus } from "@/lib/public";
 
@@ -64,7 +64,60 @@ function Snapshot({ snap }: { snap: DashSnapshot }) {
           </div>
         )}
       </dl>
+      {snap.blockers && snap.blockers.length > 0 && (
+        <ul data-testid="snapshot-blockers" aria-label="잠정 사유" className="space-y-1 text-sm">
+          {snap.blockers.map((b) => (
+            <li key={b} className="flex gap-2 text-consent-pending-text">
+              <TriangleAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{BLOCKER_LABELS[b] ?? b}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
+  );
+}
+
+/** "1234.50" m² or "—" + "n건 미확인" (a partial sum is never shown as the total). */
+function AreaValue({ value, missing }: { value: string | null; missing: number }) {
+  if (value === null) {
+    return (
+      <>
+        <span role="img" aria-label="확인되지 않음">
+          —
+        </span>
+        {missing > 0 && <span className="ml-2 text-sm font-normal text-muted-foreground">{formatNumber(missing)}건 미확인</span>}
+      </>
+    );
+  }
+  return <>{Number(value).toLocaleString("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ㎡</>;
+}
+
+function AreaSection({ area }: { area: AreaMetrics }) {
+  return (
+    <section aria-labelledby="dash-area" data-testid="area-metrics" className="space-y-2">
+      <h2 id="dash-area" className="text-lg font-semibold">
+        면적 지표
+      </h2>
+      <dl className="grid gap-3 md:grid-cols-3">
+        <div className="rounded-lg border border-border bg-surface p-4 shadow-sm">
+          <dt className="text-sm font-medium text-muted-foreground">전체 토지면적 (산정 대상 필지)</dt>
+          <dd className="mt-1 text-xl font-bold tabular-nums">
+            <AreaValue value={area.land_area_m2} missing={area.land_area_missing} />
+          </dd>
+        </div>
+        <div className="rounded-lg border border-border bg-surface p-4 shadow-sm">
+          <dt className="text-sm font-medium text-muted-foreground">정비구역 편입 면적</dt>
+          <dd className="mt-1 text-xl font-bold tabular-nums">
+            {area.official_list ? <AreaValue value={area.included_area_m2} missing={area.included_area_missing} /> : "편입 필지 목록 없음"}
+          </dd>
+        </div>
+        <div className="rounded-lg border border-border bg-surface p-4 shadow-sm">
+          <dt className="text-sm font-medium text-muted-foreground">면적 기준 동의율</dt>
+          <dd className="mt-1 text-sm">2단계 구현 예정 — 지금은 산정하지 않습니다.</dd>
+        </div>
+      </dl>
+    </section>
   );
 }
 
@@ -200,6 +253,8 @@ export function DashboardView() {
             </h2>
             {d.latest_snapshot ? <Snapshot snap={d.latest_snapshot} /> : <p className="text-sm text-muted-foreground">아직 산정된 결과가 없습니다.</p>}
           </section>
+
+          {d.area && <AreaSection area={d.area} />}
 
           <PublicPreview />
         </>

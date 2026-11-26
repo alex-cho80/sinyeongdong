@@ -11,7 +11,10 @@ A building that has units is judged by its units only, so it is never counted
 twice. Any non-zero total keeps the official rate 잠정.
 
 Data blockers (``blocker_codes``) keep it 잠정 as well, independently of counts:
-OFFICIAL_LIST_MISSING (no DistrictParcel row yet: everything stored is in scope).
+OFFICIAL_LIST_MISSING (no DistrictParcel row yet: everything stored is in scope) and
+MOCK_DATA_PRESENT (any IN-SCOPE parcel / building / unit / owner / ownership has source
+MOCK: test data never feeds an official result). AREA_RULE_NOT_IMPLEMENTED is added by
+``consent_service`` from the policy.
 
 Nothing here selects owner contact.
 """
@@ -21,7 +24,9 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from sqlalchemy import String, case, cast, exists, func, literal, select
+from decimal import Decimal
+
+from sqlalchemy import String, case, cast, exists, func, literal, select, union_all
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -112,13 +117,77 @@ def unverified_breakdown(db: Session, s: ScopeSql | None = None) -> dict[str, in
     }
 
 
+MOCK_DATA_PRESENT = "MOCK_DATA_PRESENT"
+
+
+def _mock_rows(s: ScopeSql):
+    """(kind, id, label) of every in-scope MOCK row (assets, owners, ownerships)."""
+    mock = Source.MOCK
+    return union_all(
+        select(literal("PARCEL").label("kind"), cast(Parcel.id, String).label("id"),
+               Parcel.pnu.label("label")).where(Parcel.source == mock, s.parcel()),
+        select(literal("BUILDING"), cast(Building.id, String), Building.register_id)
+        .where(Building.source == mock, s.building()),
+        select(literal("UNIT"), cast(BuildingUnit.id, String),
+               func.concat_ws(" ", BuildingUnit.dong, BuildingUnit.ho))
+        .where(BuildingUnit.source == mock, s.unit()),
+        select(literal("OWNER"), cast(Owner.id, String), Owner.display_name)
+        .where(Owner.source == mock, s.owner()),
+        select(literal("OWNERSHIP"), cast(Ownership.id, String), cast(Ownership.asset_type, String))
+        .where(Ownership.source == mock, s.ownership()),
+    )
+
+
+def has_mock_in_scope(db: Session, s: ScopeSql | None = None) -> bool:
+    s = s or scope_sql(db)
+    return bool(db.scalar(select(exists(_mock_rows(s).subquery().select()))))
+
+
 def blocker_codes(db: Session, s: ScopeSql | None = None) -> list[str]:
     """Data-level reasons that force the result provisional (never a count)."""
     s = s or scope_sql(db)
     out: list[str] = []
     if not s.official_list:
         out.append(OFFICIAL_LIST_MISSING)
+    if has_mock_in_scope(db, s):
+        out.append(MOCK_DATA_PRESENT)
     return out
+
+
+def _sum_or_none(db: Session, col, model, *where) -> tuple[Decimal | None, int, int]:
+    """(sum, rows missing the value, rows) — the sum is None when ANY row lacks it or
+    there is no row: a partial sum is never reported as the total."""
+    stmt = select(func.sum(col), func.count().filter(col.is_(None)), func.count()).select_from(model)
+    for w in where:
+        stmt = stmt.where(w)
+    total, missing, n = db.execute(stmt).one()
+    missing, n = int(missing or 0), int(n or 0)
+    if n == 0 or missing:
+        return None, missing, n
+    return Decimal(total).quantize(Decimal("0.01")), missing, n
+
+
+def area_metrics(db: Session, s: ScopeSql | None = None) -> dict:
+    """Spec 7 items 2-3: 전체 토지면적 (in-scope Parcel.area_m2) and 정비구역 편입 면적
+    (DistrictParcel.included_area_m2). The area-based consent rate is a documented Phase-2
+    gap: ``area_consent_rate`` is always None (never shown as 0)."""
+    s = s or scope_sql(db)
+    land, land_missing, parcels = _sum_or_none(db, Parcel.area_m2, Parcel, s.parcel())
+    if s.official_list:
+        inc, inc_missing, listed = _sum_or_none(
+            db, DistrictParcel.included_area_m2, DistrictParcel)
+    else:
+        inc, inc_missing, listed = None, 0, 0
+    return {
+        "official_list": s.official_list,
+        "parcels": parcels,
+        "land_area_m2": None if land is None else str(land),
+        "land_area_missing": land_missing,
+        "listed_parcels": listed,
+        "included_area_m2": None if inc is None else str(inc),
+        "included_area_missing": inc_missing,
+        "area_consent_rate": None,
+    }
 
 
 def ownerships_outside_scope_count(db: Session, s: ScopeSql | None = None) -> int | None:
@@ -340,11 +409,23 @@ _not_fetched = (
     & (Parcel.jimok.is_(None) | Parcel.area_m2.is_(None))
 )
 
+def _q_mock(db):
+    return _mock_rows(scope_sql(db)).subquery().select().order_by("kind", "label", "id")
+
+
+def _r_mock(_db, rows) -> list[dict]:
+    return [{"kind": k, "id": i, "label": label} for k, i, label in rows]
+
+
 CHECKS: dict[str, Check] = {c.key: c for c in (
     Check("official_list_missing", "편입 필지 목록 없음", "blocker",
           "정비구역 편입 필지 목록(공식 목록)이 없습니다. 목록이 없으면 저장된 모든 자료로 "
           "잠정 집계만 하며 공식 동의율은 산정하지 않습니다.",
           _q_list_missing, _r_list_missing),
+    Check("mock_data_present", "시험(MOCK) 데이터 포함", "blocker",
+          "산정 대상에 시험용(MOCK) 데이터가 섞여 있습니다. 시험 데이터가 있으면 공식 동의율을 "
+          "산정하지 않습니다. 실제 자료로 바꾸거나 지우세요.",
+          _q_mock, _r_mock),
     Check("unverified_ownerships", "소유권 미확인(검증 안 됨)", "blocker",
           "검증되지 않은 소유 정보입니다. 등기·대장으로 확인한 뒤 '검증됨'으로 바꾸세요.",
           _q_unverified, _r_unverified),

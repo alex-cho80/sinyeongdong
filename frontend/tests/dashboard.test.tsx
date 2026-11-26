@@ -101,6 +101,28 @@ describe("DashboardView", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("시험 데이터");
   });
 
+  it("I4: area metrics show — and the missing count when unknown; the area rate is never computed", async () => {
+    setup({
+      ...DASH,
+      area: { official_list: true, parcels: 3, land_area_m2: null, land_area_missing: 2, listed_parcels: 3, included_area_m2: "150.75", included_area_missing: 0, area_consent_rate: null },
+    });
+    const box = await screen.findByTestId("area-metrics");
+    expect(box).toHaveTextContent("전체 토지면적");
+    expect(box).toHaveTextContent("—");
+    expect(box).toHaveTextContent("2건 미확인");
+    expect(box).toHaveTextContent("150.75 ㎡");
+    expect(box).toHaveTextContent("2단계 구현 예정");
+    expect(box).not.toHaveTextContent(/\b0(\.0+)?\s*㎡/);
+  });
+
+  it("C1/I4/I5: snapshot blockers are explained in Korean", async () => {
+    setup({ ...DASH, latest_snapshot: { ...SNAP, blockers: ["OFFICIAL_LIST_MISSING", "MOCK_DATA_PRESENT", "AREA_RULE_NOT_IMPLEMENTED"] } });
+    const list = await screen.findByTestId("snapshot-blockers");
+    expect(list).toHaveTextContent("편입 필지 목록이 없어");
+    expect(list).toHaveTextContent("시험(MOCK) 데이터");
+    expect(list).toHaveTextContent("면적 기준 판정은 아직 구현되지 않아");
+  });
+
   it("no MOCK rows: no emphasis", async () => {
     setup(DASH);
     await screen.findByTestId("source-counts");

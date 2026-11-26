@@ -177,6 +177,7 @@ const DETAIL: Record<string, string> = {
   "policy already approved": "이미 승인된 정책입니다.",
   "newer policy already approved": "더 최신 버전이 이미 승인되어 있어 이 버전은 승인할 수 없습니다.",
   "an approved policy requires target_ratio": "목표 동의율이 없는 정책은 승인할 수 없습니다.",
+  AREA_RULE_NOT_IMPLEMENTED: "면적 요건 판정은 아직 구현되지 않아(2단계) 면적 요건을 적용한 정책은 승인할 수 없습니다.",
 };
 
 export function settingsErrorMessage(e: unknown): string {

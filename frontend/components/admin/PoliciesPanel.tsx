@@ -250,7 +250,12 @@ function PolicyForm({ onDone, onCancel }: { onDone: (msg: string) => void; onCan
           hint="공동소유 세대에서 대표 동의로 인정하는 공유자 동의 비율을 분수로 입력하세요 (법령 확인 필요)."
         />
         <div className="pt-6">
-          <CheckField label="면적 요건 적용" checked={area} onChange={setArea} hint="토지면적 요건을 함께 판정할 때만 선택하세요." />
+          <CheckField
+            label="면적 요건 적용"
+            checked={area}
+            onChange={setArea}
+            hint="토지면적 요건을 함께 판정할 때만 선택하세요. 면적 기준 판정은 아직 구현되지 않아(2단계) 이 항목을 선택한 정책은 초안으로만 저장되고 승인할 수 없습니다."
+          />
         </div>
       </div>
 
@@ -407,7 +412,7 @@ export function PoliciesPanel() {
                             type="button"
                             size="sm"
                             aria-label={`버전 ${p.version} 승인`}
-                            disabled={p.target_ratio == null}
+                            disabled={p.target_ratio == null || p.area_requirement_applies}
                             onClick={() => {
                               setApproveError(null);
                               setApproving(p);
@@ -416,6 +421,9 @@ export function PoliciesPanel() {
                             승인
                           </Button>
                           {p.target_ratio == null && <p className="text-xs text-muted-foreground">목표 동의율이 없어 승인할 수 없습니다.</p>}
+                          {p.area_requirement_applies && (
+                            <p className="text-xs text-muted-foreground">면적 요건 판정이 아직 구현되지 않아 승인할 수 없습니다.</p>
+                          )}
                         </div>
                       )}
                     </td>

@@ -53,6 +53,7 @@ PROVISIONAL_POLICY = Policy(
 )
 
 _LOCK_KEY = 2026_1126_07
+AREA_RULE_NOT_IMPLEMENTED = "AREA_RULE_NOT_IMPLEMENTED"
 
 
 class StaleVersion(Exception):
@@ -316,6 +317,9 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
     breakdown = data_checks.unverified_breakdown(db, scope)
     unverified = unverified_asset_count(db, breakdown)
     blockers = data_checks.blocker_codes(db, scope)
+    if policy.approved and policy.area_requirement_applies:
+        # the area-based rule is not implemented: never present such a result as official
+        blockers.append(AREA_RULE_NOT_IMPLEMENTED)
     res: RateResult = compute_rates(units, consents, policy, unverified, blockers)
 
     intents = {c.voter_id: c.intent for c in consents}

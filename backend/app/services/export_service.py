@@ -162,6 +162,10 @@ def _calculation(db: Session) -> Report:
         for k, v in sorted((s.get("counts_by_intent") or {}).items()):
             out.append([f"counts_by_intent.{k}", v])
         out.append(["reasons", "; ".join(s.get("reasons") or [])])
+        out.append(["blockers", "; ".join(s.get("blockers") or [])])
+    # spec 7 items 2-3 (live, same scope); empty value = unknown, never 0
+    for k, v in data_checks.area_metrics(db).items():
+        out.append([f"area.{k}", v])
     return ["item", "value"], out
 
 
