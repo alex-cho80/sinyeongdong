@@ -1,0 +1,259 @@
+# 17. 검증 보고서 (Phase 1)
+
+작성: 2026-11-27 · 코드 기준 커밋 `4ed0885`(이후 커밋은 문서·`.env.example` 주석만) · 실행 환경: WSL2 Linux 6.18, Docker 29.1.3, Compose 2.40.3, 백엔드 이미지 `python:3.12-slim`, 프론트 `node:22-alpine`, Playwright `v1.65.1-noble`.
+
+모든 실행은 개발 스택(compose 프로젝트 `phase1-mvp`, 포트 3100)과 분리된 **자체 compose 프로젝트 `d17b`**(서브넷 `10.89.47.0/24`)에서 했고, 끝난 뒤 `down -v`로 지웠다. 개발 스택은 중지·초기화·마이그레이션하지 않았다. 합성 데이터만 사용했다.
+
+## 1. 결과 요약
+
+| 검사 | 이번 재실행 (17B, `4ed0885`) | 기록된 실행 (Final fix wave) |
+|---|---|---|
+| 백엔드 pytest(저장소 스캔 강제) | **945 passed, 0 skipped**, 1 warning, 130.96s | 945 passed, 1 warning, 147.45s |
+| Vitest | **24 files / 309 tests passed** | 309 passed |
+| `tsc --noEmit` | **오류 없음** | 오류 없음 |
+| 빌드 점검: e2e 훅 양성 대조 | **PASS** | PASS |
+| 빌드 점검: 운영 번들 스캔 | **16/16 passed** | 16/16 |
+| 빌드 점검: `next start` 응답·에셋·프록시 | **56 PASS / 0 FAIL** (빌드 단계 전체 PASS 73 / FAIL 0) | "served checks 73 PASS / 0 FAIL" — 같은 실행 구조이므로 이 73은 빌드 단계 전체 PASS 수로 보인다 |
+| `scripts/security-checks.sh all` 종료 코드 | **EXIT=0** | EXIT=0 |
+| Playwright E2E | **43 passed, 1 skipped**, 3.6분 | 43 passed, 1 skipped, 3.8분 (첫 실행 1 failed → 수정 후) |
+| Alembic 0001→0005 왕복 + `alembic check` | 재실행 안 함(백엔드 스위트의 `test_migration_creates_all_tables_and_postgis`, `test_downgrade_is_clean`, `test_frozen_migrations_are_unchanged`, `test_0003_converts_decimal_ratios_to_fractions_and_back`는 위 945에 포함되어 통과) | 단계별 왕복 성공, "No new upgrade operations detected." |
+| 운영 compose 기동 점검 | 재실행 안 함 | 통과(§3) |
+| 프록시 시간 제한·레이트리밋 실측 | 재실행 안 함 | §3 |
+
+SKIP 1건: `e2e/public.spec.ts:76` "shows the 시험 데이터 banner and real rates on a MOCK-seeded database" — 기본 실행에서는 MOCK 시드를 하지 않으므로 **설계상 SKIP**(수동 시드 필요). 통과가 아니다.
+
+## 2. 이번 재실행 원문 (발췌)
+
+명령:
+
+```bash
+SEC_PROJECT=d17b APP_SUBNET=10.89.47.0/24 FRONTEND_IP=10.89.47.10 FRONTEND_E2E_IP=10.89.47.11 \
+  scripts/security-checks.sh all
+APP_SUBNET=10.89.47.0/24 FRONTEND_IP=10.89.47.10 FRONTEND_E2E_IP=10.89.47.11 \
+  docker compose -p d17b --profile e2e run --rm --build e2e
+docker compose -p d17b --profile e2e down -v
+```
+
+백엔드(저장소 마운트, `REQUIRE_REPO_SCAN=1`):
+
+```
+........................................................................ [ 99%]
+.........                                                                [100%]
+=============================== warnings summary ===============================
+../usr/local/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /usr/local/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+945 passed, 1 warning in 130.96s (0:02:10)
+```
+
+(저장소 스캔이 건너뛰어질 때 출력되는 "repo-wide security scans SKIPPED" 배너는 나오지 않았다.)
+
+이 문서들과 `README.md`·`.env.example` 수정을 스테이징한 뒤(저장소 Secret 스캔·`.env.example` 검사 대상에 포함) `scripts/security-checks.sh backend`를 한 번 더 실행했다: `945 passed, 1 warning in 133.35s (0:02:13)`, `EXIT=0`.
+
+프론트엔드:
+
+```
+ Test Files  24 passed (24)
+      Tests  309 passed (309)
+   Duration  12.66s (tests 57%, environment 24%, import 8%, setup 6%, transform 5%)
+```
+
+빌드 점검(끝부분):
+
+```
+== 1/3 positive control: build WITH NEXT_PUBLIC_E2E=1, the scan must find the e2e hook
+PASS  control: the e2e hook IS present in a build made with NEXT_PUBLIC_E2E=1  -- 1 chunk(s)
+== 2/3 production build (NODE_ENV=production, NEXT_PUBLIC_E2E unset, sentinel server env) + bundle scan
+NEXT_PUBLIC_E2E vars set: 0
+PASS  static chunks scanned  -- 59 js files
+PASS  no '__gisTest' in any built JS (client or server)
+PASS  no 'NEXT_PUBLIC_E2E' in any built JS (client or server)
+PASS  routes-manifest carries a Content-Security-Policy
+PASS  CSP has no 'unsafe-eval'
+PASS  CSP has no ws:/wss: sources
+PASS  CSP has frame-ancestors 'none'
+PASS  CSP has no wildcard or external origin
+PASS  no browser source maps (.next/static/**/*.map)  -- 0
+INFO  sentinel sentinel-bac... on server disk only  -- required-server-files.json, routes-manifest.json
+...
+16/16 checks passed
+== 3/3 next start (production server): served headers, pages and assets
+PASS  / (200) has CSP
+...
+PASS  assets free of sentinels, e2e hook and source maps
+PASS  proxied /api/* has no Access-Control-Allow-Origin
+PASS  proxied /api/health reached the stub backend (rewrite works)
+PASS  proxy appends the real peer to X-Forwarded-For  -- 6.6.6.6, 127.0.0.1
+PASS  proxy sets X-Forwarded-For to the peer when the client sent none  -- 127.0.0.1
+INFO  proxied /api/* response headers added by Next: csp=false nosniff=false
+EXIT=0
+```
+
+Playwright E2E:
+
+```
+Running 44 tests using 1 worker
+  ✓   1 [chromium] › e2e/assets.spec.ts:16:1 › create a parcel, a building and an owner through the UI, add a 1/1 verified ownership and see the consent summary refresh (10.7s)
+  ...
+  ✓  11 [chromium] › e2e/consent-entry.spec.ts:116:1 › admin sets 동의 inline and the top summary updates without a navigation (20.7s)
+  ✓  12 [chromium] › e2e/consent-entry.spec.ts:148:1 › a second admin session's stale edit shows the conflict message (3.1s)
+  ...
+  ✓  20 [chromium] › e2e/import.spec.ts:14:1 › create a district, import a synthetic 편입 필지 CSV through the wizard, sync report, rollback (27.3s)
+  ✓  23 [chromium] › e2e/login.spec.ts:39:1 › password then TOTP reaches /admin (29.1s)
+  ✓  26 [chromium] › e2e/map.spec.ts:162:3 › with an imported boundary › click a parcel on the canvas opens the panel (1.6s)
+  ...
+  ✓  33 [chromium] › e2e/map.spec.ts:330:3 › with an imported boundary › zero external network requests while on the map page (1.7s)
+  -  38 [chromium] › e2e/public.spec.ts:76:1 › shows the 시험 데이터 banner and real rates on a MOCK-seeded database
+  ✓  42 [chromium] › e2e/settings.spec.ts:66:1 › policy: typed draft, explicit approval, public summary stays 잠정 until assets are verified (4.4s)
+  ✓  44 [chromium] › e2e/settings.spec.ts:182:1 › users: create with a generated password, the user enrols MFA, MFA reset ends their session (2.8s)
+
+  1 skipped
+  43 passed (3.6m)
+EXIT=0
+```
+
+지도 E2E 10건은 컨테이너의 소프트웨어 WebGL(SwiftShader)로 실제 렌더링했다(실제 GPU 아님).
+
+## 3. 기록된 실행 (Final fix wave 보고서에서 그대로 인용, 이번에 재실행하지 않음)
+
+**마이그레이션 왕복**(스크래치 DB):
+
+```
+Running upgrade  -> 0001 … 0001 -> 0002 … 0002 -> 0003 … 0003 -> 0004 … 0004 -> 0005
+0005 (head)
+round trip at 0005: downgrade 0005 -> 0004 / 0004 / upgrade 0004 -> 0005
+round trip at 0004: downgrade 0004 -> 0003 / 0003 / upgrade 0003 -> 0004
+round trip at 0003: downgrade 0003 -> 0002 / 0002 / upgrade 0002 -> 0003
+back to head: 0005 (head)
+alembic check: "No new upgrade operations detected."
+```
+
+**운영 compose 기동**(프로젝트 `ffw-prod`, 포트 3192, 임시 비밀값): 첫 시도에서 프론트가 재시작 반복(`EROFS … Failed to install TypeScript … next.config.ts`) → `cfb9152`로 수정. 이후 `GET :3192/api/health` → `HTTP/1.1 200 OK {"status":"ok"}`, `/` 200, `/openapi.json` 404, `docker port ffw-prod-backend-1: []`(8000 미공개), 백엔드 `uid=10001(app)`·`APP_ENV=production`·`--reload` 없음·`No module named 'pytest'`·`touch /app/x: Read-only file system`, 프론트 `uid=1000(node)`·`node server.mjs`·`NODE_ENV=production`, 세 서비스 healthy.
+
+**프록시 경유 클라이언트별 한도**(백엔드 `PUBLIC_CACHE_SECONDS=0`, `PUBLIC_RATE_LIMIT=3`, `FORWARDED_ALLOW_IPS=Next 컨테이너`):
+
+```
+client A (10.89.41.50) via Next, a different spoofed X-Forwarded-For each time: 200 200 200 429(Retry-After=60)
+client B (10.89.41.51) via Next:                                        200 200
+client A again:                                                         429(Retry-After=59)
+client C (10.89.41.52) DIRECT to backend, spoofing XFF (untrusted peer): 200 200 200 429(Retry-After=60)
+what Next forwards upstream (stub echo): no header -> "10.89.41.53";  X-Forwarded-For: 6.6.6.6 -> "6.6.6.6, 10.89.41.53"
+```
+
+**프록시 시간 제한**(40초 지연 상류, 실제 Next 서버): 기본값(1,800,000ms) → `status 200 … elapsed 40.0 s`; 대조 `NEXT_PROXY_TIMEOUT_MS=30000` → `HTTPError 500 … elapsed 30.0 s`.
+
+**백업·복구**: 스크래치 DB로의 `backup.sh` → `restore.sh` 왕복 성공(운영 DB 덮어쓰기는 시험 안 함).
+
+**변이 검증**: C1/C2/C3 핵심 테스트가 수정을 되돌리면 실패함을 확인(예: C2 훅 제거 시 `6 failed, 1 passed`). 상세는 Final fix wave 보고서와 `docs/19` §3.
+
+## 4. 실패·주의 이력 (숨기지 않음)
+
+- Final fix wave의 첫 E2E 실행은 `1 failed, 1 skipped, 35 passed` — `map.spec.ts:162`가 MapLibre 캔버스에 포커스가 남는 문제로 실패, `4ed0885`로 수정 후 통과. 이번 재실행에서도 통과.
+- Final fix wave의 운영 compose 첫 기동 실패(읽기 전용 FS에서 TypeScript 설치 시도) → `cfb9152`로 수정.
+- 일반 `pytest`(저장소 미마운트)는 저장소 스캔 10건을 SKIP한다. 그 상태의 "935 passed, 10 skipped"는 통과로 보지 않는다. 위 945는 스캔을 강제한 결과다.
+- 경고 1건(`StarletteDeprecationWarning`, 테스트 클라이언트의 httpx 사용) — 동작 영향 없음, 미조치.
+- 실행 중 E2E의 TOTP 재사용 방지 때문에 같은 사용자의 연속 로그인은 다음 30초 스텝을 기다린다(테스트 시간이 늘어남).
+
+## 5. 개발 완료 vs 운영 준비 완료
+
+### 개발 완료 (테스트 증빙 있음)
+
+Phase 1 범위의 화면·API·엔진·권한·가져오기/내보내기·지도·연결 설정이 구현되어 위 실행에서 통과했다. 요구사항별 결과는 `docs/18-rtm.md`(PASS 38, NOT VERIFIED 1, PARTIAL 1, DEFERRED 7).
+
+### 운영 준비 완료 — **아직 아님**
+
+| # | 미완료 항목 | 왜 필요한가 | 현재 상태 |
+|---|---|---|---|
+| 1 | **실제 공공데이터 인증키**로 주소·건축HUB·V-World 호출 | 어댑터가 실제 응답 형식과 맞는지 | 한 번도 호출 안 함. 합성 fixture만. V-World 성공 응답·건축HUB 성공 코드·numOfRows 최대값·주소 API 한도는 공식 문서로도 미확인(`docs/04`) |
+| 2 | **공식 정비구역 경계·편입 필지 목록** | 산정 범위의 출발점 | 미적재. 없으면 모든 결과가 `OFFICIAL_LIST_MISSING`으로 잠정 |
+| 3 | **소유자 명부**(적법한 확보 경로 포함) | 동의 대상 단위의 입력 | 미적재. 확보 경로·처리 근거는 위원회 확인 필요 |
+| 4 | **행정기관의 잠정 정책 v0 확인** | 대표 1인·전이적 병합·PUBLIC/PRIVATE 분리·소유권 미확인 규칙·공유자 인원/지분 기준·시행령 제33조 적용 여부 | 미확인(`docs/03`, `docs/09` §7). 목표 비율 미입력 |
+| 5 | **HTTPS/TLS 프록시 배포** | Secure 쿠키(로그인), XFF 신뢰 모델 | 검증 안 함(`docs/15` §4, §9) |
+| 6 | 실제 GPU에서 지도 | 실사용 브라우저 | SwiftShader만 검증 |
+| 7 | **운영 DB로의 백업 복구** | 장애 복구 | 스크래치 DB만 검증. `restore.sh`는 단일 트랜잭션 아님 |
+| 8 | 공개 범위·공개 주기 위원회 결정 | 개인 추정 위험 | 미결정(D1, `docs/03` §3) |
+| 9 | 기존 동의 데이터가 있는 DB의 recalc 계획 | voter_id 변경으로 동의 기록 초기화 | 운영 데이터 없음. 실행 전 확인 필요(`docs/15` §8) |
+
+## 6. 미결 소유자 결정 (D1–D7)
+
+보수적 기본값으로 구현해 두었고 결정이 필요하다(Final fix wave 보고서).
+
+| # | 결정 사항 | 현재 기본값 | 결정 안 하면 |
+|---|---|---|---|
+| D1 | 공개 갱신 주기(실시간 vs 일 단위·반올림) | 캐시 60초 + `updated_at` 분 절사 | 포털을 지켜보는 사람이 단일 변경을 1분 안팎으로 알아챌 수 있음 |
+| D2 | 면적 지표 / 지상권자 / 필지 분할·합병 모델링 범위 | 면적 지표(합계)만, 면적 기준 동의율·지상권자·분할합병 없음 | 해당 규칙이 필요한 경우 산정이 불완전 |
+| D3 | 배경지도(외부 타일 미사용) | 단색 배경 | 지도에 지형·도로 정보 없음 |
+| D4 | 공유자 동의 기준이 인원인지 지분인지 | 인원 수 비교 | 지분 기준이면 공유 단위 판정이 틀림 |
+| D5 | 경계에 걸친 건축물의 범위 | 필지 하나라도 편입이면 범위 안 | 범위 밖 소유자가 분모에 들어갈 수 있음 |
+| D6 | CLI로 만든 슈퍼관리자의 비밀번호 변경 강제 | 강제 | 첫 로그인에 한 단계 추가 |
+| D7 | 주소 연결만 없을 때 동기화 상태 | `ok`(건축물·토지 연결이 없을 때만 `partial`) | 주소 미보정 필지가 있어도 성공으로 보임 |
+
+## 7. 남은 경미 사항
+
+### 7.1 Final fix wave 재검토에서 이월 (R1–R13)
+
+| # | 내용 | 영향 |
+|---|---|---|
+| R1 | 동의 가져오기 `_apply_consents`의 잠금 순서가 advisory lock과 다름(`approve_batch` 시작에서 `acquire_lock` 필요) | 동시 편집과 가져오기 승인이 겹치면 교착 가능성(드묾) |
+| R2 | 원장(`progress.md`)의 이월 목록에 R1, R3–R13만 있고 R2는 없다. 다른 기록에서도 찾지 못함 — 확인 필요 | — |
+| R3 | 이전 버전 스냅샷(`blockers` 키 없음)은 recalc 전까지 OFFICIAL로 취급 | 배포 직후 recalc 필수(`docs/15` §8) |
+| R4 | 동기화 경로가 `after_data_change` 전에 커밋 | 동기화 중 오류 시 데이터와 스냅샷이 잠시 어긋날 수 있음 |
+| R5 | 마이그레이션 0003이 기존 비율에서 공유자 인원 수를 만들어 냄 | 기존 공유 단위의 인원 수가 실제와 다를 수 있음 → 재확인 |
+| R6 | `joint_total_count`를 단위의 실제 소유자 수와 대조하지 않음 | 잘못 입력해도 통과(D4와 연관) |
+| R7 | 공개 `_housing`(유형별)·`_data_source`가 산정 범위를 따르지 않음 | 편입 목록 밖 건물이 유형 집계·시험 데이터 배너에 영향 |
+| R8 | 관리자 대시보드의 `unclassified_buildings`·`unmatched_parcels`·`counts_by_source`가 범위 미적용 | 대시보드 수치가 산정 범위와 다를 수 있음 |
+| R9 | TOTP 재사용 경쟁(`mfa_verify`에 행 잠금 없음) | 같은 코드 동시 2회 사용 가능(좁은 창) |
+| R10 | 계정별 잠금으로 피해자 잠금 가능, 복구 = 백엔드 재시작 | `docs/15` §5, `docs/19` §7 |
+| R11 | `restore.sh`에 `--single-transaction` 없음 | 실패 시 부분 복구 상태 |
+| R12 | 공개 `_trend`가 캐시 미스마다 90일 스냅샷을 모두 읽음 | 스냅샷이 많아지면 공개 응답이 느려짐 |
+| R13 | 한도기 정리(sweep)가 키 1만 개 초과 시 요청마다 O(N) | 대량 접속 시 지연 |
+
+재검토의 범위 밖 지적: GIS 지도·관리자 대시보드 합계가 산정 범위를 따르지 않음, `APP_ENV=test`가 비밀값 검사를 건너뜀, 슈퍼관리자 잠금 전에 요청자 역할을 읽음(`docs/19` §7.2).
+### 7.2 원래 작업 원장의 `minor (deferred)` 항목
+
+원장(`.superpowers/sdd/2026-11-26-phase1-mvp/progress.md`)의 이월 항목 중 Final fix wave 보고서가 해결했다고 기록한 것은 "해결"로, 나머지는 원장 기록 그대로 "미해결"로 적었다. 미해결 항목을 이번에 하나씩 코드로 재확인하지는 않았다(일부만 확인, 표시함).
+
+| 출처 | 항목 | 상태 | 영향 |
+|---|---|---|---|
+| T1 | `/api/health/db`가 DB 장애 시 500, `postgis` 값이 사실상 항상 true | 미해결(코드 확인) | 헬스체크 정보가 부정확 |
+| T1 | `config.py` `database_url` 기본값에 `consent:consent` | 미해결(코드 확인) | `.env` 누락 시 기본 자격으로 접속 시도 |
+| T1 | placeholder 비밀값 허용 / Dockerfile root | 해결(17A F3, fix wave I7) | — |
+| T1 | 의존성 버전 범위 고정 안 됨 | 미해결(코드 확인: `pyproject.toml` 버전 미지정) | 재빌드 시 버전 변동 |
+| T3 | 경계값 테스트(GTE 3/4 분모 8, GT 2/3 분모 9) 추가 | 미해결(원장) | 엔진 경계 회귀 방지 약함 |
+| T4 | `boundary_status`·`consent_records.method` 자유 문자열, 일부 FK 인덱스 없음, `asset_id` 다형 참조 | 미해결(설계) | 데이터 품질은 API 검증에 의존 |
+| T5 | 감사 민감키 필터가 `code` 같은 부분 문자열도 가림, CLI 이메일 정규식 미검증, 잘못된 JSON 본문 422 회귀 테스트 없음 | 미해결(원장) | 감사 상세가 과하게 가려질 수 있음 |
+| T6 | 소유자 엔드포인트 `response_model` 없음, 무변경 소유권 수정도 이력 기록, 전유부 `dong+ho` 중복 허용 | 미해결(원장) | OpenAPI 정보 부족, 이력 잡음, 중복 전유부 가능 |
+| T7 | 재검토(superseded) 목록 무제한, 변경마다 전체 재구성 O(N) | 미해결(원장) | 규모가 커지면 느려짐 |
+| T8 | 공개 스키마 개인 필드 검사가 복수형·붙여쓴 이름을 놓칠 수 있음, 시간 경과 비교로 숨긴 셀 일부 추정 가능 | 미해결(원장) | — |
+| T8 | 레이트리밋 peer IP·키 정리·Retry-After, 스냅샷 없을 때 `voter_units` null | 해결(fix wave C3, 코드 확인) | — |
+| T9 | 페이지 롤백 시 diff 카운터 미복원, 커밋 전 집계, 주소별 타임아웃 × N, `dataset_ref` 변경을 목적지 변경으로 보지 않음, DNS 고정은 MockTransport로만 검증 | 미해결(원장) | 동기화 로그 수치 부정확 가능, 실제 TLS에서 IP 고정 미검증 |
+| T9 | 제공자 변경 시 상태 초기화, 인코딩된 키 제거, 443 외 포트 | 해결(테스트 존재) | — |
+| T9A | 재확정 시 `confirmed_at` 갱신, 일부 분류 테스트 누락 | 미해결(원장) | — |
+| T9B | 주소 부번 파싱, 부속지번만 구역에 있을 때 나대지 오표시, 대상 필지 무조건 연결, 연결별 ERROR 과민, 구역·연결 잠금 독립, 요청 내 동기 실행(1800초), 첫 실행 diff 이중 계산, punycode 호스트 거부, 차단기 공격적 | 미해결(원장) | 실데이터에서 일치 실패·오표시 가능(미검증) |
+| T9B | 모든 연결 없음 → `partial`, 성공 응답 크기 제한 | 해결(fix wave) | — |
+| T10 | DOCTYPE 검사 앞 64KB만, `ignored_columns`가 헤더 문자열 반환, 승인 시 행마다 flush(5만 행 성능), 미리보기 정리·사용자 상한 직렬화 안 됨, 유니코드 공백 일부 미처리 | 미해결(원장) | 대용량 가져오기 성능, 경계 사례 |
+| T10 | 연락처 숫자 셀, 청크 413, 롤백 FK 409 | 해결(테스트 존재) | — |
+| T11 | 단위 연결 전체 로드, `parcels.geojson` 절단 표시 `>=`, 10MB JSON을 이벤트 루프에서 파싱, FEATURE_MAP 꺼짐에도 업로드 413 먼저, 5174/5181 정확도 약 1m | 미해결(원장) | 성능·오류 코드 차이 |
+| T12 | 딥링크 역할 가드 없음(백엔드가 막음), 429·드로어 테스트 없음, MFA 중 새로고침 시 조용히 처음으로 | 미해결(원장) | UX |
+| T12 | 세션 CSRF 유지, 로그아웃 실패 표시, XFF, 운영 이미지 | 해결(fix wave) | — |
+| T13 | 추이 차트 범주축, 빈 상태 문구, 0.0%/100.0% 반올림, 이중 setOption | 미해결(원장) | 아주 작은/큰 비율이 0.0%·100.0%로 보일 수 있음 |
+| T13 | "공식" 배지 + 산정 불가 | 해결(I12) | — |
+| T14 | 요약 일시 이중 계산, 열 memo 비효율, 툴팁 닫기, 필터 중 행 잔류, 재시도 병합, 동일 버전 재조회 덮어쓰기, 공유 `isPending` | 미해결(원장) | 순간적인 표시 불일치 |
+| T14 | cancelQueries, revert 덮어쓰기, 409 재조회 범위 | 해결(I11) | — |
+| flake | 낙관적 delta 순간 −1 가능, 진행 중 비율은 서버값 | 미해결(원장) | 순간 표시 |
+| T15A | 타일 05 연결 선택과 백엔드 선택 불일치, FEATURE_MAP 꺼짐 시 잘못된 사유, 유형 확정이 선택 즉시 실행(메모 유실·되돌리기 없음), 보고서 문구, 포커스 복귀, 대시보드 오류 시 무한 "확인 중" | 미해결(원장) | UX |
+| T15B | 읽기 전용/검토자 가져오기 안내 문구 오류, tablist roving tabindex, 가져오기 안내가 SPEC 수작업 복사, 빈 페이지 pager, 연락처 마스킹 `02-1234-5678` → `021-****-5678`(앞자리 오류·한 자리 노출), 전유부 검색 한계 | 미해결(원장; 마스킹 결함은 코드 확인 — `frontend/lib/people.ts::maskContact`) | 관리자 화면 마스킹이 일부 숫자를 더 노출(연락처는 AD/SA만 봄) |
+| T15C | 역할 변경 확인 대화상자 없음, 감사로그 길이 미절단, 이력 작성자 필터 없음, 이력 `verification_reset` 키 | 미해결(원장) | 실수로 역할 승격 가능 |
+| T15C | 비밀번호 변경 강제, 강등 교착, MFA TOFU 문구, nav, (추정) | 해결(fix wave) | — |
+| T16 | 디바운스 최대 대기 없음, 툴팁 재렌더, 상세 재조회 실패 시 409, 연결 없음 채우기 대비 낮음 | 미해결(원장) | UX |
+| T16 | 탭 정지점·NavigationControl·포커스 복귀·상세 무효화·운영 훅 제거 | 해결(fix wave, 빌드 점검) | — |
+| T17A | 핸들러 수준 역할 검사는 정책표 밖, 빌드 sentinel 양성 대조 약함, maplibre/next 메이저 업그레이드 | 미해결 | `docs/19` §7 |
+| T17A | 매트릭스 5xx, mfa CSRF 테스트, DataError 범위, pipefail, xfail 2건 | 해결(fix wave) | — |
+| 최종 검토 | 면적 기준 동의율, 지상권자, 분할·합병, 동의서 관리, PDF, 구역 선택 UI, 배경지도 | DEFERRED | `docs/18` §7 |
+
+## 8. 이 보고서 작성 중 발견한 사항 (코드 수정 안 함)
+
+- `CONNECTION_ENC_KEY`는 API 키뿐 아니라 **소유자 연락처**도 암호화한다. `api/admin_people.py`의 연락처 복호화는 키 불일치(`InvalidToken`)를 처리하지 않으므로, 키를 바꾸면 ADMIN/SUPER_ADMIN의 소유자 목록·상세 조회가 오류로 끝날 가능성이 있다(코드 열람, 실행 확인 안 함). 키 교체 절차·재암호화 도구가 없다(`docs/15` §6).
+- compose의 backend `environment: FORWARDED_ALLOW_IPS: ${FRONTEND_IP}`가 `.env`의 같은 변수보다 우선하므로, TLS 프록시 주소를 추가하려면 `.env`가 아니라 compose 파일을 바꿔야 한다(`docs/15` §4).
+- 원 요구서의 docs 01~17 목록·엔티티 23종 원문이 저장소에 없어 대조하지 못했다(`docs/01` §2, `docs/02` §9).
