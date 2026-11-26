@@ -28,7 +28,7 @@ from app.models import (
     User,
     VoterUnitRow,
 )
-from app.schemas.consent import ConsentPatch, PolicyIn
+from app.schemas.consent import ConsentPatch, LawRef, PolicyIn
 from app.security.rbac import Role, require_role
 from app.services import consent_service as svc
 
@@ -258,13 +258,14 @@ def put_consent(
 
 
 # ---- policies ---------------------------------------------------------------
-def _policy_out(p: ConsentPolicy) -> dict:
+def _policy_out(p: ConsentPolicy, approver_email: str | None = None) -> dict:
     return {
         "id": p.id,
         "version": p.version,
         "rule_set": p.rule_set,
         "approved": p.approved,
         "approved_by": p.approved_by,
+        "approved_by_email": approver_email,
         "approved_at": p.approved_at,
         "target_ratio": None if p.target_ratio is None else str(p.target_ratio),
         "target_op": p.target_op,
@@ -279,10 +280,18 @@ def _policy_out(p: ConsentPolicy) -> dict:
 def list_policies(_: User = Depends(READ), db: Session = Depends(get_session)):
     rows = db.scalars(select(ConsentPolicy).order_by(ConsentPolicy.version.desc())).all()
     active = svc.current_policy(db)
+    who = _emails(db, {p.approved_by for p in rows})
     return _json({
         "active": {**svc.policy_json(active), "provisional": not active.approved},
-        "items": [_policy_out(p) for p in rows],
+        "items": [_policy_out(p, who.get(p.approved_by)) for p in rows],
     })
+
+
+def _emails(db: Session, ids: set) -> dict:
+    ids = {i for i in ids if i is not None}
+    if not ids:
+        return {}
+    return dict(db.execute(select(User.id, User.email).where(User.id.in_(ids))).all())
 
 
 @router.put("/policies", status_code=201)
@@ -304,7 +313,7 @@ def put_policy(
             target_op=body.target_op,
             joint_rep_threshold=body.joint_rep_threshold,
             area_requirement_applies=body.area_requirement_applies,
-            law_refs=body.law_refs,
+            law_refs=[r.model_dump() if isinstance(r, LawRef) else r for r in body.law_refs],
         )
         db.add(p)
         db.flush()
@@ -319,4 +328,41 @@ def put_policy(
     except Exception:
         db.rollback()
         raise
-    return _json(_policy_out(p), 201)
+    return _json(_policy_out(p, actor.email if body.approved else None), 201)
+
+
+@router.post("/policies/{version}/approve")
+def approve_policy(
+    version: int,
+    actor: User = Depends(require_role(Role.SUPER_ADMIN)),
+    db: Session = Depends(get_session),
+):
+    """Approve an existing draft as-is (its parameters never change). Refused when
+    the draft has no target_ratio, is already approved, or a newer version is
+    already approved (the newest approved version is the effective one)."""
+    try:
+        svc.acquire_lock(db)
+        p = db.scalar(
+            select(ConsentPolicy).where(ConsentPolicy.version == version).with_for_update()
+        )
+        if p is None:
+            raise HTTPException(status_code=404, detail="policy not found")
+        if p.approved:
+            raise HTTPException(status_code=409, detail="policy already approved")
+        if p.target_ratio is None:
+            raise HTTPException(status_code=422, detail="an approved policy requires target_ratio")
+        newer = svc.latest_approved_policy_row(db)
+        if newer is not None and newer.version > p.version:
+            raise HTTPException(status_code=409, detail="newer policy already approved")
+        p.approved = True
+        p.approved_by = actor.id
+        p.approved_at = datetime.now(UTC)
+        db.flush()
+        write_audit(db, actor.id, "policy.approve", f"policy:{version}", {"version": version})
+        svc.rebuild_voter_units(db)
+        svc.recalculate(db)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return _json(_policy_out(p, actor.email))

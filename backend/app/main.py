@@ -12,9 +12,11 @@ from app.api import (
     admin_districts,
     admin_gis,
     admin_exports,
+    admin_history,
     admin_housing,
     admin_imports,
     admin_people,
+    admin_validation,
     auth,
     public,
     super_users,
@@ -53,6 +55,8 @@ app.include_router(admin_districts.router)
 app.include_router(admin_gis.router)
 app.include_router(admin_imports.router)
 app.include_router(admin_exports.router)
+app.include_router(admin_history.router)
+app.include_router(admin_validation.router)
 app.include_router(public.router)
 
 
