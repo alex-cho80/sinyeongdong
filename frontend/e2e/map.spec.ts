@@ -272,6 +272,35 @@ test.describe("with an imported boundary", () => {
     await ctx.close();
   });
 
+  test("selecting another parcel mid-save still recolours both parcels of the shared building", async ({ browser }) => {
+    const ctx = await contextFor(browser, SUPER);
+    const page = await mapPage(ctx);
+    // simulate a slow save so the panel is certainly gone before the PUT answers (latency, not an assertion wait)
+    await page.route(/\/api\/admin\/consents\/[^/]+$/, async (route) => {
+      if (route.request().method() === "PUT") await new Promise((r) => setTimeout(r, 1200));
+      await route.continue();
+    });
+    const before = { unknown: await legendCount(page, "ALL_UNKNOWN"), mixed: await legendCount(page, "MIXED") };
+    expect(await page.evaluate((v) => window.__gisTest?.status(v), pnu(6))).toBe("ALL_AGREE"); // from the previous test
+    await searchBox(page).fill(pnu(6));
+    await searchBox(page).press("Enter");
+    const panel = page.getByRole("complementary", { name: "필지 상세" });
+    await expect(panel.getByText(addr(6), { exact: true })).toBeVisible();
+    const put = page.waitForResponse((r) => /\/api\/admin\/consents\/[^/]+$/.test(new URL(r.url()).pathname) && r.request().method() === "PUT");
+    await panel.getByRole("combobox", { name: "지도소유자 S 동의 상태" }).click();
+    await page.getByRole("option", { name: "미확인", exact: true }).click();
+    // immediately open another parcel: the first panel (and its hook instance) unmounts mid-save
+    await searchBox(page).fill(pnu(0));
+    await searchBox(page).press("Enter");
+    await expect(panel.getByText(addr(0), { exact: true })).toBeVisible();
+    expect((await put).status()).toBe(200);
+    await expect.poll(() => page.evaluate((v) => window.__gisTest?.status(v), pnu(6))).toBe("ALL_UNKNOWN");
+    await expect.poll(() => page.evaluate((v) => window.__gisTest?.status(v), pnu(3))).toBe("ALL_UNKNOWN");
+    await expect(page.getByTestId("legend-count-ALL_UNKNOWN")).toHaveText(String(before.unknown + 2));
+    await expect(page.getByTestId("legend-count-MIXED")).toHaveText(String(before.mixed - 1));
+    await ctx.close();
+  });
+
   test("READ_ONLY sees the panel but cannot edit", async ({ browser }) => {
     const ctx = await contextFor(browser, READ_ONLY);
     const page = await mapPage(ctx);

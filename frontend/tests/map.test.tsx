@@ -233,7 +233,7 @@ interface Opts {
   boundary?: () => Response;
   parcels?: () => Response;
   detail?: (pnu: string) => Response;
-  put?: (id: string, body: Record<string, unknown>) => Response;
+  put?: (id: string, body: Record<string, unknown>) => Response | Promise<Response>;
 }
 
 function setup(o: Opts = {}) {
@@ -721,5 +721,71 @@ describe("review fixes", () => {
     await renderMap();
     expect(await screen.findByText("구역이 여러 개 등록되어 있어 지도를 표시할 수 없습니다. 하나의 구역만 사용하세요.")).toBeInTheDocument();
     expect(gl.state.instances).toHaveLength(0);
+  });
+});
+
+describe("invalidation survives the panel unmounting mid-save", () => {
+  const oneUnit = () => [unit({ voter_id: "voter-aaaaaaaa-1", owners: ["소유자 A"], intent: "AGREE", version: 3 })];
+
+  async function startSave(putResult: () => Promise<Response>) {
+    let saved = false;
+    const s = setup({
+      // like the server: once the PUT is done P3 (sharing the unit) is MIXED
+      parcels: () => {
+        const fc = PARCELS();
+        if (saved) fc.features[2]!.properties.status = "ALL_DISAGREE";
+        return json(fc);
+      },
+      detail: (pnu) => json(detailOf(oneUnit(), "ALL_AGREE", pnu)),
+      put: async () => {
+        const r = await putResult();
+        saved = true;
+        return r;
+      },
+    });
+    const { user } = await renderMap();
+    const m = await mapReady();
+    gl.state.rendered = [{ properties: { pnu: P2 } }];
+    act(() => m.fire("click", { point: { x: 1, y: 1 } }));
+    await user.click(await screen.findByRole("combobox", { name: "소유자 A 동의 상태" }));
+    await user.click(await screen.findByRole("option", { name: "비동의" }));
+    await waitFor(() => expect(s.putCalls()).toHaveLength(1)); // the PUT is now in flight
+    // select ANOTHER parcel: the keyed panel (and the hook instance inside it) unmounts
+    gl.state.rendered = [{ properties: { pnu: P1 } }];
+    act(() => m.fire("click", { point: { x: 2, y: 2 } }));
+    await waitFor(() => expect(s.detailCalls().map((c) => c.url)).toContain(`/api/admin/gis/parcels/${P1}`));
+    return { s, m };
+  }
+  const geoCalls = (s: ReturnType<typeof setup>) => s.calls.filter((c) => c.url.startsWith("/api/admin/gis/parcels.geojson"));
+  const statusCalls = (s: ReturnType<typeof setup>) => s.calls.filter((c) => c.url === "/api/admin/gis/status");
+
+  it("success after unmount still refetches parcels + status and recolours via setData", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { s, m } = await startSave(async () => {
+      await gate;
+      return json({ row: { ...oneUnit()[0]!, intent: "DISAGREE", version: 4, jibun: null, active: true }, summary: null });
+    });
+    expect(geoCalls(s)).toHaveLength(1);
+    release();
+    await waitFor(() => expect(geoCalls(s)).toHaveLength(2));
+    await waitFor(() => expect(statusCalls(s).length).toBeGreaterThanOrEqual(2));
+    await waitFor(() => {
+      const last = m.setDataCalls.filter((c) => c.id === "parcels").at(-1);
+      expect(last?.data.features.find((f) => f.properties.pnu === P3)?.properties.status).toBe("ALL_DISAGREE");
+    });
+  });
+
+  it("failure after unmount also refetches", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { s } = await startSave(async () => {
+      await gate;
+      return json({ detail: "boom" }, 500);
+    });
+    expect(geoCalls(s)).toHaveLength(1);
+    release();
+    await waitFor(() => expect(geoCalls(s)).toHaveLength(2));
+    await waitFor(() => expect(statusCalls(s).length).toBeGreaterThanOrEqual(2));
   });
 });

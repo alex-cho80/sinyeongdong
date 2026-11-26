@@ -4,7 +4,7 @@
  * GIS map data: types, status metadata (labels + theme colours), pure helpers and the React Query
  * hooks. Everything is same-origin (/api/admin/gis/*): the map never contacts an external host.
  */
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { apiFetch } from "./api";
 import { consentColors, mapColors } from "./theme";
 
@@ -124,6 +124,24 @@ export const gisKeys = {
   parcels: ["gis", "parcels"] as const,
   parcel: (pnu: string) => ["gis", "parcel", pnu] as const,
 };
+
+export const GIS_REFRESH_DELAY_MS = 250;
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Re-read every parcel's status (and the status counts) after consent edits. Used as the `onSettled`
+ * of `useSetConsent` on the map screen, so it runs from the shared queue even when the panel that
+ * started the save is gone. Trailing debounce: settles that land close together cause ONE refresh.
+ * Module-level on purpose: the timer must outlive any component.
+ */
+export function scheduleGisRefresh(qc: QueryClient): void {
+  if (refreshTimer) clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    void qc.invalidateQueries({ queryKey: gisKeys.parcels });
+    void qc.invalidateQueries({ queryKey: gisKeys.status });
+  }, GIS_REFRESH_DELAY_MS);
+}
 
 export function useGisStatus() {
   return useQuery({

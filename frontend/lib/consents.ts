@@ -340,8 +340,18 @@ interface Queue {
 
 const NOTICE_MS = 10_000;
 
-export function useSetConsent() {
+export interface SetConsentOptions {
+  /**
+   * Runs after EVERY save attempt of this hook instance has settled (success, rollback after a failure,
+   * 409), also when the component that started it has unmounted. Opt-in: the consent screen passes none.
+   */
+  onSettled?: (qc: QueryClient) => void;
+}
+
+export function useSetConsent(options: SetConsentOptions = {}) {
   const qc = useQueryClient();
+  const onSettledRef = useRef(options.onSettled);
+  onSettledRef.current = options.onSettled;
   const put = useMutation({
     mutationFn: (v: { id: string; patch: ConsentPatch; version: number }) =>
       apiFetch<PutResponse>(`/api/admin/consents/${encodeURIComponent(v.id)}`, {
@@ -450,6 +460,7 @@ export function useSetConsent() {
     } catch (e) {
       fail(task, e);
     }
+    onSettledRef.current?.(qc);
   };
 
   /**
