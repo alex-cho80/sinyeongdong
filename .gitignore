@@ -1,0 +1,6 @@
+.env
+.worktrees/
+.superpowers/
+node_modules/
+__pycache__/
+.venv/
