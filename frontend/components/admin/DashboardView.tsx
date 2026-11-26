@@ -166,7 +166,7 @@ export function DashboardView() {
             </h2>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <Stat id="stat-unclassified" label="유형 미분류 건축물" value={`${formatNumber(d.unclassified_buildings)}건`}>
-                <Link href="/admin/housing" className="font-medium text-primary underline-offset-4 hover:underline">
+                <Link href="/admin/buildings/housing" className="font-medium text-primary underline-offset-4 hover:underline">
                   건물 유형 확정 목록으로 이동
                 </Link>
               </Stat>

@@ -57,6 +57,14 @@ export function ConnectionEditor({ kind, connection, template, onSaved, onCancel
   const keyRequired = !hasStoredKey || endpointChanged || replacing;
   const suggested = template?.suggested_endpoint ?? null;
 
+  // no stale plaintext: whenever the key field goes away, the typed key and its visibility are dropped
+  useEffect(() => {
+    if (!keyRequired) {
+      setApiKey("");
+      setShowKey(false);
+    }
+  }, [keyRequired]);
+
   const wipe = () => {
     setApiKey("");
     setShowKey(false);
@@ -189,6 +197,10 @@ export function ConnectionEditor({ kind, connection, template, onSaved, onCancel
                 type={showKey ? "text" : "password"}
                 autoComplete="new-password"
                 spellCheck={false}
+                data-1p-ignore
+                data-lpignore="true"
+                data-bwignore
+                data-form-type="other"
                 autoCapitalize="off"
                 autoCorrect="off"
                 value={apiKey}

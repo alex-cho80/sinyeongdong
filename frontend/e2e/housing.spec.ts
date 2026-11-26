@@ -8,7 +8,7 @@ useSeededDatabase(test);
 test("READ_ONLY sees the unconfirmed list without a type select", async ({ browser }) => {
   const ctx = await contextFor(browser, READ_ONLY);
   const page = await ctx.newPage();
-  await page.goto("/admin/housing");
+  await page.goto("/admin/buildings/housing");
   await expect(page.getByRole("heading", { name: "건물 유형 확정", level: 1 })).toBeVisible();
   const row = page.getByRole("row", { name: /테스트빌라/ });
   await expect(row).toBeVisible();
@@ -20,7 +20,7 @@ test("READ_ONLY sees the unconfirmed list without a type select", async ({ brows
 test("confirming a housing type removes the row and persists", async ({ browser }) => {
   const ctx = await contextFor(browser, SUPER);
   const page = await ctx.newPage();
-  await page.goto("/admin/housing");
+  await page.goto("/admin/buildings/housing");
   await expect(page.getByRole("heading", { name: "건물 유형 확정", level: 1 })).toBeVisible();
   await expect(page.getByText(/확정해야 주민 화면 통계에 반영됩니다/)).toBeVisible();
   const row = page.getByRole("row", { name: /테스트빌라/ });

@@ -9,6 +9,7 @@ import { ConnectionLogs } from "@/components/admin/ConnectionLogs";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api";
+import { DASHBOARD_KEY, type DashConnection } from "@/lib/dashboard";
 import {
   CONNECTIONS_KEY,
   connectionErrorMessage,
@@ -16,6 +17,7 @@ import {
   describeProviderError,
   describeTestResult,
   logsKey,
+  scrubText,
   type Connection,
   type ServiceKind,
   type SyncLog,
@@ -35,10 +37,12 @@ interface Props {
   template?: Template;
   connection?: Connection;
   role: Role | undefined;
+  /** this kind's row of GET /api/admin/dashboard (the single source of truth for the status) */
+  dash?: DashConnection;
 }
 
 /** One tile of the 공공데이터 연계 checklist (or a MOCK connection card). */
-export function ConnectionCard({ kind, number, title, scopeNote, template, connection, role }: Props) {
+export function ConnectionCard({ kind, number, title, scopeNote, template, connection, role, dash }: Props) {
   const qc = useQueryClient();
   const headingId = useId();
   const user = role ? { email: "", role } : null;
@@ -52,8 +56,8 @@ export function ConnectionCard({ kind, number, title, scopeNote, template, conne
   const [test, setTest] = useState<TestOutcome | null>(null);
   const [sync, setSync] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const derived = deriveStatus(connection);
-  const refresh = () => qc.invalidateQueries({ queryKey: CONNECTIONS_KEY });
+  const derived = deriveStatus(connection, dash);
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: CONNECTIONS_KEY }), qc.invalidateQueries({ queryKey: DASHBOARD_KEY })]);
 
   async function runTest() {
     if (!connection) return;
@@ -136,6 +140,12 @@ export function ConnectionCard({ kind, number, title, scopeNote, template, conne
             {derived.hint && <span className="text-xs text-muted-foreground">{derived.hint}</span>}
           </div>
           <p className="mt-1 text-sm text-muted-foreground">{scopeNote}</p>
+          {derived.status === "ERROR" && dash?.last_error && (
+            <p className="mt-1 text-sm text-consent-disagree-text">
+              {describeProviderError(dash.last_error)}
+              <span className="block break-all text-xs opacity-80">상세: {scrubText(dash.last_error)}</span>
+            </p>
+          )}
         </div>
       </div>
 

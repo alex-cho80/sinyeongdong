@@ -7,6 +7,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, apiFetch } from "./api";
+import type { DashConnection } from "./dashboard";
 import { errorMessage } from "./errors";
 
 export type ServiceKind = "ADDRESS" | "BUILDING_REGISTER" | "LAND_REGISTER" | "MOCK";
@@ -106,22 +107,24 @@ export interface DerivedStatus {
   hint: string | null;
 }
 
-/** 연결됨 only for an enabled connection with a key whose last test/sync succeeded. */
-export function deriveStatus(c: Connection | undefined): DerivedStatus {
+/**
+ * Tile status = the dashboard's per-kind status (GET /api/admin/dashboard: the LATEST of the last
+ * connection test and the last finished sync), so a tile never says 연결됨 while /admin says 오류.
+ * The connection only supplies the explanatory hint.
+ */
+export function deriveStatus(c: Connection | undefined, dash: DashConnection | undefined): DerivedStatus {
   if (!c) return { status: "NONE", hint: "아직 연결 정보가 없습니다" };
   if (c.service_kind !== "MOCK" && !c.has_key) return { status: "NONE", hint: "인증키가 없습니다" };
-  if (c.status === "FAILED") return { status: "ERROR", hint: c.enabled ? null : "사용 중지됨" };
-  if (!c.enabled) return { status: "NONE", hint: "사용 중지됨" };
-  if (c.status === "OK") return { status: "CONNECTED", hint: null };
-  return { status: "NONE", hint: "연결 테스트가 필요합니다" };
+  if (!dash) return { status: "NONE", hint: "상태를 확인하는 중입니다" };
+  if (dash.status === "CONNECTED") return { status: "CONNECTED", hint: null };
+  if (dash.status === "ERROR") return { status: "ERROR", hint: null };
+  return { status: "NONE", hint: c.enabled ? "연결 테스트가 필요합니다" : "사용 중지됨" };
 }
 
-const RANK: Record<TileStatus, number> = { CONNECTED: 2, ERROR: 1, NONE: 0 };
-
-/** The connection that represents a kind on its tile: the best state wins, newest first on ties. */
+/** The connection that represents a kind on its tile: a usable, tested one first, newest first on ties. */
 export function pickConnection(list: Connection[] | undefined, kind: string): Connection | undefined {
-  const of = (list ?? []).filter((c) => c.service_kind === kind);
-  return [...of].sort((a, b) => RANK[deriveStatus(b).status] - RANK[deriveStatus(a).status])[0];
+  const score = (c: Connection) => (c.enabled && c.has_key ? 2 : 0) + (c.status === "OK" ? 1 : 0);
+  return (list ?? []).filter((c) => c.service_kind === kind).sort((a, b) => score(b) - score(a))[0];
 }
 
 // ---- messages --------------------------------------------------------------------------------

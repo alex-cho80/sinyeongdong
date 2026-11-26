@@ -68,6 +68,14 @@ test("create a district, import a synthetic 편입 필지 CSV through the wizard
 
   // rollback removes the imported 편입 필지 again
   await boundary.getByRole("button", { name: "되돌리기" }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText("가져온 2건을 삭제합니다");
+  await expect(confirm.getByRole("button", { name: "취소" })).toBeFocused();
+  await confirm.getByRole("button", { name: "취소" }).click(); // cancelling removes nothing
+  const stillThere = (await (await ctx.request.get(`/api/admin/gis/status?district_id=${district.id}`)).json()) as { official_parcels: number };
+  expect(stillThere.official_parcels).toBe(2);
+  await boundary.getByRole("button", { name: "되돌리기" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "되돌리기 확인" }).click();
   await expect(boundary.getByTestId("import-result")).toContainText("되돌렸습니다");
   const status = (await (await ctx.request.get(`/api/admin/gis/status?district_id=${district.id}`)).json()) as { official_parcels: number };
   expect(status.official_parcels).toBe(0);

@@ -34,6 +34,13 @@ interface Props {
 
 type Phase = { name: "idle" } | { name: "preview"; batch: ImportBatch } | { name: "approved"; batch: ImportBatch } | { name: "rolled_back"; batch: ImportBatch };
 
+/** rows the approved batch applied (what a rollback will undo) */
+const batchApplied = (p: Phase): number => {
+  if (p.name === "idle") return 0;
+  const a = p.batch.summary?.applied?.applied;
+  return typeof a === "number" ? a : 0;
+};
+
 const n = (v: unknown) => formatNumber(typeof v === "number" ? v : 0);
 
 /**
@@ -54,6 +61,8 @@ export function ImportWizard({ kind, label, columns = [], extraFields, onDone }:
   const [busy, setBusy] = useState<"upload" | "approve" | "discard" | "rollback" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [conflicts, setConflicts] = useState<{ count: number; items: RollbackConflict[] } | null>(null);
+  const [confirm, setConfirm] = useState<"rollback" | "discard" | null>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
 
   const reset = () => {
@@ -286,7 +295,7 @@ export function ImportWizard({ kind, label, columns = [], extraFields, onDone }:
                 <Button type="button" disabled={busy !== null || (s.error_rows > 0 && !skipErrors)} onClick={() => approve(batch)}>
                   승인
                 </Button>
-                <Button type="button" variant="outline" disabled={busy !== null} onClick={() => discard(batch)}>
+                <Button type="button" variant="outline" disabled={busy !== null} onClick={() => setConfirm("discard")}>
                   폐기
                 </Button>
               </div>
@@ -295,7 +304,7 @@ export function ImportWizard({ kind, label, columns = [], extraFields, onDone }:
           ) : (
             <div className="space-y-2">
               <p className="text-sm text-muted-foreground">관리자만 승인할 수 있습니다. 관리자가 미리보기를 승인하거나, 아래에서 폐기할 수 있습니다.</p>
-              <Button type="button" variant="outline" disabled={busy !== null} onClick={() => discard(batch)}>
+              <Button type="button" variant="outline" disabled={busy !== null} onClick={() => setConfirm("discard")}>
                 폐기
               </Button>
             </div>
@@ -311,7 +320,7 @@ export function ImportWizard({ kind, label, columns = [], extraFields, onDone }:
           </div>
           <div className="flex flex-wrap gap-2">
             {canApprove && (
-              <Button type="button" variant="outline" disabled={busy !== null} onClick={() => rollback(phase.batch, false)}>
+              <Button type="button" variant="outline" disabled={busy !== null} onClick={() => setConfirm("rollback")}>
                 되돌리기
               </Button>
             )}
@@ -333,6 +342,48 @@ export function ImportWizard({ kind, label, columns = [], extraFields, onDone }:
           </Button>
         </div>
       )}
+
+      <Dialog open={confirm !== null} onOpenChange={(o) => !o && setConfirm(null)}>
+        <DialogContent
+          role="alertdialog"
+          className="max-w-lg"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            cancelRef.current?.focus(); // the safe choice is the default
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{confirm === "discard" ? "미리보기를 폐기할까요?" : "가져오기를 되돌릴까요?"}</DialogTitle>
+            <DialogDescription>
+              {confirm === "discard"
+                ? "업로드한 내용이 서버에서 삭제되며 되돌릴 수 없습니다. 다시 하려면 파일을 새로 올려야 합니다."
+                : `${label}: ${kind === "consents" ? `가져온 ${n(batchApplied(phase))}건을 가져오기 이전 값으로 복원합니다.` : `가져온 ${n(batchApplied(phase))}건을 삭제합니다.`}`}
+            </DialogDescription>
+          </DialogHeader>
+          {confirm === "rollback" && kind === "district_parcels" && (
+            <p className="rounded-md bg-consent-pending-soft px-3 py-2 text-sm text-consent-pending-text">
+              공식 편입 필지 목록이 삭제되어, 다시 가져오기 전까지 구역 동기화를 실행할 수 없습니다.
+            </p>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button ref={cancelRef} type="button" variant="outline" onClick={() => setConfirm(null)}>
+              취소
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                const what = confirm;
+                setConfirm(null);
+                if (what === "discard" && phase.name === "preview") void discard(phase.batch);
+                if (what === "rollback" && phase.name === "approved") void rollback(phase.batch, false);
+              }}
+            >
+              {confirm === "discard" ? "폐기 확인" : "되돌리기 확인"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={conflicts !== null} onOpenChange={(o) => !o && setConflicts(null)}>
         <DialogContent role="alertdialog" className="max-w-lg">

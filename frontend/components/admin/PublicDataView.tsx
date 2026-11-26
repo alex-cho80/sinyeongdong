@@ -24,6 +24,7 @@ import {
   type RealKind,
   type SyncReport,
 } from "@/lib/connections";
+import { useDashboard } from "@/lib/dashboard";
 import { DISTRICTS_KEY, gisStatusKey, useDistricts, useGisStatus } from "@/lib/districts";
 import { errorMessage } from "@/lib/errors";
 import { hasRole, useSession } from "@/lib/session";
@@ -55,6 +56,8 @@ export function PublicDataView() {
   const districts = useDistricts();
   const district = districts.data?.[0];
   const gis = useGisStatus(district?.id);
+  const dashboard = useDashboard();
+  const dashOf = (kind: string) => dashboard.data?.connections.find((c) => c.service_kind === kind);
 
   const [panel, setPanel] = useState<Panel>(null);
   const [mockBusy, setMockBusy] = useState(false);
@@ -102,6 +105,8 @@ export function PublicDataView() {
     }
   }
   const canSync = reasons.length === 0 && !!district;
+  // non-blocking: the backend only needs enabled + key, but a failed last test is worth a look
+  const testFailed = REAL_KINDS.some((k) => pickConnection(list, k)?.status === "FAILED");
 
   async function runSync() {
     if (!district) return;
@@ -242,6 +247,7 @@ export function PublicDataView() {
             scopeNote={t.note}
             template={tpl(t.kind)}
             connection={pickConnection(list, t.kind)}
+            dash={dashOf(t.kind)}
             role={role}
           />
         ))
@@ -266,6 +272,9 @@ export function PublicDataView() {
             <Button type="button" disabled={!canSync || syncBusy} aria-describedby={reasons.length > 0 ? reasonsId : undefined} onClick={runSync}>
               {syncBusy ? "동기화 중… (시간이 걸릴 수 있습니다)" : "편입 필지 기준 동기화 실행"}
             </Button>
+            {testFailed && (
+              <p className="text-sm font-medium text-consent-pending-text">연결 테스트가 실패한 연결이 있습니다. 동기화 전에 해당 연결을 확인하세요.</p>
+            )}
             {reasons.length > 0 && (
               <ul id={reasonsId} className="list-disc pl-5 text-sm text-muted-foreground">
                 {reasons.map((r) => (
@@ -313,6 +322,7 @@ export function PublicDataView() {
             title={`시험용(MOCK) 연결: ${c.service_name}`}
             scopeNote="실제 공공데이터가 아닙니다. 흐름 확인용입니다."
             connection={c}
+            dash={dashOf("MOCK")}
             role={role}
           />
         ))}

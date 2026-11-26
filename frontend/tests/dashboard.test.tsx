@@ -86,7 +86,7 @@ describe("DashboardView", () => {
     setup(DASH);
     const card = await screen.findByTestId("stat-unclassified");
     expect(card).toHaveTextContent("6");
-    expect(within(card).getByRole("link", { name: /건물 유형 확정/ })).toHaveAttribute("href", "/admin/housing");
+    expect(within(card).getByRole("link", { name: /건물 유형 확정/ })).toHaveAttribute("href", "/admin/buildings/housing");
     expect(screen.getByTestId("stat-unmatched")).toHaveTextContent("2");
     expect(screen.getByTestId("stat-boundary")).toHaveTextContent("미확보");
   });

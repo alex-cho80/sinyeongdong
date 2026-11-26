@@ -1,7 +1,6 @@
-import { HousingView } from "@/components/admin/HousingView";
+import { redirect } from "next/navigation";
 
-export const metadata = { title: "건물 유형 확정" };
-
+/** Old location of 건물 유형 확정; it now lives under 건축물 관리. */
 export default function Page() {
-  return <HousingView />;
+  redirect("/admin/buildings/housing");
 }

@@ -134,6 +134,9 @@ describe("ImportWizard", () => {
     });
     await upload(user);
     await user.click(await screen.findByRole("button", { name: "폐기" }));
+    const dlg = await screen.findByRole("alertdialog");
+    expect(of("POST", /discard$/)).toHaveLength(0);
+    await user.click(within(dlg).getByRole("button", { name: "폐기 확인" }));
     await waitFor(() => expect(of("POST", /b1\/discard$/)).toHaveLength(1));
     expect(await screen.findByRole("button", { name: "미리보기 만들기" })).toBeInTheDocument();
   });
@@ -190,8 +193,11 @@ describe("ImportWizard", () => {
     await upload(user);
     await user.click(await screen.findByRole("button", { name: "승인" }));
     await user.click(await screen.findByRole("button", { name: "되돌리기" }));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(of("POST", /rollback$/)).toHaveLength(0); // nothing sent before confirming
+    await user.click(within(confirm).getByRole("button", { name: "되돌리기 확인" }));
 
-    const dialog = await screen.findByRole("alertdialog");
+    const dialog = await screen.findByRole("alertdialog", { name: /충돌 2건/ });
     expect(dialog).toHaveTextContent("2건");
     expect(dialog).toHaveTextContent("가져온 뒤 수정됨");
     expect(of("POST", /rollback$/)[0]!.body).toEqual({ force_partial: false });
@@ -201,6 +207,39 @@ describe("ImportWizard", () => {
     await waitFor(() => expect(of("POST", /rollback$/)).toHaveLength(2));
     expect(of("POST", /rollback$/)[1]!.body).toEqual({ force_partial: true });
     expect(await screen.findByTestId("import-result")).toHaveTextContent("되돌렸습니다");
+  });
+
+  it("rollback confirm names what is removed, defaults focus to 취소, and cancel sends nothing", async () => {
+    const { user, of } = setup((c) => {
+      if (c.path === "/api/admin/imports" && c.method === "POST") return json(clean(), 201);
+      if (c.path.endsWith("/approve")) return json(approved({ applied: 9, skipped_duplicates: 1, skipped_error_rows: 0, created_parcel_stubs: 4 }));
+      return undefined;
+    });
+    await upload(user);
+    await user.click(await screen.findByRole("button", { name: "승인" }));
+    await user.click(await screen.findByRole("button", { name: "되돌리기" }));
+    const dlg = await screen.findByRole("alertdialog");
+    expect(dlg).toHaveTextContent("가져온 9건을 삭제합니다");
+    expect(dlg).toHaveTextContent("공식 편입 필지 목록");
+    expect(dlg).toHaveTextContent("구역 동기화");
+    expect(within(dlg).getByRole("button", { name: "취소" })).toHaveFocus();
+    await user.click(within(dlg).getByRole("button", { name: "취소" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(of("POST", /rollback$/)).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "되돌리기" }));
+    await screen.findByRole("alertdialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(of("POST", /rollback$/)).toHaveLength(0);
+  });
+
+  it("discard confirm: cancel sends nothing", async () => {
+    const { user, of } = setup((c) => (c.path === "/api/admin/imports" && c.method === "POST" ? json(batch(), 201) : undefined));
+    await upload(user);
+    await user.click(await screen.findByRole("button", { name: "폐기" }));
+    const dlg = await screen.findByRole("alertdialog");
+    await user.click(within(dlg).getByRole("button", { name: "취소" }));
+    expect(of("POST", /discard$/)).toHaveLength(0);
   });
 
   it("minimal column mapping sends column_map JSON", async () => {

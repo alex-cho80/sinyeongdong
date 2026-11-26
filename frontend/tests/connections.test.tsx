@@ -63,11 +63,25 @@ const conn = (kind: string, over: Rec = {}): Rec => ({
   ...over,
 });
 
+/** Mirrors admin_dashboard._conn_status for connections whose only event is the last test. */
+function dashFor(list: Rec[]): Rec[] {
+  const kinds = ["ADDRESS", "BUILDING_REGISTER", "LAND_REGISTER"];
+  for (const c of list) if (!kinds.includes(String(c.service_kind))) kinds.push(String(c.service_kind));
+  return kinds.map((k) => {
+    const c = list.find((x) => x.service_kind === k);
+    const keyed = !!c && (c.has_key || k === "MOCK");
+    const status = c && keyed && c.enabled && c.last_test_ok !== null ? (c.last_test_ok ? "CONNECTED" : "ERROR") : "NOT_CONFIGURED";
+    return { service_kind: k, status, last_sync_at: null, last_error: status === "ERROR" ? "auth_failed:401" : null };
+  });
+}
+
 interface Opts {
   role?: string;
   connections?: Rec[];
   districts?: Rec[];
   gis?: Rec;
+  /** per-kind rows of GET /api/admin/dashboard; computed from `connections` like the backend when omitted */
+  dashboard?: Rec[];
   extra?: (c: Call) => Response | Promise<Response> | undefined;
 }
 
@@ -95,6 +109,7 @@ function setup(opts: Opts = {}) {
       state.connections = [...state.connections, created];
       return json(created, 201);
     }
+    if (c.path === "/api/admin/dashboard") return json({ connections: opts.dashboard ?? dashFor(state.connections) });
     if (c.path === "/api/admin/districts") return json(opts.districts ?? []);
     if (c.path === "/api/admin/gis/status")
       return json(opts.gis ?? { boundary: "UNAVAILABLE", boundary_version: null, parcels_with_geometry: 0, official_parcels: 0, spatial_matched: 0 });
@@ -327,6 +342,64 @@ describe("connection editor: roles and validation", () => {
   });
 });
 
+describe("tile status uses the dashboard rule (latest of test or sync)", () => {
+  it("test OK, then a failed sync -> the tile says 오류 with the scrubbed reason, like the dashboard", async () => {
+    setup({
+      connections: [conn("ADDRESS", { status: "OK", last_test_ok: true })],
+      dashboard: [
+        { service_kind: "ADDRESS", status: "ERROR", last_sync_at: "2026-11-26T02:00:00Z", last_error: "auth_failed:E0014 key expired" },
+        { service_kind: "BUILDING_REGISTER", status: "NOT_CONFIGURED", last_sync_at: null, last_error: null },
+        { service_kind: "LAND_REGISTER", status: "NOT_CONFIGURED", last_sync_at: null, last_error: null },
+      ],
+    });
+    renderView();
+    const t = await tile(/주소 API/);
+    await waitFor(() => expect(t.getByTestId("status-ADDRESS")).toHaveTextContent("오류"));
+    expect(t.getByText(/개발용 승인키가 만료되었습니다/)).toBeInTheDocument();
+  });
+
+  it("no key -> 미연결; disabled -> not 연결됨", async () => {
+    setup({ connections: [conn("ADDRESS", { has_key: false, key_masked: null }), conn("BUILDING_REGISTER", { enabled: false })] });
+    renderView();
+    await waitFor(() => expect(screen.getByTestId("status-ADDRESS")).toHaveTextContent("미연결"));
+    expect(screen.getByTestId("status-BUILDING_REGISTER")).not.toHaveTextContent("연결됨");
+    expect(screen.getByTestId("status-BUILDING_REGISTER")).toHaveTextContent("미연결");
+  });
+});
+
+describe("password-manager hints and stale key state", () => {
+  it("key input carries the password-manager opt-out attributes", async () => {
+    setup();
+    const { user } = renderView();
+    const t = await tile(/주소 API/);
+    await user.click(await t.findByRole("button", { name: "연결 설정" }));
+    const input = t.getByLabelText("인증키", { exact: true });
+    expect(input).toHaveAttribute("data-1p-ignore");
+    expect(input).toHaveAttribute("data-lpignore", "true");
+    expect(input).toHaveAttribute("data-bwignore");
+    expect(input).toHaveAttribute("data-form-type", "other");
+  });
+
+  it("typed key and show state are wiped when the key field is hidden again", async () => {
+    setup({ connections: [conn("ADDRESS")] });
+    const { user } = renderView();
+    const t = await tile(/주소 API/);
+    await user.click(await t.findByRole("button", { name: "연결 설정" }));
+    const ep = t.getByLabelText(/엔드포인트/);
+    await user.type(ep, "x"); // endpoint changed -> key field appears
+    await user.click(t.getByLabelText("인증키", { exact: true }));
+    await user.paste(KEY);
+    await user.click(t.getByRole("button", { name: "인증키 표시" }));
+    await user.type(ep, "{Backspace}"); // back to the stored endpoint -> key field disappears
+    expect(t.queryByLabelText("인증키", { exact: true })).toBeNull();
+    expect(document.body.textContent).not.toContain(KEY);
+    await user.type(ep, "x");
+    const again = t.getByLabelText("인증키", { exact: true });
+    expect(again).toHaveValue("");
+    expect(again).toHaveAttribute("type", "password");
+  });
+});
+
 describe("tiles, links, test, logs, mock", () => {
   it("official links open in a new tab with rel noopener noreferrer", async () => {
     setup();
@@ -485,6 +558,13 @@ describe("district sync (05)", () => {
     renderView();
     expect(await syncBtn()).toBeDisabled();
     expect(await screen.findByText(/토지대장 연결이 필요합니다/)).toBeInTheDocument();
+  });
+
+  it("warns (without blocking) when a required connection's last test failed", async () => {
+    setup({ connections: [conn("ADDRESS"), conn("BUILDING_REGISTER", { status: "FAILED", last_test_ok: false }), conn("LAND_REGISTER")], districts: [D], gis: gisWith(5) });
+    renderView();
+    expect(await screen.findByText(/연결 테스트가 실패한 연결이 있습니다/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "편입 필지 기준 동기화 실행" })).toBeEnabled());
   });
 
   it("enabled when ready; runs POST sync-district and renders the report", async () => {
