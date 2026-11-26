@@ -23,17 +23,26 @@ const SITE_TITLE = process.env.NEXT_PUBLIC_SITE_TITLE || "신영동 너와나우
 const INTENT_BASIS = "동의 의사가 확인된 대상 ÷ 전체 산정 대상 (미확인·보류·비동의 포함). 추진 현황 지표입니다.";
 const OFFICIAL_BASIS = "승인된 정책과 검증된 동의서 기준으로 산정합니다.";
 
-function DataBanner({ source }: { source: PublicSummary["data_source"] }) {
-  if (source === "REAL") return null;
-  const text = source === "NONE" ? "집계 대상 데이터가 아직 없습니다" : "시험 데이터입니다 — 실제 현황이 아닙니다";
+/**
+ * Always-present polite live region (empty for REAL data). The banner text is
+ * inserted into an existing region so screen readers announce it; the text
+ * does not change between 30 s polls, so it is not announced again.
+ */
+function DataBanner({ source }: { source: PublicSummary["data_source"] | undefined }) {
+  const text =
+    source === undefined || source === "REAL"
+      ? null
+      : source === "NONE"
+        ? "집계 대상 데이터가 아직 없습니다"
+        : "시험 데이터입니다 — 실제 현황이 아닙니다";
   return (
-    <div
-      role="status"
-      aria-label="데이터 안내"
-      className="flex items-center justify-center gap-2 border-b border-consent-pending bg-consent-pending-soft px-4 py-3 text-center text-sm font-semibold text-consent-pending-text"
-    >
-      <TriangleAlert aria-hidden="true" className="h-4 w-4 shrink-0" />
-      <span>{text}</span>
+    <div role="status" aria-live="polite" aria-atomic="true" aria-label="데이터 안내">
+      {text && (
+        <div className="flex items-center justify-center gap-2 border-b border-consent-pending bg-consent-pending-soft px-4 py-3 text-center text-sm font-semibold text-consent-pending-text">
+          <TriangleAlert aria-hidden="true" className="h-4 w-4 shrink-0" />
+          <span>{text}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -77,8 +86,9 @@ function Content({ data }: { data: PublicSummary }) {
   // only claim the privacy reason when the response actually contains suppressed counts
   const suppressed = Object.values(data.counts).some(isSuppressed);
   const missingReason = unavailable ? "대상 확정 전" : suppressed ? `${PRIVACY_NOTE}.` : "현재 산정할 수 없습니다.";
+  const officialRate = unavailable ? null : data.official_rate;
   const officialReason =
-    data.official_rate === null
+    officialRate === null
       ? !unavailable && !suppressed
         ? "검증이 끝나지 않아 아직 산정하지 않았습니다."
         : missingReason
@@ -100,7 +110,7 @@ function Content({ data }: { data: PublicSummary }) {
           <RateBar
             label="공식(잠정) 동의율"
             basis={OFFICIAL_BASIS}
-            rate={data.official_rate}
+            rate={officialRate}
             status={data.official_status}
             reason={officialReason}
             footer={
@@ -145,7 +155,7 @@ export function PublicDashboard() {
 
   return (
     <>
-      {data && <DataBanner source={data.data_source} />}
+      <DataBanner source={data?.data_source} />
       <div className="mx-auto w-full max-w-5xl px-4 pb-10">
         <Header />
         <main id="main" className="mt-4">

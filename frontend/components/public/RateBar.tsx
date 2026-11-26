@@ -20,7 +20,9 @@ interface Props {
   className?: string;
 }
 
-export function RateBar({ label, basis, rate, status, reason, footer, className }: Props) {
+export function RateBar({ label, basis, rate: rawRate, status, reason, footer, className }: Props) {
+  // an UNAVAILABLE status means "cannot be computed": a stray number must never be shown
+  const rate = status === "UNAVAILABLE" ? null : rawRate;
   const id = `rate-${label.replace(/[^0-9A-Za-z가-힣]+/g, "-")}`;
   const badge = status && status !== "UNAVAILABLE" ? BADGE[status] : null;
   const pct = rate === null ? null : Math.min(100, Math.max(0, Math.round(rate * 1000) / 10));

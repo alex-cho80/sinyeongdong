@@ -7,7 +7,7 @@ import { PublicDashboard } from "@/components/public/PublicDashboard";
 import { RateBar } from "@/components/public/RateBar";
 import { TrendChart } from "@/components/public/TrendChart";
 import { TypeBreakdown } from "@/components/public/TypeBreakdown";
-import type { PublicSummary } from "@/lib/public";
+import { publicSummaryOptions, type PublicSummary } from "@/lib/public";
 
 // ECharts needs a canvas; the chart shell is exercised in e2e. Tests cover the data/table layer.
 vi.mock("@/components/public/EChart", () => ({ default: () => <div data-testid="echart" /> }));
@@ -257,5 +257,82 @@ describe("PublicDashboard", () => {
     mockFetch({ detail: "rate_limited" }, 429);
     renderPage();
     expect(await screen.findByRole("alert")).toHaveTextContent("잠시 후 다시 시도해 주세요");
+  });
+});
+
+describe("review fixes", () => {
+  it("UNAVAILABLE with a stray number shows 산정 불가, no progressbar and no percentage (RateBar)", () => {
+    render(<RateBar label="공식(잠정) 동의율" basis="정의" rate={0.42} status="UNAVAILABLE" reason="대상 확정 전" />);
+    expect(screen.getByText("산정 불가")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByText(/%/)).toBeNull();
+  });
+
+  it("UNAVAILABLE with a stray official_rate never presents it as official (page)", async () => {
+    mockFetch({ ...base, official_status: "UNAVAILABLE", official_rate: 0.42, intent_rate: null });
+    renderPage();
+    const b = (await screen.findByText("공식(잠정) 동의율")).closest("section")!;
+    expect(b).toHaveTextContent("산정 불가");
+    expect(b).not.toHaveTextContent("42.0%");
+    expect(b).not.toHaveTextContent("공식 값");
+    expect(within(b).queryByRole("progressbar")).toBeNull();
+    expect(within(b).queryByText("공식")).toBeNull();
+  });
+
+  it("PROVISIONAL with a null rate shows 산정 불가 and a reason", async () => {
+    mockFetch({ ...base, official_rate: null });
+    renderPage();
+    const b = (await screen.findByText("공식(잠정) 동의율")).closest("section")!;
+    expect(within(b).getByText("산정 불가")).toBeInTheDocument();
+    expect(within(b).getByText("잠정")).toBeInTheDocument();
+    expect(b).toHaveTextContent("아직 산정하지 않았습니다");
+    expect(within(b).queryByRole("progressbar")).toBeNull();
+  });
+
+  it("OFFICIAL explanation only for OFFICIAL with a number", async () => {
+    mockFetch({ ...base, official_status: "OFFICIAL", official_rate: 0.7 });
+    renderPage();
+    const b = (await screen.findByText("공식(잠정) 동의율")).closest("section")!;
+    expect(b).toHaveTextContent("70.0%");
+    expect(b).toHaveTextContent("공식 값");
+  });
+
+  it("banner for MIXED data_source", async () => {
+    mockFetch({ ...base, data_source: "MIXED" });
+    renderPage();
+    expect(await screen.findByText("시험 데이터입니다 — 실제 현황이 아닙니다")).toBeInTheDocument();
+  });
+
+  it("banner live region is in the DOM before data arrives, empty for REAL, and filled in place", async () => {
+    let resolve!: (r: Response) => void;
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => new Promise<Response>((r) => (resolve = r))));
+    renderPage();
+    const region = screen.getByRole("status", { name: "데이터 안내" });
+    expect(region).toBeEmptyDOMElement();
+    expect(region).toHaveAttribute("aria-live", "polite");
+    resolve(json({ ...base, data_source: "MOCK" }));
+    await screen.findByText("시험 데이터입니다 — 실제 현황이 아닙니다");
+    expect(screen.getByRole("status", { name: "데이터 안내" })).toBe(region);
+  });
+
+  it("banner region stays empty for REAL", async () => {
+    mockFetch(base);
+    renderPage();
+    await screen.findByText("공식(잠정) 동의율");
+    expect(screen.getByRole("status", { name: "데이터 안내" })).toBeEmptyDOMElement();
+  });
+
+  it("a legitimate 0 count renders 0, not — or '0 미만'", () => {
+    render(<KpiCards data={{ ...base, counts: { ...base.counts, pending: 0 }, additional_needed: 0 }} />);
+    const li = screen.getByText("보류").closest("li")!;
+    expect(li).toHaveTextContent(/^보류0$/);
+    expect(li).not.toHaveTextContent("미만");
+    expect(screen.getByText("추가 필요 동의").closest("li")).toHaveTextContent(/^추가 필요 동의0$/);
+  });
+
+  it("query options poll every 30 s and refetch on window focus", () => {
+    expect(publicSummaryOptions.refetchInterval).toBe(30000);
+    expect(publicSummaryOptions.refetchOnWindowFocus).toBe(true);
+    expect(publicSummaryOptions.queryKey).toEqual(["public", "summary"]);
   });
 });

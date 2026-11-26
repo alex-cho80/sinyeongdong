@@ -61,19 +61,23 @@ test("mobile 375px has no horizontal scroll", async ({ page }) => {
   expect(scrollWidth).toBeLessThanOrEqual(innerWidth);
 });
 
-test("shows 산정 불가 and the 시험/없음 banner on an empty database", async ({ page }) => {
+// The two state tests are explicit about the DB state they need and SKIP (visibly, with a reason)
+// when the database is in the other state; run once empty and once after seed_public_mock.py.
+test("shows 산정 불가 and the 없음 banner on an empty database", async ({ page }) => {
   const data = await openWithSummary(page);
-  // never 0% for a missing rate
-  const banner = page.getByRole("status", { name: "데이터 안내" });
-  if (data.data_source === "NONE") {
-    await expect(banner).toContainText("집계 대상 데이터가 아직 없습니다");
-    await expect(page.getByText("산정 불가").first()).toBeVisible();
-    await expect(page.getByRole("progressbar")).toHaveCount(0);
-  } else {
-    // database was seeded with mock data: the persistent test-data banner must show instead
-    expect(["MOCK", "MIXED"]).toContain(data.data_source);
-    await expect(banner).toContainText("시험 데이터입니다 — 실제 현황이 아닙니다");
-  }
+  test.skip(data.data_source !== "NONE", `needs an empty e2e database (data_source is ${data.data_source}); run before seed_public_mock.py`);
+  await expect(page.getByRole("status", { name: "데이터 안내" })).toContainText("집계 대상 데이터가 아직 없습니다");
+  await expect(page.getByText("산정 불가").first()).toBeVisible();
+  await expect(page.getByRole("progressbar")).toHaveCount(0);
+  await expect(page.getByText(/(^|\s)0(\.0)?%/)).toHaveCount(0);
+});
+
+test("shows the 시험 데이터 banner and real rates on a MOCK-seeded database", async ({ page }) => {
+  const data = await openWithSummary(page);
+  test.skip(data.data_source !== "MOCK", `needs MOCK data (data_source is ${data.data_source}); run seed_public_mock.py first`);
+  await expect(page.getByRole("status", { name: "데이터 안내" })).toContainText("시험 데이터입니다 — 실제 현황이 아닙니다");
+  expect(data.intent_rate).not.toBeNull();
+  await expect(page.getByRole("progressbar")).toHaveCount(1);
 });
 
 test("numbers shown come from the API response", async ({ page }) => {

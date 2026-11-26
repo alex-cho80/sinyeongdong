@@ -74,14 +74,14 @@ export const fetchPublicSummary = () =>
 
 export const REFRESH_MS = 30_000;
 
-export function usePublicSummary() {
-  return useQuery({
-    queryKey: ["public", "summary"],
-    queryFn: fetchPublicSummary,
-    refetchInterval: REFRESH_MS,
-    refetchOnWindowFocus: true,
-    staleTime: 0,
-    // a transient failure should not blank a page that already has data
-    retry: (count, err) => count < 2 && !(err as { status?: number }).status,
-  });
-}
+export const publicSummaryOptions = {
+  queryKey: ["public", "summary"] as const,
+  queryFn: fetchPublicSummary,
+  refetchInterval: REFRESH_MS,
+  refetchOnWindowFocus: true,
+  staleTime: 0,
+  // a transient failure should not blank a page that already has data
+  retry: (count: number, err: unknown) => count < 2 && !(err as { status?: number }).status,
+};
+
+export const usePublicSummary = () => useQuery(publicSummaryOptions);
