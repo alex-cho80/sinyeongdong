@@ -94,6 +94,22 @@ describe("RateBar", () => {
     render(<RateBar label="공식(잠정) 동의율" basis="정의" rate={0.55} status="OFFICIAL" />);
     expect(screen.getByText("공식")).toBeInTheDocument();
   });
+
+  it("I12: OFFICIAL with a withheld (null) rate shows 산정 불가 and NO 공식 badge", () => {
+    render(<RateBar label="공식(잠정) 동의율" basis="정의" rate={null} status="OFFICIAL" reason="일부 집계 비공개" />);
+    expect(screen.getByText("산정 불가")).toBeInTheDocument();
+    expect(screen.getByText("일부 집계 비공개")).toBeInTheDocument();
+    expect(screen.queryByText("공식")).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("I12: the public page explains a withheld OFFICIAL rate without the 공식 badge", async () => {
+    mockFetch({ ...base, official_status: "OFFICIAL", official_rate: null, target_ratio: 0.5 });
+    renderPage();
+    const b = (await screen.findByText("공식(잠정) 동의율")).closest("section")!;
+    expect(within(b).getByText("산정 불가")).toBeInTheDocument();
+    expect(within(b).queryByText("공식")).toBeNull();
+  });
 });
 
 describe("KpiCards", () => {

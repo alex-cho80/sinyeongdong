@@ -24,7 +24,10 @@ export function RateBar({ label, basis, rate: rawRate, status, reason, footer, c
   // an UNAVAILABLE status means "cannot be computed": a stray number must never be shown
   const rate = status === "UNAVAILABLE" ? null : rawRate;
   const id = `rate-${label.replace(/[^0-9A-Za-z가-힣]+/g, "-")}`;
-  const badge = status && status !== "UNAVAILABLE" ? BADGE[status] : null;
+  // 공식 qualifies a FIGURE: OFFICIAL with no numeric rate (withheld by the small-cell rule) shows
+  // only "산정 불가" + its reason, never a 공식 badge. 잠정 describes the state and stays (Task 13 ruling).
+  const badge =
+    status === "PROVISIONAL" || (status === "OFFICIAL" && rate !== null) ? BADGE[status] : null;
   const pct = rate === null ? null : Math.min(100, Math.max(0, Math.round(rate * 1000) / 10));
 
   return (
