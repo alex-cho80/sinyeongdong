@@ -39,10 +39,13 @@ export function KpiCards({ data }: { data: PublicSummary }) {
     { key: "pending", label: "보류", value: data.counts.pending, Icon: Clock, iconCls: "text-consent-pending", valueCls: "text-consent-pending-text" },
     { key: "unknown", label: "미확인", value: data.counts.unknown, Icon: CircleHelp, iconCls: "text-consent-unknown", valueCls: "text-consent-unknown-text" },
   ];
-  const totals = [
+  // 세대수 and 가구수 are separate register figures (다가구 = 가구수). null = unknown: "—" and,
+  // when some buildings lack the value, "n건 미확인" — a partial sum is never shown as a total.
+  const totals: { label: string; value: number | null; unknown?: number }[] = [
     { label: "전체 필지", value: data.parcels },
     { label: "전체 건축물", value: data.buildings },
-    { label: "전체 세대(가구)", value: data.households },
+    { label: "세대수", value: data.households, unknown: data.households_unknown_buildings },
+    { label: "가구수", value: data.dwellings, unknown: data.dwellings_unknown_buildings },
   ];
 
   return (
@@ -60,11 +63,22 @@ export function KpiCards({ data }: { data: PublicSummary }) {
           </li>
         ))}
       </ul>
-      <dl aria-label="대상 규모" className="grid grid-cols-3 gap-3">
+      <dl aria-label="대상 규모" className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {totals.map((t) => (
           <div key={t.label} className="rounded-lg border border-border bg-surface p-3 text-center shadow-sm">
             <dt className="text-xs font-medium text-muted-foreground">{t.label}</dt>
-            <dd className="mt-1 text-lg font-bold tabular-nums">{formatNumber(t.value)}</dd>
+            <dd className="mt-1 text-lg font-bold tabular-nums">
+              {t.value === null ? (
+                <span role="img" aria-label="확인되지 않음" title="확인되지 않음">
+                  —
+                </span>
+              ) : (
+                formatNumber(t.value)
+              )}
+            </dd>
+            {t.value === null && (t.unknown ?? 0) > 0 && (
+              <dd className="text-xs text-muted-foreground">{formatNumber(t.unknown!)}건 미확인</dd>
+            )}
           </div>
         ))}
       </dl>

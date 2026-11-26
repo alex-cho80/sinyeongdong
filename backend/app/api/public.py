@@ -191,11 +191,17 @@ def build_summary(db: Session) -> dict:
 
     # Asset counts follow the calculation scope (official 편입 필지 list once it exists).
     scope = scope_sql(db)
-    households, dwellings, buildings = db.execute(
-        select(func.coalesce(func.sum(Building.household_count), 0),
-               func.coalesce(func.sum(Building.dwelling_count), 0),
+    # 세대수 / 가구수: a partial sum is never shown as a total. None when there are no
+    # buildings or ANY in-scope building lacks the value (count of those reported).
+    hh_sum, hh_missing, dw_sum, dw_missing, buildings = db.execute(
+        select(func.sum(Building.household_count),
+               func.count().filter(Building.household_count.is_(None)),
+               func.sum(Building.dwelling_count),
+               func.count().filter(Building.dwelling_count.is_(None)),
                func.count()).where(scope.building())
     ).one()
+    households = int(hh_sum) if buildings and not hh_missing and hh_sum is not None else None
+    dwellings = int(dw_sum) if buildings and not dw_missing and dw_sum is not None else None
     parcels = db.scalar(select(func.count()).select_from(Parcel).where(scope.parcel())) or 0
 
     # Floored to the minute: second precision makes a single change easier to
@@ -207,8 +213,10 @@ def build_summary(db: Session) -> dict:
         updated_at=updated,
         parcels=parcels,
         buildings=buildings,
-        households=int(households),
-        dwellings=int(dwellings),
+        households=households,
+        dwellings=dwellings,
+        households_unknown_buildings=int(hh_missing or 0),
+        dwellings_unknown_buildings=int(dw_missing or 0),
         voter_units=voter_units,
         counts=counts,
         intent_rate=intent_rate,

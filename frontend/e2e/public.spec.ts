@@ -6,7 +6,8 @@ interface Summary {
   data_source: "MOCK" | "REAL" | "MIXED" | "NONE";
   parcels: number;
   buildings: number;
-  households: number;
+  households: number | null;
+  dwellings: number | null;
   voter_units: number | null;
   intent_rate: number | null;
   counts: Record<string, number | { suppressed: true; lt: number }>;
@@ -85,7 +86,10 @@ test("numbers shown come from the API response", async ({ page }) => {
   const fmt = (n: number) => n.toLocaleString("ko-KR");
   await expect(page.getByText("전체 필지").locator("xpath=..")).toContainText(fmt(data.parcels));
   await expect(page.getByText("전체 건축물").locator("xpath=..")).toContainText(fmt(data.buildings));
-  await expect(page.getByText("전체 세대(가구)").locator("xpath=..")).toContainText(fmt(data.households));
+  // I1: unknown 세대수/가구수 render "—" (never a partial sum or 0)
+  for (const [label, v] of [["세대수", data.households], ["가구수", data.dwellings]] as const) {
+    await expect(page.getByText(label, { exact: true }).locator("xpath=..")).toContainText(v === null ? "—" : fmt(v));
+  }
   const intentCard = page.locator("section", { has: page.getByRole("heading", { name: "의사 확인 기준 동의율", exact: true }) });
   if (data.intent_rate === null) {
     await expect(intentCard).toContainText("산정 불가");

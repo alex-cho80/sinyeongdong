@@ -18,7 +18,9 @@ const base: PublicSummary = {
   parcels: 120,
   buildings: 80,
   households: 150,
+  households_unknown_buildings: 0,
   dwellings: 140,
+  dwellings_unknown_buildings: 0,
   voter_units: 90,
   counts: { agree: 40, disagree: 20, pending: 15, unknown: 15 },
   intent_rate: 0.444,
@@ -120,11 +122,34 @@ describe("KpiCards", () => {
     }
   });
 
-  it("shows the plain KPI numbers", () => {
+  it("shows the plain KPI numbers with separate 세대수 and 가구수 cards", () => {
     render(<KpiCards data={base} />);
     expect(screen.getByText("전체 필지").parentElement).toHaveTextContent("120");
     expect(screen.getByText("전체 건축물").parentElement).toHaveTextContent("80");
-    expect(screen.getByText("전체 세대(가구)").parentElement).toHaveTextContent("150");
+    expect(screen.getByText("세대수").parentElement).toHaveTextContent("150");
+    expect(screen.getByText("가구수").parentElement).toHaveTextContent("140");
+    expect(screen.queryByText("전체 세대(가구)")).toBeNull();
+  });
+
+  it('unknown 세대수/가구수 render "—" with the number of unconfirmed buildings, never 0', () => {
+    render(
+      <KpiCards
+        data={{ ...base, households: null, households_unknown_buildings: 3, dwellings: null, dwellings_unknown_buildings: 0 }}
+      />,
+    );
+    const hh = screen.getByText("세대수").parentElement!;
+    expect(hh).toHaveTextContent("—");
+    expect(hh).toHaveTextContent("3건 미확인");
+    expect(hh).not.toHaveTextContent(/\b0\b/);
+    const dw = screen.getByText("가구수").parentElement!;
+    expect(dw).toHaveTextContent("—");
+    expect(dw).not.toHaveTextContent("미확인"); // no buildings at all: just unknown
+    expect(dw).not.toHaveTextContent(/\b0\b/);
+  });
+
+  it("a real 0 가구수 is shown as 0", () => {
+    render(<KpiCards data={{ ...base, dwellings: 0 }} />);
+    expect(screen.getByText("가구수").parentElement).toHaveTextContent("0");
   });
 });
 

@@ -15,8 +15,11 @@ export interface PublicSummary {
   updated_at: string | null;
   parcels: number;
   buildings: number;
-  households: number;
-  dwellings: number;
+  /** 세대수 / 가구수: null = unknown (no buildings, or `*_unknown_buildings` lack the value). */
+  households: number | null;
+  households_unknown_buildings: number;
+  dwellings: number | null;
+  dwellings_unknown_buildings: number;
   voter_units: number | null;
   counts: { agree: Count; disagree: Count; pending: Count; unknown: Count };
   intent_rate: number | null;

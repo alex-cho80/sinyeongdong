@@ -38,8 +38,12 @@ class PublicSummary(BaseModel):
     updated_at: datetime | None
     parcels: int
     buildings: int
-    households: int
-    dwellings: int
+    # 세대수 / 가구수 over the in-scope buildings; None = unknown (no buildings, or some
+    # building lacks the value: *_unknown_buildings says how many). Never a partial sum.
+    households: int | None
+    dwellings: int | None
+    households_unknown_buildings: int
+    dwellings_unknown_buildings: int
     voter_units: int | None
     counts: Counts
     intent_rate: float | None

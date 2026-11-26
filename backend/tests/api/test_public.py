@@ -221,7 +221,26 @@ def test_counts_of_assets(pc, db_session):
                             source=Source.MOCK))
     db_session.flush()
     d = get(pc)
-    assert (d["parcels"], d["buildings"], d["households"], d["dwellings"]) == (2, 2, 7, 2)
+    # I1: a partial sum is never shown as a total: B has no 가구수 -> dwellings unknown
+    assert (d["parcels"], d["buildings"], d["households"], d["dwellings"]) == (2, 2, 7, None)
+    assert d["households_unknown_buildings"] == 0 and d["dwellings_unknown_buildings"] == 1
+
+
+def test_households_unknown_when_any_building_lacks_the_value(pc, db_session):
+    db_session.add(Building(register_id="A", household_count=3, dwelling_count=0))
+    db_session.add(Building(register_id="B", household_count=None, dwelling_count=0))
+    db_session.add(Building(register_id="C", household_count=None, dwelling_count=0))
+    db_session.flush()
+    d = get(pc)
+    assert d["households"] is None and d["households_unknown_buildings"] == 2
+    assert d["dwellings"] == 0 and d["dwellings_unknown_buildings"] == 0  # a real 0
+
+
+def test_households_unknown_without_buildings(pc):
+    d = get(pc)
+    assert d["buildings"] == 0
+    assert d["households"] is None and d["dwellings"] is None  # never a fake 0
+    assert d["households_unknown_buildings"] == 0
 
 
 def test_owner_and_contact_never_in_body(pc, db_session):
