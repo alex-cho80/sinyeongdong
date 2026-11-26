@@ -64,6 +64,14 @@ class ConsentNotFound(Exception):
     pass
 
 
+class ConsentInvalid(Exception):
+    """Semantically invalid patch (422). Message is fixed text, never input."""
+
+
+# Fields whose change voids an existing document verification.
+_VERIFICATION_INPUTS = ("intent", "joint_agree_ratio", "document_submitted")
+
+
 class ConsentConflict(Exception):
     def __init__(self, code: str):
         super().__init__(code)
@@ -439,6 +447,18 @@ def set_consent(
             was_agree = Intent(rec.intent) is Intent.AGREE
             for k, v in changes.items():
                 setattr(rec, k, v)
+            after_pre = record_state(rec)
+            # A verification only covers the consent it was given for: any change
+            # to intent / joint ratio / submitted document voids it, unless this
+            # same patch (from a verifier role, enforced by the API) re-verifies.
+            touched = any(before[f] != after_pre[f] for f in _VERIFICATION_INPUTS)
+            reverified = changes.get("document_verified") is True
+            verification_reset = False
+            if touched and not reverified and rec.document_verified:
+                rec.document_verified = False
+                verification_reset = True
+            if reverified and not rec.document_submitted:
+                raise ConsentInvalid("document_verified requires a submitted document")
             if Intent(rec.intent) is Intent.AGREE and not was_agree:
                 rec.agreed_on = rec.confirmed_on or today_kst()
             rec.updated_by = actor_id
@@ -449,7 +469,8 @@ def set_consent(
             write_audit(
                 db, actor_id, "consent.update", f"consent:{voter_id}",
                 {"fields": sorted(changes), "intent_before": before["intent"],
-                 "intent_after": after["intent"], "version": rec.version},
+                 "intent_after": after["intent"], "version": rec.version,
+                 "verification_reset": verification_reset},
             )
             recalculate(db)
     except StaleDataError:

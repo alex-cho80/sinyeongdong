@@ -243,6 +243,9 @@ def put_consent(
     except svc.ConsentNotFound:
         db.rollback()
         raise HTTPException(status_code=404, detail="voter unit not found") from None
+    except svc.ConsentInvalid as e:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(e)) from None
     except svc.ConsentConflict as e:
         db.rollback()
         raise HTTPException(status_code=409, detail=e.code) from None

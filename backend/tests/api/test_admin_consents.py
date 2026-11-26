@@ -244,7 +244,7 @@ def test_provisional_snapshot_stores_null_target_even_with_approved_policy(
     csrf = login_as()
     for o in (world["a"], world["b"]):
         r = _put(sclient, csrf, _vid(db_session, o), intent="AGREE",
-                 document_verified=True, version=1)
+                 document_submitted=True, document_verified=True, version=1)
         assert r.status_code == 200, r.text
     s = r.json()["summary"]
     assert s["provisional"] is True and "UNVERIFIED_ASSETS" in s["reasons"]
@@ -412,3 +412,103 @@ def test_change_away_from_agree_is_plain_recorded_change(sclient, login_as, worl
     for removed in ({"withdraw": True}, {"requested_on": "2026-01-01"}, {"withdrawn": True}):
         assert _put(sclient, csrf, vid, version=3, **removed).status_code == 422
     assert sclient.get(f"{C}/deemed-candidates").status_code in (404, 405)
+
+
+# ---- document verification reset (review fix) -------------------------------
+def _rec(db, vid):
+    db.expire_all()
+    return db.scalar(select(ConsentRecord).where(ConsentRecord.voter_id == vid))
+
+
+def _verified_agree(sclient, csrf, vid, version=1, **extra):
+    """ADMIN (a verifier) agrees and verifies in one combined patch."""
+    r = _put(sclient, csrf, vid, intent="AGREE", document_submitted=True,
+             document_verified=True, version=version, **extra)
+    assert r.status_code == 200, r.text
+    return r
+
+
+def test_data_entry_intent_flip_resets_verification(sclient, login_as, world, db_session):
+    vid = _vid(db_session, world["a"])
+    r = _verified_agree(sclient, login_as("ADMIN"), vid)
+    # verifier's own combined patch keeps verification
+    assert r.json()["row"]["document_verified"] is True
+    assert r.json()["summary"]["official_agree"] == 1
+    csrf = login_as("DATA_ENTRY")
+    r = _put(sclient, csrf, vid, intent="DISAGREE", version=2)
+    assert r.status_code == 200, r.text
+    assert r.json()["row"]["document_verified"] is False
+    assert r.json()["summary"]["official_agree"] == 0
+    r = _put(sclient, csrf, vid, intent="AGREE", version=3)
+    assert r.status_code == 200, r.text
+    assert r.json()["row"]["document_verified"] is False
+    assert r.json()["summary"]["official_agree"] == 0
+    assert r.json()["summary"]["intent_agree"] == 1
+    hist = db_session.scalars(select(ConsentHistory).where(ConsentHistory.voter_id == vid)
+                              .order_by(ConsentHistory.created_at, ConsentHistory.id)).all()
+    flip = hist[1]
+    assert flip.before["document_verified"] is True and flip.after["document_verified"] is False
+    audits = db_session.scalars(
+        select(AuditLog).where(AuditLog.action == "consent.update")
+        .order_by(AuditLog.created_at, AuditLog.id)).all()
+    assert [a.detail.get("verification_reset") for a in audits].count(True) == 1
+
+
+def test_data_entry_joint_ratio_edit_resets_verification(sclient, login_as, world, db_session):
+    from app.services.consent_service import rebuild_voter_units, recalculate
+
+    db = db_session
+    c, d = _owner(db, "공유1"), _owner(db, "공유2")
+    p3 = Parcel(pnu="3" * 19)
+    db.add(p3)
+    db.flush()
+    _own(db, c, AssetType.LAND, p3)
+    _own(db, d, AssetType.LAND, p3)
+    rebuild_voter_units(db)
+    recalculate(db)
+    vid = _vid(db, c)
+    r = _verified_agree(sclient, login_as("ADMIN"), vid, joint_agree_ratio="0.5")
+    assert r.json()["summary"]["official_agree"] == 0  # below 3/4
+    csrf = login_as("DATA_ENTRY")
+    r = _put(sclient, csrf, vid, joint_agree_ratio="0.8", version=2)
+    assert r.status_code == 200, r.text
+    assert r.json()["row"]["document_verified"] is False
+    assert r.json()["summary"]["official_agree"] == 0
+    assert r.json()["summary"]["intent_agree"] == 1
+
+
+def test_document_submitted_change_resets_verification(sclient, login_as, world, db_session):
+    vid = _vid(db_session, world["a"])
+    _verified_agree(sclient, login_as("ADMIN"), vid)
+    r = _put(sclient, login_as("DATA_ENTRY"), vid, document_submitted=False, version=2)
+    assert r.status_code == 200
+    assert r.json()["row"]["document_verified"] is False
+    # unrelated fields do not reset verification
+    vb = _vid(db_session, world["b"])
+    _verified_agree(sclient, login_as("ADMIN", email="admin2@example.com"), vb)
+    r = _put(sclient, login_as("DATA_ENTRY", email="de2@example.com"), vb, note="메모", version=2)
+    assert r.json()["row"]["document_verified"] is True
+
+
+def test_admin_intent_edit_without_verified_flag_resets(sclient, login_as, world, db_session):
+    vid = _vid(db_session, world["a"])
+    csrf = login_as("ADMIN")
+    _verified_agree(sclient, csrf, vid)
+    r = _put(sclient, csrf, vid, intent="PENDING", version=2)
+    assert r.status_code == 200
+    assert r.json()["row"]["document_verified"] is False
+    assert _rec(db_session, vid).document_verified is False
+
+
+def test_verifying_without_submitted_document_is_422(sclient, login_as, world, db_session):
+    vid = _vid(db_session, world["a"])
+    _put(sclient, login_as("DATA_ENTRY"), vid, intent="AGREE", version=1)
+    csrf = login_as("CONSENT_REVIEWER")
+    r = _put(sclient, csrf, vid, document_verified=True, version=2)
+    assert r.status_code == 422
+    assert "true" not in r.text.lower()
+    assert _rec(db_session, vid).document_verified is False
+    assert _count(db_session, ConsentHistory) == 1
+    r = _put(sclient, login_as("ADMIN"), vid, document_verified=True,
+             document_submitted=False, version=2)
+    assert r.status_code == 422
