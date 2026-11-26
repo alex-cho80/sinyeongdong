@@ -259,7 +259,7 @@ export function OwnershipPanel({ ownerId, ownerships, onChanged }: { ownerId: st
         </Button>
       </div>
       {ownerships.length === 0 ? (
-        <p className="rounded-md border border-border bg-surface p-4 text-sm text-muted-foreground">등록된 소유 정보가 없습니다. 소유 정보가 있어야 동의 대상에 반영됩니다.</p>
+        <p className="rounded-md border border-border bg-surface p-4 text-sm text-muted-foreground">등록된 소유 정보가 없습니다. 소유 정보가 없어도 소유자는 동의 대상 계산에 포함될 수 있으니, 자산을 연결해 주세요.</p>
       ) : (
         <div className="overflow-x-auto rounded-md border border-border">
           <table aria-label="소유 정보 목록" className="w-full min-w-[34rem] text-left text-sm">

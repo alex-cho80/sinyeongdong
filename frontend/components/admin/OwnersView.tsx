@@ -90,7 +90,7 @@ function OwnerDialog({ owner, onClose, onSaved }: { owner: Owner | null; onClose
     },
     onSuccess: (o) => {
       invalidateAfterPeopleChange(qc);
-      onSaved(editing ? `${o.display_name} 소유자를 수정했습니다.` : `${o.display_name} 소유자를 등록했습니다. 소유 정보를 추가해야 동의 대상에 반영됩니다.`);
+      onSaved(editing ? `${o.display_name} 소유자를 수정했습니다.` : `${o.display_name} 소유자를 등록했습니다. 동의 대상이 다시 계산되었습니다. 이어서 소유 정보(토지·건축물·전유부)를 추가하세요.`);
     },
     onError: (e) => {
       setFormError(adminErrorMessage(e));
