@@ -377,23 +377,91 @@ def test_superseded_units_after_owner_merge(sclient, login_as, world, db_session
     assert snap.result["denominator"] == 1 and snap.result["intent_agree"] == 0
 
 
+def _denominator(db) -> int:
+    db.expire_all()
+    snap = db.scalars(
+        select(CalculationSnapshot).order_by(CalculationSnapshot.created_at.desc())
+    ).first()
+    return snap.result["denominator"]
+
+
 def test_ownership_change_rebuilds_voter_units(sclient, login_as, db_session):
+    """An owner alone is not a consent target; the first ownership makes it one."""
     csrf = login_as()
     snap0 = _count(db_session, CalculationSnapshot)
     r = sclient.post("/api/admin/people/owners",
                      json={"kind": "PRIVATE", "display_name": "박병철"}, headers={H: csrf})
     assert r.status_code == 201
     owner_id = r.json()["id"]
+    assert db_session.scalars(select(VoterUnitRow)).all() == []
+    assert _count(db_session, CalculationSnapshot) == snap0 + 1  # still recalculated
+    assert _denominator(db_session) == 0
+
+    p = Parcel(pnu="3" * 19)
+    db_session.add(p)
+    db_session.commit()
+    r = sclient.post("/api/admin/people/ownerships",
+                     json={"owner_id": owner_id, "asset_type": "LAND", "asset_id": str(p.id),
+                           "verified": True}, headers={H: csrf})
+    assert r.status_code == 201, r.text
     rows = db_session.scalars(select(VoterUnitRow)).all()
     assert [r.owner_ids for r in rows] == [[owner_id]]
     rec = db_session.scalar(select(ConsentRecord).where(ConsentRecord.voter_id == rows[0].voter_id))
     assert rec.intent == Intent.UNKNOWN
-    assert _count(db_session, CalculationSnapshot) == snap0 + 1
+    assert _denominator(db_session) == 1
     r = sclient.put(f"/api/admin/people/owners/{owner_id}",
                     json={"whereabouts_unknown": True}, headers={H: csrf})
     assert r.status_code == 200
     db_session.refresh(rows[0])
     assert rows[0].excluded is True
+
+
+def test_creating_an_owner_does_not_change_the_denominator(sclient, login_as, world, db_session):
+    csrf = login_as()
+    before = _denominator(db_session)
+    units_before = _count(db_session, VoterUnitRow)
+    r = sclient.post("/api/admin/people/owners",
+                     json={"kind": "PRIVATE", "display_name": "무자산"}, headers={H: csrf})
+    assert r.status_code == 201
+    assert _denominator(db_session) == before
+    assert _count(db_session, VoterUnitRow) == units_before
+    pub = sclient.post("/api/admin/people/owners",
+                       json={"kind": "PUBLIC", "agency_id": "AG-1", "display_name": "시험 기관"},
+                       headers={H: csrf})
+    assert pub.status_code == 201
+    assert _denominator(db_session) == before
+
+
+def test_deleting_the_last_ownership_deactivates_the_unit_keeping_history(
+    sclient, login_as, db_session
+):
+    csrf = login_as()
+    owner = sclient.post("/api/admin/people/owners",
+                         json={"kind": "PRIVATE", "display_name": "단일"}, headers={H: csrf}).json()
+    p = Parcel(pnu="4" * 19)
+    db_session.add(p)
+    db_session.commit()
+    own = sclient.post("/api/admin/people/ownerships",
+                       json={"owner_id": owner["id"], "asset_type": "LAND",
+                             "asset_id": str(p.id), "verified": True}, headers={H: csrf}).json()
+    vid = db_session.scalars(select(VoterUnitRow)).one().voter_id
+    assert _put(sclient, csrf, vid, intent="AGREE", version=1).status_code == 200
+    assert _denominator(db_session) == 1
+
+    assert sclient.delete(f"/api/admin/people/ownerships/{own['id']}", headers={H: csrf}).status_code == 204
+    db_session.expire_all()
+    row = db_session.scalars(select(VoterUnitRow).where(VoterUnitRow.voter_id == vid)).one()
+    assert row.active is False  # never deleted
+    rec = db_session.scalar(select(ConsentRecord).where(ConsentRecord.voter_id == vid))
+    assert rec.intent == Intent.AGREE  # consent kept
+    hist = db_session.scalars(
+        select(ConsentHistory).where(ConsentHistory.voter_id == vid).order_by(ConsentHistory.created_at)
+    ).all()
+    assert hist[-1].after["superseded"] is True and len(hist) >= 2
+    assert _denominator(db_session) == 0
+    assert sclient.get(C).json()["items"] == []
+    # the owner row itself is untouched
+    assert sclient.get(f"/api/admin/people/owners/{owner['id']}").status_code == 200
 
 
 def test_change_away_from_agree_is_plain_recorded_change(sclient, login_as, world, db_session):

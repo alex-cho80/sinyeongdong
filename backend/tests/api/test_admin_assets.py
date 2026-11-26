@@ -95,13 +95,17 @@ def test_building_with_two_parcels_and_many_units(sclient, login_as):
     assert r.status_code == 200 and r.json()["ho"] == "999"
 
 
-def test_get_unit_by_id(sclient, login_as):
-    csrf = login_as("READ_ONLY")
-    admin = login_as("ADMIN")
+def test_get_unit_by_id(sclient, make_user, full_login):
+    admin = full_login(make_user("admin-u@example.com", role="ADMIN"))
     b = sclient.post(f"{BASE}/buildings", json={"register_id": "REG-U"}, headers={H: admin}).json()
     u = sclient.post(
         f"{BASE}/buildings/{b['id']}/units", json={"dong": "1", "ho": "2"}, headers={H: admin}
     ).json()
+    sclient.post("/api/auth/logout", headers={H: admin})
+    # unauthenticated
+    assert sclient.get(f"{BASE}/units/{u['id']}").status_code == 401
+    # READ_ONLY may read it
+    full_login(make_user("ro-u@example.com", role="READ_ONLY"))
     got = sclient.get(f"{BASE}/units/{u['id']}")
     assert got.status_code == 200
     assert got.json()["building_id"] == b["id"] and got.json()["ho"] == "2"

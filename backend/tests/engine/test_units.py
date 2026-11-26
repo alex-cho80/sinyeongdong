@@ -139,3 +139,29 @@ def test_public_private_sharing_does_not_bridge_private_owners():
         POLICY,
     )
     assert len(units) == 3
+
+
+def test_owner_without_ownerships_creates_no_unit():
+    assert build_voter_units([priv("A")], [], POLICY) == []
+    units = build_voter_units([priv("A"), priv("B")], [Ownership("A", "p1")], POLICY)
+    assert [u.owner_ids for u in units] == [("A",)]
+
+
+def test_first_ownership_creates_the_unit_and_removing_the_last_one_drops_it():
+    owners = [priv("A")]
+    assert build_voter_units(owners, [], POLICY) == []
+    one = build_voter_units(owners, [Ownership("A", "p1")], POLICY)
+    assert len(one) == 1 and one[0].asset_ids == ("p1",)
+    assert build_voter_units(owners, [], POLICY) == []
+
+
+def test_public_owner_without_ownerships_creates_no_unit():
+    assert build_voter_units([pub("G1", "AG")], [], POLICY) == []
+    units = build_voter_units([pub("G1", "AG"), pub("G2", "AG")], [Ownership("G1", "p1")], POLICY)
+    assert len(units) == 1 and units[0].owner_ids == ("G1",)
+
+
+def test_ownerless_owner_does_not_change_other_units_or_ordering():
+    own = [Ownership("A", "p1"), Ownership("C", "p2")]
+    base = build_voter_units([priv("A"), priv("C")], own, POLICY)
+    assert build_voter_units([priv("A"), priv("B"), priv("C")], own, POLICY) == base

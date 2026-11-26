@@ -11,6 +11,11 @@ unit (시행령 제33조제1항제5호); when PUBLIC and PRIVATE owners share an
 they stay separate units, both flagged PUBLIC_PRIVATE_SHARED_ASSET. A unit is excluded iff every
 owner in it has ``whereabouts_unknown`` (reason WHEREABOUTS_UNKNOWN).
 
+An owner that appears in no ownership creates NO voter unit: a 토지등소유자 owns
+land or buildings, so an owner record without any ownership row is not (yet) a
+consent target and must not inflate the denominator. The unit appears as soon as
+the first ownership exists and disappears when the last one is removed.
+
 Pure domain module: no SQLAlchemy / FastAPI / app.db imports.
 """
 from __future__ import annotations
@@ -45,6 +50,9 @@ def build_voter_units(
         if ow.owner_id not in by_id:
             raise ValueError(f"ownership references unknown owner {ow.owner_id!r}")
 
+    owning = {ow.owner_id for ow in ownerships}
+    holders = [o for o in owners if o.owner_id in owning]
+
     parent: dict[str, str] = {}
 
     def find(x: str) -> str:
@@ -59,7 +67,7 @@ def build_voter_units(
         if ra != rb:
             parent[max(ra, rb)] = min(ra, rb)
 
-    for o in owners:
+    for o in holders:
         find(_node(o))
 
     # Merge only within the same kind: PUBLIC owners never merge into a
@@ -83,7 +91,7 @@ def build_voter_units(
     }
 
     groups: dict[str, list[Owner]] = {}
-    for o in owners:
+    for o in holders:
         groups.setdefault(find(_node(o)), []).append(o)
 
     assets_by_root: dict[str, set[str]] = {}
