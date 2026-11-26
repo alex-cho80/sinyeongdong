@@ -4,6 +4,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { ChevronDown, KeyRound, LogOut, Menu, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { AdminNav } from "@/components/AdminNav";
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
 import { Button } from "@/components/ui/button";
@@ -100,7 +101,9 @@ export function AdminShell({ user, children }: { user: SessionUser; children: Re
               <DropdownMenuItem
                 onSelect={() =>
                   logout.mutate(undefined, {
-                    onSettled: () => router.replace(LOGIN_PATH),
+                    onSuccess: () => router.replace(LOGIN_PATH),
+                    // the server session may still be alive: stay here and say so
+                    onError: () => toast.error("로그아웃하지 못했습니다. 네트워크를 확인한 뒤 다시 시도하세요. (아직 로그인된 상태입니다)"),
                   })
                 }
               >

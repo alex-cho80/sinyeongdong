@@ -68,6 +68,15 @@ def _get(db: Session, user_id: uuid.UUID) -> User:
     return u
 
 
+def _lock_super_admins(db: Session) -> None:
+    db.execute(
+        select(User.id)
+        .where(User.role == Role.SUPER_ADMIN.value, User.active.is_(True))
+        .order_by(User.id)
+        .with_for_update()
+    ).all()
+
+
 def _revoke_sessions(db: Session, user: User) -> None:
     db.execute(delete(DbSession).where(DbSession.user_id == user.id))
 
@@ -114,6 +123,7 @@ def create_user(
         role=body.role.value,
         mfa_enrolled=False,
         active=True,
+        must_change_password=True,  # the SUPER_ADMIN knows this password
     )
     db.add(user)
     try:
@@ -126,13 +136,13 @@ def create_user(
     return {"id": str(user.id), "email": user.email, "role": user.role}
 
 
-@router.patch("/users/{user_id}")
-def update_user(
-    user_id: uuid.UUID,
-    body: UpdateUser,
-    actor: User = Depends(SUPER),
-    db: Session = Depends(get_session),
-) -> dict:
+def apply_user_update(db: Session, actor: User, user_id: uuid.UUID, body: UpdateUser) -> User:
+    """Role / active change with the last-super-admin guard (caller commits).
+
+    Lock order: every active SUPER_ADMIN row first (ORDER BY id), then the target. Two
+    super admins demoting each other concurrently therefore queue on the same first row
+    instead of each holding one row and waiting for the other's (deadlock -> 500)."""
+    _lock_super_admins(db)
     target = _get(db, user_id)
     new_role = body.role.value if body.role is not None else target.role
     new_active = body.active if body.active is not None else target.active
@@ -154,6 +164,17 @@ def update_user(
         detail["sessions_revoked"] = True
     db.flush()
     write_audit(db, actor.id, "user.update", str(target.id), detail)
+    return target
+
+
+@router.patch("/users/{user_id}")
+def update_user(
+    user_id: uuid.UUID,
+    body: UpdateUser,
+    actor: User = Depends(SUPER),
+    db: Session = Depends(get_session),
+) -> dict:
+    target = apply_user_update(db, actor, user_id, body)
     db.commit()
     return _user_out(target)
 
@@ -183,6 +204,7 @@ def reset_password(
     target = _get(db, user_id)
     _not_self(actor, target, "cannot reset self")
     target.password_hash = hash_password(body.password)
+    target.must_change_password = True  # the SUPER_ADMIN knows this password
     _revoke_sessions(db, target)
     db.flush()
     write_audit(db, actor.id, "user.password_reset", str(target.id), {"sessions_revoked": True})

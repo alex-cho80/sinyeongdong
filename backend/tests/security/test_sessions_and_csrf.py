@@ -84,8 +84,10 @@ def test_session_token_stored_only_as_hash(sclient, make_user, db_session):
     rows = db_session.scalars(select(DbSession)).all()
     assert rows and all(token not in (r.token_hash or "") for r in rows)
     assert any(r.token_hash == hash_token(token) for r in rows)
+    # I9: a password-only (MFA pending) session lives 5 minutes; the full one gets the
+    # configured TTL (checked in test_account_lifecycle / below via mfa_verified rows)
     ttl = [r.expires_at - datetime.now(UTC) for r in rows]
-    assert all(timedelta(minutes=55) < t <= timedelta(minutes=61) for t in ttl)
+    assert all(timedelta(minutes=4) < t <= timedelta(minutes=5, seconds=5) for t in ttl)
 
 
 # ------------------------------------------------------------------ fixation / rotation
@@ -138,7 +140,11 @@ def test_two_sessions_are_independent_and_logout_kills_only_its_own(sclient, mak
     tok1 = sclient.cookies.get("sid")
     second = TestClient(app, base_url="https://testserver")
     r = _login(second, u.email)
-    r = second.post("/api/auth/mfa/verify", json={"code": pyotp.TOTP(u.totp).now()},
+    # I9 replay protection: the code already used by the first login is refused; the next
+    # step's code (accepted within the +-1 step drift window) logs the second session in
+    import time as _t
+
+    r = second.post("/api/auth/mfa/verify", json={"code": pyotp.TOTP(u.totp).at(_t.time() + 30)},
                     headers={H: r.json()["csrf_token"]})
     assert r.status_code == 200
     assert second.post("/api/auth/logout", headers={H: r.json()["csrf_token"]}).status_code == 200
@@ -288,10 +294,8 @@ def test_account_limit_is_ten_and_ip_limit_stays_five():
     assert ratelimit.LOGIN_WINDOW_S == 15 * 60
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "FINDING (low): a TOTP code is accepted again inside its validity window (no used-code "
-    "tracking), so a code observed over a shoulder/proxy can be replayed for up to ~90 s."))
 def test_totp_code_cannot_be_replayed(sclient, make_user):
+    """I9 (was xfail): users.last_totp_step refuses a code whose time step is not newer."""
     u = make_user("replay@example.com")
     code = pyotp.TOTP(u.totp).now()
     r = _login(sclient, u.email)

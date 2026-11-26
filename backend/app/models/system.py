@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -38,6 +38,13 @@ class User(IdTimestampMixin, Base):
     active: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default="true", nullable=False
     )
+    # Set when someone else chose the password (create / reset by SUPER_ADMIN, CLI):
+    # the session may only change the password, read /me or log out until it is cleared.
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    # TOTP time step of the last accepted code (replay protection).
+    last_totp_step: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class Session(IdTimestampMixin, Base):

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import * as OTPAuth from "otpauth";
+import { totpFor } from "./helpers";
 
 const email = process.env.E2E_EMAIL!;
 const password = process.env.E2E_PASSWORD!;
@@ -37,7 +38,7 @@ test("wrong TOTP shows an error and stays on login", async ({ page }) => {
 
 test("password then TOTP reaches /admin", async ({ page }) => {
   await passwordStep(page);
-  await page.getByLabel("인증 코드 (6자리)").fill(totp());
+  await page.getByLabel("인증 코드 (6자리)").fill(await totpFor(email)); // replay-aware (I9)
   await page.getByRole("button", { name: "확인" }).click();
 
   await expect(page).toHaveURL(/\/admin$/);

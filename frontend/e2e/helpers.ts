@@ -1,4 +1,4 @@
-import { expect, type Browser, type BrowserContext } from "@playwright/test";
+import { expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import * as OTPAuth from "otpauth";
 
 export const PASSWORD = process.env.E2E_PASSWORD!;
@@ -9,8 +9,46 @@ export const SEEDER = process.env.E2E_SEEDER_URL!;
 
 type State = Awaited<ReturnType<BrowserContext["storageState"]>>;
 
+const TOTP = () => new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(process.env.E2E_TOTP_SECRET!), digits: 6, period: 30 });
+
 export function totp(): string {
-  return new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(process.env.E2E_TOTP_SECRET!), digits: 6, period: 30 }).generate();
+  return TOTP().generate();
+}
+
+/**
+ * The backend refuses a TOTP code whose 30 s step is not newer than the last one accepted for that
+ * user (replay protection, I9). All e2e users share one secret but each has its own last step, so
+ * remember the step used per email (workers=1: module state spans spec files) and, when the same
+ * user logs in again inside one step, wait for the next step instead of replaying the code.
+ */
+const lastStep = new Map<string, number>();
+export async function totpFor(email: string): Promise<string> {
+  let step = Math.floor(Date.now() / 30_000);
+  const last = lastStep.get(email);
+  if (last !== undefined && step <= last) {
+    await new Promise((r) => setTimeout(r, (last + 1) * 30_000 - Date.now() + 250));
+    step = last + 1;
+  }
+  lastStep.set(email, step);
+  return TOTP().generate({ timestamp: step * 30_000 });
+}
+
+/** Password + TOTP on the login page; retries once on the next step if the code was refused. */
+export async function loginUi(page: Page, email: string) {
+  await page.goto("/admin/login");
+  await page.getByLabel("이메일").fill(email);
+  await page.getByLabel("비밀번호").fill(PASSWORD);
+  await page.getByRole("button", { name: "로그인" }).click();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await page.getByLabel("인증 코드 (6자리)").fill(await totpFor(email));
+    await page.getByRole("button", { name: "확인" }).click();
+    try {
+      await expect(page).toHaveURL(/\/admin$/, { timeout: attempt === 0 ? 8_000 : 15_000 });
+      return;
+    } catch (e) {
+      if (attempt === 1) throw e; // e.g. a worker restart lost the remembered step: next step once
+    }
+  }
 }
 
 /**
@@ -24,13 +62,7 @@ export function sessions() {
     if (cached) return browser.newContext({ storageState: cached });
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
-    await page.goto("/admin/login");
-    await page.getByLabel("이메일").fill(email);
-    await page.getByLabel("비밀번호").fill(PASSWORD);
-    await page.getByRole("button", { name: "로그인" }).click();
-    await page.getByLabel("인증 코드 (6자리)").fill(totp());
-    await page.getByRole("button", { name: "확인" }).click();
-    await expect(page).toHaveURL(/\/admin$/);
+    await loginUi(page, email);
     states.set(email, await ctx.storageState());
     await page.close();
     return ctx;

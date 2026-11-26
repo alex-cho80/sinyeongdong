@@ -12,9 +12,13 @@ PASSWORD = "correct-horse-battery"
 
 @pytest.fixture(autouse=True)
 def _reset_limiter():
+    from app.security.ratelimit import password_change_limiter
+
     login_limiter.clear()
+    password_change_limiter.clear()
     yield
     login_limiter.clear()
+    password_change_limiter.clear()
 
 
 @pytest.fixture
@@ -54,6 +58,9 @@ def full_login(sclient):
     """Log in with password + TOTP; returns csrf token."""
 
     def _login(user, password=PASSWORD):
+        # TOTP replay protection (I9) refuses a second login with the same 30 s code; tests that
+        # log the same user in several times within one step start from a clean slate.
+        user.last_totp_step = None
         r = sclient.post("/api/auth/login", json={"email": user.email, "password": password})
         assert r.status_code == 200, r.text
         csrf = r.json()["csrf_token"]

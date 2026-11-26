@@ -26,6 +26,7 @@ def create_superadmin(db: Session, email: str) -> int:
         mfa_secret_encrypted=encrypt_mfa_secret(secret),
         mfa_enrolled=False,  # becomes True once the first TOTP code is verified
         active=True,
+        must_change_password=True,  # printed on a terminal: replace it at first login
     )
     db.add(user)
     db.flush()

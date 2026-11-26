@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import * as OTPAuth from "otpauth";
+import { loginUi } from "./helpers";
 
 /**
  * Admin consent entry against the real stack. The synthetic data (building 테스트빌라,
@@ -17,23 +17,13 @@ const READ_ONLY = "e2e-readonly@example.org";
 type State = Awaited<ReturnType<BrowserContext["storageState"]>>;
 const states = new Map<string, State>();
 
-function totp(): string {
-  return new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(process.env.E2E_TOTP_SECRET!), digits: 6, period: 30 }).generate();
-}
-
 /** Log in once per user and reuse the session cookie for every later context. */
 async function contextFor(browser: Browser, email: string): Promise<BrowserContext> {
   const cached = states.get(email);
   if (cached) return browser.newContext({ storageState: cached });
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
-  await page.goto("/admin/login");
-  await page.getByLabel("이메일").fill(email);
-  await page.getByLabel("비밀번호").fill(PASSWORD);
-  await page.getByRole("button", { name: "로그인" }).click();
-  await page.getByLabel("인증 코드 (6자리)").fill(totp());
-  await page.getByRole("button", { name: "확인" }).click();
-  await expect(page).toHaveURL(/\/admin$/);
+  await loginUi(page, email); // replay-aware TOTP (I9)
   states.set(email, await ctx.storageState());
   await page.close();
   return ctx;

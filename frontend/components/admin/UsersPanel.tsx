@@ -190,7 +190,7 @@ function CreateUserDialog({ onClose }: { onClose: () => void }) {
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>사용자 추가</DialogTitle>
-          <DialogDescription>새 사용자는 첫 로그인 때 2단계 인증(MFA)을 등록합니다.</DialogDescription>
+          <DialogDescription>새 사용자는 첫 로그인 때 2단계 인증(MFA)을 등록하고, 여기서 정한 초기 비밀번호를 바로 바꿔야 합니다(첫 로그인 시 비밀번호 변경 화면이 강제로 나타납니다).</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="space-y-3">
           <TextField label="이메일" type="email" value={email} onChange={setEmail} error={errors.email} autoComplete="off" maxLength={320} disabled={done} />
@@ -272,7 +272,7 @@ function ResetPasswordDialog({ target, onClose }: { target: AdminUser; onClose: 
         <DialogHeader>
           <DialogTitle>비밀번호 재설정</DialogTitle>
           <DialogDescription>
-            {target.email}의 비밀번호를 새로 정합니다. {SESSIONS_END}
+            {target.email}의 비밀번호를 새로 정합니다. {SESSIONS_END} 사용자는 다음 로그인 직후 이 비밀번호를 자기만 아는 비밀번호로 바꿔야 합니다.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="space-y-3">
@@ -463,7 +463,7 @@ export function UsersPanel() {
       >
         {pending?.kind === "mfa" ? (
           <p>
-            {pending.user.email}의 MFA를 재설정하면 이 사용자는 다음 로그인 때 2단계 인증을 다시 등록해야 합니다. {SESSIONS_END}
+            {pending.user.email}의 MFA를 재설정하면 이 사용자는 다음 로그인 때 2단계 인증을 다시 등록해야 합니다. {SESSIONS_END} 다음 로그인에서 비밀번호를 아는 사람이 새 인증 앱을 등록하게 되므로(최초 등록 신뢰), 계정 탈취가 의심되면 비밀번호도 함께 재설정하세요.
           </p>
         ) : pending?.user.active ? (
           <p>

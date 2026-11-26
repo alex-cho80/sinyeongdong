@@ -214,7 +214,17 @@ test("users: create with a generated password, the user enrols MFA, MFA reset en
   await up.getByLabel("인증 코드 (6자리)").fill(code);
   await up.getByRole("button", { name: "확인" }).click();
   await expect(up).toHaveURL(/\/admin$/);
+  // I9: the SUPER_ADMIN knows this password -> a forced change screen, nothing else reachable
+  await expect(up.getByRole("heading", { name: "비밀번호를 먼저 변경하세요" })).toBeVisible();
+  await expect(up.getByRole("navigation")).toHaveCount(0);
+  expect((await userCtx.request.get("/api/admin/dashboard")).status()).toBe(403);
+  await up.getByLabel("현재 비밀번호").fill(password);
+  await up.getByLabel(/새 비밀번호 \(/).fill("e2e-own-new-password-1");
+  await up.getByLabel("새 비밀번호 확인").fill("e2e-own-new-password-1");
+  await up.getByRole("button", { name: "변경" }).click();
+  await expect(up.getByRole("heading", { name: "비밀번호를 먼저 변경하세요" })).toHaveCount(0);
   await expect(up.getByRole("navigation").first().getByRole("link", { name: "시스템 설정" })).toHaveCount(0);
+  await expect(up.getByRole("navigation").first().getByRole("link").first()).toBeVisible();
 
   await page.reload();
   await page.getByRole("tab", { name: "사용자 관리" }).click();

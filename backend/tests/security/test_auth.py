@@ -252,7 +252,8 @@ def test_me_requires_full_session_and_returns_csrf(sclient, make_user, full_logi
     csrf = full_login(u)
     me = sclient.get("/api/auth/me")
     assert me.status_code == 200
-    assert me.json() == {"email": u.email, "role": "READ_ONLY", "csrf_token": csrf}
+    assert me.json() == {"email": u.email, "role": "READ_ONLY", "csrf_token": csrf,
+                         "must_change_password": False}
 
 
 def test_session_rotated_at_mfa_completion(sclient, make_user, db_session):

@@ -1,11 +1,14 @@
 import hashlib
 import hmac
 import secrets
+from functools import lru_cache
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy import delete, select
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -22,11 +25,19 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+@lru_cache(maxsize=4)
+def _csrf_key(secret: str) -> bytes:
+    """CSRF HMAC key, HKDF-derived with its own ``info`` (never the raw APP_SECRET_KEY,
+    which also feeds the MFA-secret key with a different info)."""
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"csrf-token").derive(
+        secret.encode())
+
+
 def csrf_for(token_hash: str) -> str:
     key = get_settings().app_secret_key
     if not key:
         raise RuntimeError("APP_SECRET_KEY is not configured")
-    return hmac.new(key.encode(), token_hash.encode(), hashlib.sha256).hexdigest()
+    return hmac.new(_csrf_key(key), token_hash.encode(), hashlib.sha256).hexdigest()
 
 
 def _now() -> datetime:
@@ -41,11 +52,14 @@ def create_session(db: Session, user: User, mfa_verified: bool = False) -> str:
         delete(DbSession).where(DbSession.user_id == user.id, DbSession.expires_at <= now)
     )
     token = secrets.token_urlsafe(32)
+    s = get_settings()
+    # a password-only (MFA pending) session is short-lived
+    ttl = s.session_ttl_minutes if mfa_verified else s.pending_session_ttl_minutes
     db.add(
         DbSession(
             token_hash=hash_token(token),
             user_id=user.id,
-            expires_at=now + timedelta(minutes=get_settings().session_ttl_minutes),
+            expires_at=now + timedelta(minutes=ttl),
             mfa_verified_at=now if mfa_verified else None,
         )
     )
@@ -117,10 +131,28 @@ def any_session(request: Request, db: Session = Depends(get_session)) -> AuthCon
     return ctx
 
 
+# Routes a session with must_change_password may still use (logout uses any_session).
+PASSWORD_CHANGE_OPEN = frozenset({"/api/auth/change-password", "/api/auth/me"})
+
+
 def full_session(request: Request, db: Session = Depends(get_session)) -> AuthContext:
-    """Fully verified (password + TOTP) session; CSRF enforced for unsafe methods."""
+    """Fully verified (password + TOTP) session; CSRF enforced for unsafe methods.
+
+    While ``user.must_change_password`` is set (password chosen by someone else) only
+    change-password, /me and logout are allowed: everything else is 403
+    ``password_change_required``."""
     ctx = _load(request, db)
     if not ctx.mfa_verified:
         raise _unauthorized()
     _check_csrf(request, ctx)
+    if ctx.user.must_change_password and request.url.path not in PASSWORD_CHANGE_OPEN:
+        raise HTTPException(status_code=403, detail="password_change_required")
     return ctx
+
+
+def presented_session(request: Request, db: Session) -> DbSession | None:
+    """The session row of the cookie sent with this request (valid or not)."""
+    token = request.cookies.get(COOKIE_NAME)
+    if not token:
+        return None
+    return db.scalar(select(DbSession).where(DbSession.token_hash == hash_token(token)))

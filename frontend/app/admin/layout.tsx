@@ -3,6 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 import { AdminShell } from "@/components/AdminShell";
+import { ForcedPasswordChange } from "@/components/ChangePasswordDialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LOGIN_PATH } from "@/lib/api";
 import { useSession } from "@/lib/session";
@@ -34,6 +35,10 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
       </div>
     );
   }
+
+  // a password someone else chose (new account / reset) must be replaced before anything else;
+  // the backend refuses every other admin API call meanwhile (403 password_change_required)
+  if (user.mustChangePassword) return <ForcedPasswordChange user={user} />;
 
   return <AdminShell user={user}>{children}</AdminShell>;
 }

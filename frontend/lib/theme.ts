@@ -15,7 +15,9 @@ export const palette = {
   muted: "#475569",
   mutedSurface: "#F1F5F9",
   border: "#E2E8F0",
-  /** form control outline; darker than `border` so inputs meet 3:1 non-text contrast */
+  /** form control outline, darker than `border`. NOTE: #94A3B8 is only ~2.56:1 on white, below the
+   *  3:1 non-text minimum, so a control is never identified by its outline alone (visible label +
+   *  the `ring` focus outline carry it). Darken to slate-500 (#64748B, 4.76:1) if outlines must carry meaning. */
   input: "#94A3B8",
   ring: "#1E3A5F",
   success: "#16A34A",
