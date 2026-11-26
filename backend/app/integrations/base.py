@@ -21,6 +21,21 @@ class TransientAdapterError(AdapterError):
     """Retryable failure: HTTP 429/5xx, timeouts, connection resets."""
 
 
+class HttpStatusError(AdapterError):
+    """Non-2xx response from ``safe_get``. ``str()`` is only ``http_<status>``; the
+    size-capped response ``body`` is kept as an attribute for the adapter layer (which
+    must scrub anything it copies into a message) and is never put in the message."""
+
+    def __init__(self, status: int, body: str = "") -> None:
+        super().__init__(f"http_{status}")
+        self.status = status
+        self.body = body
+
+
+class TransientHttpStatusError(TransientAdapterError, HttpStatusError):
+    """HTTP 429 / 5xx (retryable unless the adapter finds a quota code in the body)."""
+
+
 class FatalAdapterError(AdapterError):
     """Non-retriable failure of the connection itself (bad/expired key, quota exhausted,
     access denied). A district sync stops using that connection for the rest of the run."""
@@ -55,6 +70,7 @@ class TestResult:
 class Page(Generic[T]):
     items: list[T]
     next_page: int | None
+    total: int | None = None  # provider's totalCount, when it reports one
 
 
 @dataclass(frozen=True)

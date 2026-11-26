@@ -108,5 +108,8 @@
   - LAND_REGISTER: `https://api.vworld.kr/ned/data/ladfrlList`
 - 모든 호출은 `app/integrations/http.py::safe_get`(DNS 고정, 리다이렉트 금지, https/443, trust_env=False)을 거친다.
 - 오류 분류: 인증/권한/키 만료/일일 한도/파라미터 오류 → `AdapterError`(재시도 안 함). 시스템 오류·타임아웃·초당 한도(23)·HTTP 429/5xx → `TransientAdapterError`(러너/동기화에서 백오프 재시도). 결과 0건은 오류가 아니다(빈 Page).
+- (Task 9B 수정) 실제 게이트웨이는 키 오류를 HTTP 401/403 + 본문으로 보낸다. 세 어댑터 모두 HTTP 401 → `FatalAdapterError("auth_failed")`, 403 → `FatalAdapterError("forbidden")`, 429 본문에 일일 한도 코드(22 / LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR / V-World OVER_REQUEST_LIMIT)가 있으면 `FatalAdapterError("quota_exceeded")`. 구역 동기화는 Fatal 또는 연속 5회 실패(재시도 포함, 성공 시 초기화) 시 그 연결을 남은 실행 동안 사용하지 않는다.
+- 페이지 처리: 요청한 numOfRows/countPerPage를 믿지 않고, 수집 건수 < totalCount 이고 마지막 페이지가 비어 있지 않은 동안 계속한다. 페이지 상한(50)에 걸리면 `truncated`로 보고한다.
+- V-World `domain`: `ApiConnection.extra_params = {"domain": "<호스트명>"}` (LAND_REGISTER만, SUPER_ADMIN만 입력, 비밀 아님)로 설정하면 테스트·동기화 호출에 전달된다.
 - 공급자 오류 메시지는 `scrub`을 거쳐서만 저장·표시한다.
 - 실데이터 미검증 (Step 6 생략): 실제 키 입력 후 연결 테스트 결과를 `docs/17-verification-report.md`에 기록할 것.

@@ -162,7 +162,9 @@ def test_templates_contain_only_verified_entries(sclient, login_as):
     assert {t["service_kind"] for t in body} == {"ADDRESS", "BUILDING_REGISTER", "LAND_REGISTER"}
     for t in body:
         assert set(t) == {"service_kind", "display_name", "official_spec_url",
-                          "application_url", "suggested_endpoint", "notes"}
+                          "application_url", "suggested_endpoint", "notes",
+                          "extra_params_keys"}
+        assert t["extra_params_keys"] == (["domain"] if t["service_kind"] == "LAND_REGISTER" else [])
         assert t["official_spec_url"].startswith("https://")
         ep = t["suggested_endpoint"]
         assert ep is None or (ep.startswith("https://") and "?" not in ep)

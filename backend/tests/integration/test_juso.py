@@ -109,6 +109,28 @@ def test_juso_malformed_and_http_errors():
         _adapter(srv).search(_cfg(), "시험동", 1, 10)
 
 
+def test_juso_http_401_403_are_fatal():
+    srv = FakeServer()
+    for status, label in ((401, "auth_failed"), (403, "forbidden")):
+        srv.route("addrLinkApi.do", httpx.Response(status, text=f"no {KEY}"))
+        with pytest.raises(FatalAdapterError) as ei:
+            _adapter(srv).search(_cfg(), "시험동", 1, 10)
+        assert label in str(ei.value) and KEY not in str(ei.value)
+
+
+def test_juso_pagination_uses_returned_page_size_and_total():
+    srv = FakeServer()
+    body = load("juso_ok.json")
+    body["results"]["common"].update(totalCount="5", countPerPage="2")
+    srv.route("addrLinkApi.do", body)
+    res = _adapter(srv).search(_cfg(), "시험동", 1, 100)  # provider answered 2 per page
+    assert res.total == 5 and res.next_page == 2
+    body = load("juso_empty.json")
+    body["results"]["common"]["totalCount"] = "9"
+    srv.route("addrLinkApi.do", body)
+    assert _adapter(srv).search(_cfg(), "시험동", 2, 10).next_page is None  # empty page stops
+
+
 def test_juso_rate_interval_enforced_with_injected_clock():
     srv = FakeServer()
     srv.route("addrLinkApi.do", load("juso_empty.json"))

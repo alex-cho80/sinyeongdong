@@ -16,6 +16,8 @@ class ConnectionCreate(BaseModel):
     dataset_ref: str | None = Field(default=None, max_length=200)
     endpoint: str | None = Field(default=None, max_length=500)
     api_key: SecretStr | None = Field(default=None, min_length=1, max_length=2000)
+    # validated by the endpoint against a per-kind allow-list (422 invalid_extra_params)
+    extra_params: dict[str, Any] | None = None
     enabled: bool = False
 
 
@@ -30,6 +32,7 @@ class ConnectionUpdate(BaseModel):
     dataset_ref: str | None = Field(default=None, max_length=200)
     endpoint: str | None = Field(default=None, max_length=500)
     api_key: SecretStr | None = Field(default=None, min_length=1, max_length=2000)
+    extra_params: dict[str, Any] | None = None
 
 
 class EnabledBody(BaseModel):
@@ -47,6 +50,7 @@ class ConnectionOut(BaseModel):
     endpoint: str | None
     key_masked: str | None
     has_key: bool
+    extra_params: dict[str, str]  # non-secret settings (e.g. V-World domain)
     status: str
     last_test_at: datetime | None
     last_test_ok: bool | None

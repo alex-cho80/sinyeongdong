@@ -43,6 +43,7 @@ from app.integrations.juso import match_address
 from app.integrations.redact import describe_error
 from app.integrations.registry import get_adapter
 from app.integrations.runner import _Stats, _upsert_buildings, _upsert_parcels
+from app.integrations.templates import connection_params
 from app.models import (
     ApiConnection,
     ApiSyncLog,
@@ -60,7 +61,8 @@ logger = logging.getLogger(__name__)
 
 KINDS = (ServiceKind.LAND_REGISTER, ServiceKind.BUILDING_REGISTER, ServiceKind.ADDRESS)
 PAGE_SIZE = 100
-MAX_PAGES = 50  # per lookup; a single lot never has thousands of registers
+MAX_PAGES = 50  # per lookup; hitting it is reported as ``truncated`` (never silent)
+BREAKER_THRESHOLD = 5  # consecutive failed calls -> connection unusable for the run
 _LOCK_NS = uuid.UUID("6b0b8e0e-9b1f-4f53-9d7b-0d1c2a3b4c5d")
 
 
@@ -77,6 +79,9 @@ class SyncReport:
     processed: int = 0
     missing_connection: list[str] = field(default_factory=list)
     disabled_connections: list[str] = field(default_factory=list)
+    connection_errors: dict[str, str] = field(default_factory=dict)  # kind -> scrubbed reason
+    stopped_early: bool = False  # every usable connection was disabled mid-run
+    truncated: list[dict] = field(default_factory=list)  # {pnu, step}: page cap hit
     no_building: list[str] = field(default_factory=list)
     unmatched: list[dict] = field(default_factory=list)  # {pnu, step, reason}
     errors: list[dict] = field(default_factory=list)  # {pnu, step, error} (scrubbed)
@@ -96,6 +101,7 @@ class _Conn:
     log_id: uuid.UUID | None = None
     fetched: int = 0
     failures: int = 0
+    consecutive: int = 0  # failed calls in a row (breaker)
     first_error: str | None = None
     disabled: bool = False
 
@@ -162,7 +168,7 @@ def sync_district(
             continue
         cfg = ConnectionConfig(
             provider=row.provider or "", endpoint=row.endpoint or "", api_key=key,
-            params={"timeout_s": timeout_s, "dataset_ref": row.dataset_ref},
+            params=connection_params(row, timeout_s),
         )
         conns[kind] = _Conn(kind, row.id, cfg, adapter)
 
@@ -177,17 +183,33 @@ def sync_district(
     deadline = now() + max_runtime_s
 
     def call(c: _Conn, fn, *args):
+        """One logical request with retry/backoff on transient errors and a breaker:
+        BREAKER_THRESHOLD consecutive failed calls (any error class, retries included)
+        make the connection Fatal for the rest of the run; any success resets it."""
         attempt = 0
         while True:
+            if c.disabled:
+                raise FatalAdapterError("connection_disabled_for_run")
             if now() > deadline:
                 raise AdapterError("sync_deadline_exceeded")
             try:
-                return fn(c.cfg, *args)
-            except TransientAdapterError:
-                if attempt >= max_retries:
+                out = fn(c.cfg, *args)
+            except Exception as e:  # noqa: BLE001 - every failed call counts
+                c.consecutive += 1
+                if isinstance(e, FatalAdapterError):
+                    raise
+                if c.consecutive >= BREAKER_THRESHOLD:
+                    raise FatalAdapterError(
+                        f"circuit_open:{BREAKER_THRESHOLD}_consecutive_failures"
+                        f" (last {describe_error(e, secrets)})"
+                    ) from None
+                if not isinstance(e, TransientAdapterError) or attempt >= max_retries:
                     raise
                 sleep(base_delay_s * (2**attempt))
                 attempt += 1
+                continue
+            c.consecutive = 0
+            return out
 
     def fail(c: _Conn, pnu: str, step: str, e: Exception) -> None:
         msg = describe_error(e, secrets)
@@ -196,11 +218,24 @@ def sync_district(
         c.failures += 1
         c.first_error = c.first_error or msg
         if isinstance(e, FatalAdapterError) and not c.disabled:
-            c.disabled = True  # bad key / quota: stop hammering the provider this run
+            c.disabled = True  # bad key / quota / breaker: no more calls this run
             rep.disabled_connections.append(c.kind.value)
+            rep.connection_errors[c.kind.value] = msg
+
+    def pages(c: _Conn, fn, args: tuple, pnu: str) -> list:
+        items, truncated = _all_pages(call, c, fn, args)
+        if truncated:
+            entry = {"pnu": pnu, "step": c.kind.value}
+            if entry not in rep.truncated:
+                rep.truncated.append(entry)
+        return items
 
     bare_candidates: list[str] = []  # title lookup succeeded with zero own registers
     for _parcel_id, pnu in targets:
+        if conns and all(c.disabled for c in conns.values()):
+            rep.stopped_early = True  # nothing usable left: account for the rest, no calls
+            rep.unmatched.append({"pnu": pnu, "step": "all", "reason": "connection_disabled"})
+            continue
         if now() > deadline:
             rep.status = "deadline_exceeded"
             rep.unmatched.append({"pnu": pnu, "step": "all", "reason": "deadline"})
@@ -232,10 +267,10 @@ def sync_district(
             try:
                 q = pnu_to_query(pnu)
                 args = (q["sigunguCd"], q["bjdongCd"], q["platGbCd"], q["bun"], q["ji"])
-                titles = _all_pages(call, c, c.adapter.fetch_title, args)
+                titles = pages(c, c.adapter.fetch_title, args, pnu)
                 extra: dict[str, list[str]] = {}
                 if titles:
-                    for a in _all_pages(call, c, c.adapter.fetch_attached_jibun, args):
+                    for a in pages(c, c.adapter.fetch_attached_jibun, args, pnu):
                         if a.attached_pnu:
                             extra.setdefault(a.register_id, []).append(a.attached_pnu)
                 c.fetched += len(titles)
@@ -271,6 +306,9 @@ def sync_district(
                 if hit is None or not hit.jibun_address:
                     rep.unmatched.append({"pnu": pnu, "step": "ADDRESS", "reason": "no_exact_match"})
                 else:
+                    # the land step already put this PNU in seen_parcels; without this the
+                    # address upsert would be dropped as a "duplicate"
+                    st.seen_parcels.discard(pnu)
                     _upsert_parcels(
                         db, [ParcelDTO(pnu, hit.jibun_address, None, None, "API")], st, Source.API
                     )
@@ -303,7 +341,8 @@ def sync_district(
 
     rep.diff = st.diff(partial=False)
     rep.diff.pop("samples", None)
-    if rep.status == "ok" and (rep.errors or any(
+    rep.diff["truncated"] = bool(rep.truncated)
+    if rep.status == "ok" and (rep.errors or rep.truncated or any(
         u["reason"] in ("lookup_failed", "connection_disabled") for u in rep.unmatched
     )):
         rep.status = "partial"
@@ -312,25 +351,43 @@ def sync_district(
         "district_id": rep.district_id, "status": rep.status, "targets": rep.targets,
         "no_building": len(rep.no_building), "unmatched": len(rep.unmatched),
         "errors": len(rep.errors), "missing_connection": rep.missing_connection,
+        "stopped_early": rep.stopped_early, "truncated_lookups": len(rep.truncated),
     }
     for c in conns.values():
         log = db.get(ApiSyncLog, c.log_id)
         log.finished_at = datetime.now(UTC)
         log.ok = c.failures == 0
         log.fetched = c.fetched
-        log.error = c.first_error
+        # the reason that disabled the connection wins (it is what the admin must fix)
+        log.error = rep.connection_errors.get(c.kind.value) or c.first_error
         log.diff = {**summary, "kind": c.kind.value, "failures": c.failures,
+                    "disabled": c.disabled,
                     **{k: v for k, v in rep.diff.items() if not isinstance(v, dict)}}
     write_audit(db, actor_id, "district.sync", f"district:{district_id}", summary)
     db.commit()
     return rep
 
 
-def _all_pages(call, c: _Conn, fn, args: tuple) -> list:
-    out, page, n = [], 1, 0
-    while page is not None and n < MAX_PAGES:
+def _all_pages(call, c: _Conn, fn, args: tuple) -> tuple[list, bool]:
+    """All items of one lookup. Does not trust the requested page size: keeps going while
+    the collected count is below the provider's totalCount and the last page was
+    non-empty. Returns (items, truncated) — truncated when MAX_PAGES stopped it early."""
+    out: list = []
+    page, n = 1, 0
+    while True:
         res = call(c, fn, *args, page, PAGE_SIZE)
-        out += res.items
-        page = res.next_page
         n += 1
-    return out
+        out += res.items
+        if not res.items:
+            return out, False
+        if res.total is not None:
+            more = len(out) < res.total
+            nxt = page + 1
+        else:
+            more = res.next_page is not None
+            nxt = res.next_page
+        if not more:
+            return out, False
+        if n >= MAX_PAGES:
+            return out, True
+        page = nxt

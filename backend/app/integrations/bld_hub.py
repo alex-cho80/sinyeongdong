@@ -120,9 +120,14 @@ class BldHubAdapter(BaseHttpAdapter):
         body = root.get("body") or {}
         items_obj = body.get("items") if isinstance(body, dict) else None
         raw = as_list(items_obj.get("item")) if isinstance(items_obj, dict) else []
-        total = i(body.get("totalCount")) or 0 if isinstance(body, dict) else 0
-        nxt = page + 1 if page * rows < total else None
-        return [x for x in raw if isinstance(x, dict)], nxt
+        total = (i(body.get("totalCount")) or 0) if isinstance(body, dict) else 0
+        # The provider may ignore numOfRows: prefer the page size it reports, and stop on an
+        # empty page. Callers that must not lose items (sync) also count collected items
+        # against ``total`` themselves.
+        got = (i(body.get("numOfRows")) if isinstance(body, dict) else None) or rows
+        items = [x for x in raw if isinstance(x, dict)]
+        nxt = page + 1 if raw and (page - 1) * got + len(raw) < total else None
+        return items, nxt, total
 
     @staticmethod
     def _raise_for(code: str, message, conn: ConnectionConfig):
@@ -138,10 +143,10 @@ class BldHubAdapter(BaseHttpAdapter):
     ) -> Page[BuildingDTO]:
         q = {"sigunguCd": sigungu_cd, "bjdongCd": bjdong_cd, "platGbCd": plat_gb_cd,
              "bun": bun, "ji": ji}
-        items, nxt = self._call(conn, TITLE_OP, q, page, page_size)
+        items, nxt, total = self._call(conn, TITLE_OP, q, page, page_size)
         fallback = _try_pnu(sigungu_cd, bjdong_cd, plat_gb_cd, bun, ji)
         out = [b for b in (_building(x, fallback) for x in items) if b is not None]
-        return Page(out, nxt)
+        return Page(out, nxt, total)
 
     def fetch_attached_jibun(
         self, conn: ConnectionConfig, sigungu_cd: str, bjdong_cd: str, plat_gb_cd: str,
@@ -149,7 +154,7 @@ class BldHubAdapter(BaseHttpAdapter):
     ) -> Page[AttachedJibunDTO]:
         q = {"sigunguCd": sigungu_cd, "bjdongCd": bjdong_cd, "platGbCd": plat_gb_cd,
              "bun": bun, "ji": ji}
-        items, nxt = self._call(conn, ATTACHED_OP, q, page, page_size)
+        items, nxt, total = self._call(conn, ATTACHED_OP, q, page, page_size)
         out = []
         for x in items:
             rid = s(x.get("mgmBldrgstPk"))
@@ -162,7 +167,7 @@ class BldHubAdapter(BaseHttpAdapter):
                 attached_pnu=_try_pnu(x.get("atchSigunguCd"), x.get("atchBjdongCd"),
                                       x.get("atchPlatGbCd"), x.get("atchBun"), x.get("atchJi")),
             ))
-        return Page(out, nxt)
+        return Page(out, nxt, total)
 
     def test_connection(self, conn: ConnectionConfig) -> TestResult:
         t0 = time.monotonic()

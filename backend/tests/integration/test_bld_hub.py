@@ -190,11 +190,24 @@ def test_result_code_mapping(code, exc):
 
 
 def test_gateway_error_body_is_mapped():
+    # the real gateway sends code 30 (unregistered key) as HTTP 403 (docs/04 live probe)
     srv = FakeServer()
-    srv.route("/getBrTitleInfo", load("gateway_error_30.json"))
+    body = load("gateway_error_30.json")
+    body["OpenAPI_ServiceResponse"]["cmmMsgHeader"]["returnAuthMsg"] = f"bad {RAW_KEY}"
+    srv.route("/getBrTitleInfo", httpx.Response(403, json=body))
     with pytest.raises(FatalAdapterError) as ei:
         _title(_adapter(srv))
-    assert "30" in str(ei.value)
+    assert "forbidden" in str(ei.value) and "30" in str(ei.value)
+    assert RAW_KEY not in str(ei.value)
+    # null key (code 20) arrives as HTTP 401
+    body = load("gateway_error_30.json")
+    body["OpenAPI_ServiceResponse"]["cmmMsgHeader"].update(
+        errMsg="SERVICE_KEY_IS_NULL", returnReasonCode="20")
+    srv.route("/getBrTitleInfo", httpx.Response(401, json=body))
+    with pytest.raises(FatalAdapterError) as ei:
+        _title(_adapter(srv))
+    assert "auth_failed" in str(ei.value)
+    # a gateway body on HTTP 200 is still understood
     body = load("gateway_error_30.json")
     body["OpenAPI_ServiceResponse"]["cmmMsgHeader"]["returnReasonCode"] = "23"
     srv.route("/getBrTitleInfo", body)
@@ -205,10 +218,85 @@ def test_gateway_error_body_is_mapped():
 def test_http_status_mapping():
     srv = FakeServer()
     for status, exc in ((429, TransientAdapterError), (500, TransientAdapterError),
-                        (401, AdapterError), (403, AdapterError)):
-        srv.route("/getBrTitleInfo", httpx.Response(status))
-        with pytest.raises(exc):
+                        (401, FatalAdapterError), (403, FatalAdapterError),
+                        (404, AdapterError)):
+        srv.route("/getBrTitleInfo", httpx.Response(status, text=f"oops {RAW_KEY}"))
+        with pytest.raises(exc) as ei:
             _title(_adapter(srv))
+        assert isinstance(ei.value, exc)
+        assert isinstance(ei.value, TransientAdapterError) == (status in (429, 500))
+        assert RAW_KEY not in str(ei.value)
+
+
+def test_http_429_with_daily_quota_code_is_fatal():
+    srv = FakeServer()
+    body = load("gateway_error_30.json")
+    body["OpenAPI_ServiceResponse"]["cmmMsgHeader"].update(
+        errMsg="LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR", returnReasonCode="22")
+    srv.route("/getBrTitleInfo", httpx.Response(429, json=body))
+    with pytest.raises(FatalAdapterError) as ei:
+        _title(_adapter(srv))
+    assert "quota_exceeded" in str(ei.value)
+    # XML gateway body too
+    xml = ("<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>LIMITED_NUMBER_OF_SERVICE_REQUESTS_"
+           "EXCEEDS_ERROR</errMsg><returnReasonCode>22</returnReasonCode></cmmMsgHeader>"
+           "</OpenAPI_ServiceResponse>")
+    srv.route("/getBrTitleInfo", httpx.Response(429, text=xml))
+    with pytest.raises(FatalAdapterError):
+        _title(_adapter(srv))
+    # per-second limit (23) on 429 stays transient
+    body["OpenAPI_ServiceResponse"]["cmmMsgHeader"].update(
+        errMsg="LIMITED_NUMBER_OF_SERVICE_REQUESTS_PER_SECOND_EXCEEDS_ERROR",
+        returnReasonCode="23")
+    srv.route("/getBrTitleInfo", httpx.Response(429, json=body))
+    with pytest.raises(TransientAdapterError):
+        _title(_adapter(srv))
+
+
+def test_safe_get_exposes_status_and_capped_body_on_4xx():
+    from app.integrations.base import HttpStatusError
+    from app.integrations.http import MAX_ERROR_BODY, safe_get
+
+    srv = FakeServer()
+    srv.route("/x", httpx.Response(403, text="A" * (MAX_ERROR_BODY * 3)))
+    with pytest.raises(HttpStatusError) as ei:
+        safe_get("https://bld.example/x", transport=srv.transport)
+    e = ei.value
+    assert e.status == 403 and len(e.body) == MAX_ERROR_BODY
+    assert str(e) == "http_403"  # the body never appears in the message
+    srv.route("/x", httpx.Response(429, text="slow down"))
+    with pytest.raises(TransientAdapterError) as ei:
+        safe_get("https://bld.example/x", transport=srv.transport)
+    assert isinstance(ei.value, HttpStatusError) and ei.value.status == 429
+    assert ei.value.body == "slow down"
+
+
+# ---- pagination safety ---------------------------------------------------------------------
+def test_pagination_does_not_trust_num_of_rows():
+    """Provider caps pages at 10 although numOfRows=100 was requested; totalCount=25."""
+    srv = FakeServer()
+    items = [title_item(n) for n in range(1, 26)]
+
+    def handler(q):
+        page = int(q["pageNo"])
+        return title_page(items[(page - 1) * 10: page * 10], len(items), page, 10)
+
+    srv.route("/getBrTitleInfo", handler)
+    ad = _adapter(srv)
+    got, page = [], 1
+    while page is not None:
+        res = _title(ad, page, 100)
+        assert res.total == 25
+        got += res.items
+        page = res.next_page
+    assert len(got) == 25 and srv.calls("/getBrTitleInfo") == 3
+
+
+def test_pagination_stops_on_empty_page_even_if_total_says_more():
+    srv = FakeServer()
+    srv.route("/getBrTitleInfo", title_page([], 40, 1, 10))
+    res = _title(_adapter(srv))
+    assert res.items == [] and res.next_page is None
 
 
 def test_malformed_body_is_non_retriable():

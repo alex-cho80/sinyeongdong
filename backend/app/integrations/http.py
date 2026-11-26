@@ -5,7 +5,14 @@ from __future__ import annotations
 import httpx
 
 from app.integrations import net
-from app.integrations.base import AdapterError, TransientAdapterError
+from app.integrations.base import (
+    AdapterError,
+    HttpStatusError,
+    TransientAdapterError,
+    TransientHttpStatusError,
+)
+
+MAX_ERROR_BODY = 2048  # chars of a 4xx/5xx body exposed to adapters (never in messages)
 
 
 def safe_get(
@@ -46,9 +53,17 @@ def safe_get(
             raise TransientAdapterError(f"network_error:{name}")
     status = resp.status_code
     if status == 429 or status >= 500:
-        raise TransientAdapterError(f"http_{status}")
+        raise TransientHttpStatusError(status, _capped_body(resp))
     if 300 <= status < 400:
-        raise AdapterError(f"redirect_refused_http_{status}")
+        raise AdapterError(f"redirect_refused_http_{status}")  # never followed, body ignored
     if status >= 400:
-        raise AdapterError(f"http_{status}")
+        raise HttpStatusError(status, _capped_body(resp))
     return resp
+
+
+def _capped_body(resp: httpx.Response) -> str:
+    """At most MAX_ERROR_BODY characters of an (already fully received) error body."""
+    try:
+        return resp.text[:MAX_ERROR_BODY]
+    except Exception:  # noqa: BLE001 - undecodable body
+        return ""

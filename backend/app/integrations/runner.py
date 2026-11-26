@@ -39,6 +39,7 @@ from app.integrations.base import (
     TransientAdapterError,
 )
 from app.integrations.redact import describe_error
+from app.integrations.templates import connection_params
 from app.models import (
     ApiConnection,
     ApiSyncLog,
@@ -293,7 +294,7 @@ def run_sync(
             provider=conn.provider or "",
             endpoint=conn.endpoint or "",
             api_key=key,
-            params={"timeout_s": timeout_s, "dataset_ref": conn.dataset_ref},
+            params=connection_params(conn, timeout_s),
         )
         run_source = Source.MOCK if conn.service_kind == ServiceKind.MOCK else Source.API
         deadline = now() + max_runtime_s

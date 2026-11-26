@@ -93,7 +93,9 @@ class JusoAdapter(BaseHttpAdapter):
             raise provider_error(AdapterError, "request_rejected", code, msg, conn)
         items = [_to_dto(x) for x in as_list(results.get("juso")) if isinstance(x, dict)]
         total = i(common.get("totalCount")) or 0
-        return Page(items, page + 1 if page * size < total else None)
+        got = i(common.get("countPerPage")) or size  # what the provider actually used
+        more = items and (page - 1) * got + len(items) < total
+        return Page(items, page + 1 if more else None, total)
 
     def test_connection(self, conn: ConnectionConfig) -> TestResult:
         t0 = time.monotonic()

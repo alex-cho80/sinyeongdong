@@ -6,7 +6,20 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
-from app.models import ServiceKind
+from app.models import ApiConnection, ServiceKind
+
+# Allow-list of non-secret ApiConnection.extra_params keys per service kind.
+EXTRA_PARAM_KEYS: dict[ServiceKind, tuple[str, ...]] = {
+    ServiceKind.LAND_REGISTER: ("domain",),  # V-World keys are bound to a domain
+}
+
+
+def connection_params(conn: ApiConnection, timeout_s: float) -> dict:
+    """``ConnectionConfig.params`` for a connection: allow-listed extra_params first,
+    then system keys (which therefore always win)."""
+    allowed = EXTRA_PARAM_KEYS.get(conn.service_kind, ())
+    extra = {k: v for k, v in (conn.extra_params or {}).items() if k in allowed}
+    return {**extra, "timeout_s": timeout_s, "dataset_ref": conn.dataset_ref}
 
 
 @dataclass(frozen=True)
@@ -23,6 +36,7 @@ class ConnectionTemplate:
         d = asdict(self)
         d.pop("verified")
         d["service_kind"] = self.service_kind.value
+        d["extra_params_keys"] = list(EXTRA_PARAM_KEYS.get(self.service_kind, ()))
         return d
 
 
@@ -58,8 +72,10 @@ VERIFIED_TEMPLATES: tuple[ConnectionTemplate, ...] = (
         application_url="https://www.data.go.kr/data/15123884/openapi.do",
         suggested_endpoint="https://api.vworld.kr/ned/data/ladfrlList",
         notes=(
-            "V-World 인증키(key)를 입력하세요. 소유자 개인정보는 제공되지 않으며 소유구분·공유인수"
-            " 항목도 저장하지 않습니다. 키 발급 시 등록한 도메인과 다르면 INCORRECT_KEY가 납니다."
+            "V-World 인증키(key)를 입력하세요. V-World 키는 발급 시 등록한 도메인에 묶여 있어"
+            " 다르면 INCORRECT_KEY가 납니다 — 그 도메인을 extra_params.domain(호스트명만,"
+            " SUPER_ADMIN)으로 입력하세요. 소유자 개인정보는 제공되지 않으며 소유구분·공유인수"
+            " 항목도 저장하지 않습니다."
             " 정상 응답 구조는 문서에 없어 실데이터 미검증."
         ),
     ),

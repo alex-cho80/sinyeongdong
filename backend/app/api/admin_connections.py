@@ -2,6 +2,7 @@
 returned (only ``key_masked`` / ``has_key``), audited, logged or placed in error text."""
 
 import logging
+import re
 import time
 import uuid
 from datetime import UTC, datetime
@@ -24,7 +25,7 @@ from app.integrations.base import (
 from app.integrations.redact import describe_error, scrub
 from app.integrations.registry import get_adapter
 from app.integrations.runner import SyncInProgressError, run_sync, sync_guard
-from app.integrations.templates import VERIFIED_TEMPLATES
+from app.integrations.templates import EXTRA_PARAM_KEYS, VERIFIED_TEMPLATES, connection_params
 from app.models import ApiConnection, ApiSyncLog, ServiceKind, User
 from app.services.sync_service import district_sync_lock_id, sync_district
 from app.schemas.connections import (
@@ -50,6 +51,9 @@ OPERATE = require_role(Role.ADMIN, Role.SUPER_ADMIN)
 
 TEST_TIMEOUT_S = 10
 DEFAULT_MOCK_ENDPOINT = "mock://local"
+_HOSTNAME = re.compile(
+    r"(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}"
+)
 
 
 def _err(status: int, code: str) -> HTTPException:
@@ -82,7 +86,8 @@ def _out(conn: ApiConnection) -> ConnectionOut:
     return ConnectionOut(
         id=conn.id, service_kind=conn.service_kind.value, provider=conn.provider,
         service_name=conn.service_name, dataset_ref=conn.dataset_ref, endpoint=conn.endpoint,
-        key_masked=masked, has_key=bool(conn.key_encrypted), status=conn.status,
+        key_masked=masked, has_key=bool(conn.key_encrypted),
+        extra_params=dict(conn.extra_params or {}), status=conn.status,
         last_test_at=conn.last_test_at, last_test_ok=conn.last_test_ok,
         last_test_message=conn.last_test_message, enabled=conn.enabled,
         created_at=conn.created_at, updated_at=conn.updated_at,
@@ -108,6 +113,26 @@ def _check_endpoint(kind: ServiceKind, endpoint: str | None) -> str:
         # keys belong in api_key, never in the URL (it is returned in responses)
         raise _err(422, "invalid_endpoint")
     return endpoint
+
+
+def _check_extra(kind: ServiceKind, extra, keys: list[str]) -> dict:
+    """Allow-listed, non-secret provider settings. Only LAND_REGISTER may carry
+    ``domain`` (V-World keys are bound to the domain registered with the key): a bare
+    hostname, no scheme/path/port, and never containing the API key."""
+    if extra is None or extra == {}:
+        return {}
+    allowed = EXTRA_PARAM_KEYS.get(kind, ())
+    if not isinstance(extra, dict) or not set(extra) <= set(allowed):
+        raise _err(422, "invalid_extra_params")
+    out = {}
+    for k, v in extra.items():
+        if not isinstance(v, str) or not _HOSTNAME.fullmatch(v.strip()):
+            raise _err(422, "invalid_extra_params")
+        v = v.strip()
+        if any(key and key.strip().lower() in v.lower() for key in keys):
+            raise _err(422, "invalid_extra_params")
+        out[k] = v
+    return out
 
 
 def _adapter(conn: ApiConnection) -> PublicDataAdapter:
@@ -160,11 +185,15 @@ def create_connection(
     endpoint = _check_endpoint(body.service_kind, body.endpoint)
     if body.service_kind != ServiceKind.MOCK and body.api_key is None:
         raise _err(422, "api_key_required")
+    extra = _check_extra(
+        body.service_kind, body.extra_params,
+        [body.api_key.get_secret_value()] if body.api_key else [],
+    )
     conn = ApiConnection(
         service_kind=body.service_kind, provider=body.provider,
         service_name=body.service_name, dataset_ref=body.dataset_ref, endpoint=endpoint,
         key_encrypted=encrypt(body.api_key.get_secret_value()) if body.api_key else None,
-        enabled=body.enabled,
+        extra_params=extra or None, enabled=body.enabled,
     )
     db.add(conn)
     db.flush()
@@ -191,7 +220,16 @@ def update_connection(
     if "endpoint" in changes or "service_kind" in changes:
         changes["endpoint"] = _check_endpoint(kind, changes.get("endpoint", conn.endpoint))
     key_changed = body.api_key is not None
+    extra_changed = False
+    if "extra_params" in changes or "service_kind" in changes:
+        keys = [body.api_key.get_secret_value()] if key_changed else []
+        if conn.key_encrypted:
+            keys.append(_plain_key(conn))
+        new_extra = _check_extra(kind, changes.get("extra_params", conn.extra_params), keys)
+        extra_changed = new_extra != (conn.extra_params or {})
+        changes["extra_params"] = new_extra or None
     # A stored key must never follow a change of destination: re-enter it.
+    # (extra_params.domain is not a destination host: it only resets the test status.)
     destination_changed = any(
         k in changes and changes[k] != getattr(conn, k)
         for k in ("endpoint", "provider", "service_kind")
@@ -204,7 +242,7 @@ def update_connection(
         setattr(conn, k, v)
     if key_changed:
         conn.key_encrypted = encrypt(body.api_key.get_secret_value())
-    if key_changed or destination_changed:
+    if key_changed or destination_changed or extra_changed:
         conn.status = "UNTESTED"
         conn.last_test_at = conn.last_test_ok = conn.last_test_message = None
     db.flush()
@@ -244,7 +282,7 @@ def test_connection(
     key = _plain_key(conn)
     cfg = ConnectionConfig(
         provider=conn.provider or "", endpoint=conn.endpoint or "", api_key=key,
-        params={"timeout_s": TEST_TIMEOUT_S, "dataset_ref": conn.dataset_ref},
+        params=connection_params(conn, TEST_TIMEOUT_S),
     )
     t0 = time.monotonic()
     try:

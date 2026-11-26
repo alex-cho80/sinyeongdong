@@ -107,6 +107,25 @@ def test_land_error_codes(code, exc):
     assert KEY not in str(ei.value) and code in str(ei.value)
 
 
+def test_land_http_status_mapping():
+    import httpx
+
+    srv = FakeServer()
+    for status, label in ((401, "auth_failed"), (403, "forbidden")):
+        srv.route("ladfrlList", httpx.Response(status, text=f"denied {KEY}"))
+        with pytest.raises(FatalAdapterError) as ei:
+            _adapter(srv).fetch_land(_cfg(), PNU_A)
+        assert label in str(ei.value) and KEY not in str(ei.value)
+    srv.route("ladfrlList", httpx.Response(
+        429, json={"ladfrlVOList": {"error": "OVER_REQUEST_LIMIT", "message": "x"}}))
+    with pytest.raises(FatalAdapterError) as ei:
+        _adapter(srv).fetch_land(_cfg(), PNU_A)
+    assert "quota_exceeded" in str(ei.value)
+    srv.route("ladfrlList", httpx.Response(429))
+    with pytest.raises(TransientAdapterError):
+        _adapter(srv).fetch_land(_cfg(), PNU_A)
+
+
 def test_invalid_pnu_rejected_without_http():
     srv = FakeServer()
     with pytest.raises(ValueError):

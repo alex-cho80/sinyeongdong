@@ -94,6 +94,8 @@ class ApiConnection(IdTimestampMixin, Base):
     dataset_ref: Mapped[str | None] = mapped_column(String(200))
     endpoint: Mapped[str | None] = mapped_column(String(500))
     key_encrypted: Mapped[str | None] = mapped_column(Text)
+    # Non-secret, allow-listed provider settings (e.g. {"domain": ...} for V-World).
+    extra_params = mapped_column(JSONB, nullable=True)
     status: Mapped[str] = mapped_column(
         String(30), default="UNTESTED", server_default="UNTESTED", nullable=False
     )

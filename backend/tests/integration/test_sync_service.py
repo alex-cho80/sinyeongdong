@@ -39,6 +39,7 @@ from tests.integration.apifakes import (
     FakeServer,
     load,
     public_dns,
+    title_item,
     title_page,
 )
 
@@ -287,7 +288,8 @@ def test_sync_district_marks_unmatched_pnu_and_continues(db_session, actor):
     assert [u["pnu"] for u in rep.unmatched] == [PNU_A]
     assert rep.unmatched[0]["reason"] == "lookup_failed"
     assert rep.no_building == [PNU_C]  # the next PNU was still processed
-    assert len(rep.errors) == 1 and "TransientAdapterError" in rep.errors[0]["error"]
+    assert len(rep.errors) == 1 and "Transient" in rep.errors[0]["error"]
+    assert "http_500" in rep.errors[0]["error"]
     assert clock.sleeps.count(0.5) >= 1  # retried with backoff before giving up
     assert _parcel(db_session, PNU_A).no_building_at is None  # failure is not "no building"
 
@@ -316,13 +318,139 @@ def test_fatal_key_error_stops_using_that_connection(db_session, actor):
     _conns(db_session)
     d = _district(db_session, [PNU_A, PNU_B, PNU_C])
     srv = _server()
-    srv.route("/getBrTitleInfo", load("gateway_error_30.json"))
+    srv.route("/getBrTitleInfo", httpx.Response(403, json=load("gateway_error_30.json")))
     rep = _sync(db_session, d, actor, srv)
     assert srv.calls("/getBrTitleInfo") == 1
     assert rep.status == "partial"
     assert "BUILDING_REGISTER" in rep.disabled_connections
     assert len(rep.unmatched) == 3
     assert _parcel(db_session, PNU_C).jimok == "대"  # land step still ran for every PNU
+
+
+def _many_pnus(n):
+    return [f"99999101001{k:04d}0000" for k in range(1, n + 1)]
+
+
+def test_403_with_500_targets_stops_after_few_calls_and_dashboard_shows_error(db_session, actor):
+    from app.api.admin_dashboard import _connections
+
+    _conns(db_session, [ServiceKind.BUILDING_REGISTER])
+    d = _district(db_session, _many_pnus(500))
+    srv = FakeServer()
+    srv.route("/getBrTitleInfo", httpx.Response(403, json=load("gateway_error_30.json")))
+    rep = _sync(db_session, d, actor, srv)
+    assert len(srv.requests) <= 5
+    assert rep.stopped_early is True and rep.processed < 500
+    assert rep.disabled_connections == ["BUILDING_REGISTER"]
+    assert "forbidden" in rep.connection_errors["BUILDING_REGISTER"]
+    assert len(rep.unmatched) == 500  # every target is accounted for
+    log = db_session.scalars(select(ApiSyncLog)).one()
+    assert log.ok is False and log.finished_at is not None and "forbidden" in log.error
+    for k in KEYS.values():
+        assert k not in (log.error or "") and k not in repr(rep.to_dict())
+    kinds = {c["service_kind"]: c for c in _connections(db_session)}
+    assert kinds["BUILDING_REGISTER"]["status"] == "ERROR"
+    assert "forbidden" in kinds["BUILDING_REGISTER"]["last_error"]
+
+
+def test_breaker_trips_after_5_consecutive_failures_of_any_class(db_session, actor):
+    _conns(db_session, [ServiceKind.BUILDING_REGISTER])
+    d = _district(db_session, _many_pnus(40))
+    srv = FakeServer()
+    srv.route("/getBrTitleInfo", httpx.Response(500))
+    clock = Clock()
+    rep = _sync(db_session, d, actor, srv, clock)
+    assert len(srv.requests) == 5  # 4 attempts on PNU 1 + 1 on PNU 2, then open
+    assert rep.disabled_connections == ["BUILDING_REGISTER"]
+    assert "circuit_open" in rep.connection_errors["BUILDING_REGISTER"]
+    assert rep.stopped_early is True
+
+
+def test_breaker_counter_resets_on_success(db_session, actor):
+    _conns(db_session, [ServiceKind.BUILDING_REGISTER])
+    pnus = _many_pnus(6)
+    d = _district(db_session, pnus)
+    srv = FakeServer()
+    state = {"n": 0}
+
+    def title(q):  # every PNU: 3 transient failures then success (never 5 in a row)
+        state["n"] += 1
+        return httpx.Response(503) if state["n"] % 4 else load("bld_empty.json")
+
+    srv.route("/getBrTitleInfo", title)
+    rep = _sync(db_session, d, actor, srv)
+    assert rep.disabled_connections == [] and rep.errors == []
+    assert sorted(rep.no_building) == pnus
+
+
+def test_pagination_collects_all_items_when_provider_caps_page_size(db_session, actor):
+    _conns(db_session, [ServiceKind.BUILDING_REGISTER])
+    d = _district(db_session, [PNU_A])
+    srv = FakeServer()
+    items = [title_item(n) for n in range(1, 26)]
+
+    def title(q):
+        page = int(q["pageNo"])
+        assert q["numOfRows"] == "100"
+        return title_page(items[(page - 1) * 10: page * 10], 25, page, 10)
+
+    srv.route("/getBrTitleInfo", title)
+    srv.route("/getBrAtchJibunInfo", load("bld_empty.json"))
+    rep = _sync(db_session, d, actor, srv)
+    assert db_session.scalar(select(func.count()).select_from(Building)) == 25
+    assert srv.calls("/getBrTitleInfo") == 3
+    assert rep.truncated == [] and rep.diff.get("truncated") is False
+
+
+def test_page_cap_hit_is_reported_as_truncated(db_session, actor, monkeypatch):
+    from app.services import sync_service
+
+    monkeypatch.setattr(sync_service, "MAX_PAGES", 2)
+    _conns(db_session, [ServiceKind.BUILDING_REGISTER])
+    d = _district(db_session, [PNU_A])
+    srv = FakeServer()
+    items = [title_item(n) for n in range(1, 26)]
+    srv.route("/getBrTitleInfo", lambda q: title_page(
+        items[(int(q["pageNo"]) - 1) * 10: int(q["pageNo"]) * 10], 25, int(q["pageNo"]), 10))
+    srv.route("/getBrAtchJibunInfo", load("bld_empty.json"))
+    rep = _sync(db_session, d, actor, srv)
+    assert rep.truncated == [{"pnu": PNU_A, "step": "BUILDING_REGISTER"}]
+    assert rep.diff["truncated"] is True and rep.status == "partial"
+    log = db_session.scalars(select(ApiSyncLog)).one()
+    assert log.diff["truncated"] is True
+
+
+def test_address_step_fills_address_when_land_had_none(db_session, actor):
+    _conns(db_session)
+    d = _district(db_session, [PNU_A])
+    srv = _server()
+
+    def land(q):
+        body = _land_body(q)
+        rec = body["ladfrlVOList"]["ladfrlVOList"][0]
+        rec.pop("ldCodeNm")
+        rec.pop("mnnmSlno")
+        return body
+
+    srv.route("ladfrlList", land)
+    _sync(db_session, d, actor, srv)
+    p = _parcel(db_session, PNU_A)
+    assert p.jimok == "대" and p.address == "가상시 모의구 시험동 12"
+    srv2 = _server()
+    srv2.route("ladfrlList", land)
+    rep2 = _sync(db_session, d, actor, srv2)
+    assert srv2.calls("addrLinkApi.do") == 0
+    assert rep2.diff["created"] == 0 and rep2.diff["updated"] == 0
+
+
+def test_extra_params_domain_reaches_land_adapter_on_sync(db_session, actor):
+    conns = _conns(db_session, [ServiceKind.LAND_REGISTER])
+    conns[ServiceKind.LAND_REGISTER].extra_params = {"domain": "consent.example"}
+    db_session.flush()
+    d = _district(db_session, [PNU_A])
+    srv = _server()
+    _sync(db_session, d, actor, srv)
+    assert srv.params()["domain"] == "consent.example"
 
 
 def test_missing_connection_skips_step_without_exception(db_session, actor):

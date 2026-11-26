@@ -25,6 +25,7 @@ def upgrade() -> None:
     sa.Column('dataset_ref', sa.String(length=200), nullable=True),
     sa.Column('endpoint', sa.String(length=500), nullable=True),
     sa.Column('key_encrypted', sa.Text(), nullable=True),
+    sa.Column('extra_params', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
     sa.Column('status', sa.String(length=30), server_default='UNTESTED', nullable=False),
     sa.Column('last_test_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('last_test_ok', sa.Boolean(), nullable=True),

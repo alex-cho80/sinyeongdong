@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
@@ -9,7 +10,12 @@ from decimal import Decimal, InvalidOperation
 import httpx
 
 from app.integrations import http as http_mod
-from app.integrations.base import AdapterError, ConnectionConfig
+from app.integrations.base import (
+    AdapterError,
+    ConnectionConfig,
+    FatalAdapterError,
+    HttpStatusError,
+)
 from app.integrations.keys import normalize_key
 
 # Used when the provider documents no per-second limit (see docs/04).
@@ -66,10 +72,13 @@ class BaseHttpAdapter:
 
     def _get_json(self, conn: ConnectionConfig, url: str, params: dict) -> object:
         self._limiter.wait()
-        resp = http_mod.safe_get(
-            url, params=params, timeout_s=float(conn.params.get("timeout_s", 10)),
-            transport=self._transport,
-        )
+        try:
+            resp = http_mod.safe_get(
+                url, params=params, timeout_s=float(conn.params.get("timeout_s", 10)),
+                transport=self._transport,
+            )
+        except HttpStatusError as e:
+            raise map_http_error(e, conn) from None
         try:
             return resp.json()
         except ValueError:
@@ -87,6 +96,42 @@ class BaseHttpAdapter:
 
     def fetch_buildings(self, conn, page, page_size):  # noqa: ARG002
         raise AdapterError("use_district_sync")
+
+
+_GW_CODE = re.compile(r'returnReasonCode"?\s*[:>]\s*"?(\d+)')
+_GW_MSG = re.compile(r'errMsg"?\s*[:>]\s*"?([A-Z_]+)')
+_VW_ERR = re.compile(r'(?:"error"\s*:\s*"|<error>)([A-Z_]+)')
+_DAILY_QUOTA = ("LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR", "OVER_REQUEST_LIMIT")
+
+
+def _body_reason(body: str) -> str:
+    """Short provider reason from an error body (gateway code/errMsg or V-World error)."""
+    parts = []
+    for rx in (_GW_CODE, _GW_MSG, _VW_ERR):
+        m = rx.search(body or "")
+        if m:
+            parts.append(m.group(1))
+    return " ".join(parts)
+
+
+def _is_daily_quota(body: str) -> bool:
+    b = body or ""
+    m = _GW_CODE.search(b)
+    return any(q in b for q in _DAILY_QUOTA) or bool(m and m.group(1) == "22")
+
+
+def map_http_error(e: HttpStatusError, conn: ConnectionConfig) -> AdapterError:
+    """401/403 -> Fatal (bad key / access denied); 429 with a daily-quota code -> Fatal;
+    anything else keeps its class (429/5xx transient, other 4xx non-retriable)."""
+    if e.status == 401:
+        return provider_error(FatalAdapterError, "auth_failed", str(e), _body_reason(e.body), conn)
+    if e.status == 403:
+        return provider_error(FatalAdapterError, "forbidden", str(e), _body_reason(e.body), conn)
+    if e.status == 429 and _is_daily_quota(e.body):
+        return provider_error(
+            FatalAdapterError, "quota_exceeded", str(e), _body_reason(e.body), conn
+        )
+    return e
 
 
 def provider_error(
