@@ -113,3 +113,29 @@ def test_public_owner_without_agency_raises():
 def test_unknown_owner_in_ownership_raises():
     with pytest.raises(ValueError):
         build_voter_units([priv("A")], [Ownership("X", "p1")], POLICY)
+
+
+@pytest.mark.provisional_policy
+def test_public_and_private_co_owners_stay_separate_units():
+    units = build_voter_units(
+        [priv("A"), pub("G1", "AG1")],
+        [Ownership("A", "p1"), Ownership("G1", "p1")],
+        POLICY,
+    )
+    assert len(units) == 2
+    by_kind = {u.kind: u for u in units}
+    assert by_kind[OwnerKind.PRIVATE].owner_ids == ("A",)
+    assert by_kind[OwnerKind.PUBLIC].owner_ids == ("G1",)
+    for u in units:
+        assert "PUBLIC_PRIVATE_SHARED_ASSET" in u.reasons
+        assert "CO_OWNERSHIP_MERGED" not in u.reasons
+
+
+@pytest.mark.provisional_policy
+def test_public_private_sharing_does_not_bridge_private_owners():
+    units = build_voter_units(
+        [priv("A"), priv("B"), pub("G1", "AG1")],
+        [Ownership("A", "p1"), Ownership("G1", "p1"), Ownership("G1", "p2"), Ownership("B", "p2")],
+        POLICY,
+    )
+    assert len(units) == 3
