@@ -6,10 +6,15 @@ provisional interpretation of 시행령 제33조제1항제1호 가·다·라목 
 flagged as 행정기관 확인 필요 (to be confirmed with the administrative
 authority). Units with more than one owner carry reason CO_OWNERSHIP_MERGED.
 
-PUBLIC owners are grouped by ``agency_id`` and never merge into a PRIVATE
-unit (시행령 제33조제1항제5호); when PUBLIC and PRIVATE owners share an asset
-they stay separate units, both flagged PUBLIC_PRIVATE_SHARED_ASSET. A unit is excluded iff every
-owner in it has ``whereabouts_unknown`` (reason WHEREABOUTS_UNKNOWN).
+PUBLIC owners are grouped by ``agency_id`` (재산관리청 각각, 시행령 제33조제1항제5호):
+owners of the same agency form one unit, owners of DIFFERENT agencies never merge,
+not even when they co-own a lot, and PUBLIC never merges into a PRIVATE unit; when
+PUBLIC and PRIVATE owners share an asset they stay separate units, both flagged
+PUBLIC_PRIVATE_SHARED_ASSET. A unit is excluded iff every owner in it has
+``whereabouts_unknown`` (reason WHEREABOUTS_UNKNOWN).
+
+voter_id = "V-" + sha1(canonical JSON of ["P", sorted owner ids] or ["G", sorted agency
+ids])[:12]: no separator can make two different groups collide.
 
 An owner that appears in no ownership creates NO voter unit: a 토지등소유자 owns
 land or buildings, so an owner record without any ownership row is not (yet) a
@@ -21,12 +26,14 @@ Pure domain module: no SQLAlchemy / FastAPI / app.db imports.
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Sequence
 
 from app.engine.types import Owner, OwnerKind, Ownership, Policy, VoterUnit
 
 
-def _vid(key: str) -> str:
+def _vid(kind: str, members: Sequence[str]) -> str:
+    key = json.dumps([kind, sorted(members)], ensure_ascii=False, separators=(",", ":"))
     return "V-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
 
 
@@ -42,7 +49,11 @@ def build_voter_units(
     ownerships: Sequence[Ownership],
     policy: Policy,
 ) -> list[VoterUnit]:
-    by_id = {o.owner_id: o for o in owners}
+    by_id: dict[str, Owner] = {}
+    for o in owners:
+        if o.owner_id in by_id:
+            raise ValueError(f"duplicate owner {o.owner_id!r}")
+        by_id[o.owner_id] = o
     for o in owners:
         if o.kind is OwnerKind.PUBLIC and o.agency_id is None:
             raise ValueError(f"PUBLIC owner {o.owner_id!r} has no agency_id")
@@ -70,15 +81,17 @@ def build_voter_units(
     for o in holders:
         find(_node(o))
 
-    # Merge only within the same kind: PUBLIC owners never merge into a
-    # PRIVATE unit (시행령 제33조제1항제5호). Cross-kind sharing is flagged.
-    nodes_of_asset: dict[tuple[str, OwnerKind], str] = {}
+    # Merge only within the same kind (and for PUBLIC, the same agency): PUBLIC owners
+    # never merge into a PRIVATE unit and agencies never merge with each other
+    # (시행령 제33조제1항제5호). Cross-kind sharing is flagged.
+    nodes_of_asset: dict[tuple[str, OwnerKind, str | None], str] = {}
     kinds_of_asset: dict[str, set[OwnerKind]] = {}
     for ow in ownerships:
         o = by_id[ow.owner_id]
         n = _node(o)
         kinds_of_asset.setdefault(ow.asset_id, set()).add(o.kind)
-        key = (ow.asset_id, o.kind)
+        agency = str(o.agency_id) if o.kind is OwnerKind.PUBLIC else None
+        key = (ow.asset_id, o.kind, agency)
         if key in nodes_of_asset:
             union(nodes_of_asset[key], n)
         else:
@@ -86,7 +99,7 @@ def build_voter_units(
 
     shared_roots = {
         find(n)
-        for (asset_id, _k), n in nodes_of_asset.items()
+        for (asset_id, _k, _a), n in nodes_of_asset.items()
         if len(kinds_of_asset[asset_id]) > 1
     }
 
@@ -105,10 +118,10 @@ def build_voter_units(
         if members[0].kind is OwnerKind.PUBLIC:
             kind = OwnerKind.PUBLIC
             agencies = sorted({str(m.agency_id) for m in members})
-            voter_id = _vid("PUBLIC:" + ",".join(agencies))
+            voter_id = _vid("G", agencies)
         else:
             kind = OwnerKind.PRIVATE
-            voter_id = _vid(",".join(owner_ids))
+            voter_id = _vid("P", owner_ids)
         reasons: list[str] = []
         if len(owner_ids) > 1:
             reasons.append("CO_OWNERSHIP_MERGED")

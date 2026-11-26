@@ -165,3 +165,98 @@ def test_ownerless_owner_does_not_change_other_units_or_ordering():
     own = [Ownership("A", "p1"), Ownership("C", "p2")]
     base = build_voter_units([priv("A"), priv("C")], own, POLICY)
     assert build_voter_units([priv("A"), priv("B"), priv("C")], own, POLICY) == base
+
+
+# ---- I6: PUBLIC owners of different agencies, voter-id keys, input checks ---------------------
+def test_public_owners_of_different_agencies_on_one_asset_stay_separate():
+    """시행령 33①5: 국·공유지는 재산관리청 각각 — two agencies co-owning a lot are two units."""
+    units = build_voter_units(
+        [pub("G1", "AG1"), pub("G2", "AG2")],
+        [Ownership("G1", "p1"), Ownership("G2", "p1")],
+        POLICY,
+    )
+    assert sorted(u.owner_ids for u in units) == [("G1",), ("G2",)]
+    assert all(u.kind is OwnerKind.PUBLIC for u in units)
+    assert all("CO_OWNERSHIP_MERGED" not in u.reasons for u in units)
+
+
+def test_public_owners_of_one_agency_on_one_asset_group():
+    units = build_voter_units(
+        [pub("G1", "AG1"), pub("G2", "AG1")],
+        [Ownership("G1", "p1"), Ownership("G2", "p1")],
+        POLICY,
+    )
+    assert len(units) == 1 and units[0].owner_ids == ("G1", "G2")
+
+
+def test_other_agency_does_not_bridge_two_agencies():
+    units = build_voter_units(
+        [pub("G1", "AG1"), pub("G2", "AG2"), pub("G3", "AG1")],
+        [Ownership("G1", "p1"), Ownership("G2", "p1"), Ownership("G2", "p2"), Ownership("G3", "p2")],
+        POLICY,
+    )
+    # AG1 (G1+G3, same agency) and AG2 (G2): never one unit through the shared lots
+    assert sorted(u.owner_ids for u in units) == [("G1", "G3"), ("G2",)]
+
+
+def test_voter_id_key_cannot_collide_through_separators():
+    a = build_voter_units([priv("x,y")], [Ownership("x,y", "p1")], POLICY)
+    b = build_voter_units([priv("x"), priv("y")], [Ownership("x", "p1"), Ownership("y", "p1")], POLICY)
+    assert a[0].voter_id != b[0].voter_id
+    # an agency name equal to a private owner id never yields the same id either
+    c = build_voter_units([pub("G", "x,y")], [Ownership("G", "p9")], POLICY)
+    assert c[0].voter_id not in {a[0].voter_id, b[0].voter_id}
+
+
+def test_duplicate_owner_id_raises():
+    with pytest.raises(ValueError):
+        build_voter_units([priv("A"), priv("A")], [Ownership("A", "p1")], POLICY)
+
+
+def test_units_do_not_depend_on_input_order():
+    import random
+
+    owners = [priv("A"), priv("B"), priv("C"), pub("G1", "AG1"), pub("G2", "AG2"), priv("D", True)]
+    owns = [Ownership("A", "p1"), Ownership("B", "p1"), Ownership("B", "p2"), Ownership("C", "p3"),
+            Ownership("G1", "p3"), Ownership("G2", "p3"), Ownership("D", "p4")]
+    base = build_voter_units(owners, owns, POLICY)
+    rng = random.Random(7)
+    for _ in range(20):
+        o, w = owners[:], owns[:]
+        rng.shuffle(o)
+        rng.shuffle(w)
+        assert build_voter_units(o, w, POLICY) == base
+
+
+def test_partial_whereabouts_unknown_does_not_exclude_the_unit():
+    units = build_voter_units(
+        [priv("A", unknown=True), priv("B")],
+        [Ownership("A", "p1"), Ownership("B", "p1")],
+        POLICY,
+    )
+    assert len(units) == 1
+    assert units[0].excluded is False and "WHEREABOUTS_UNKNOWN" not in units[0].reasons
+
+
+def test_public_owner_with_unknown_whereabouts_is_excluded():
+    units = build_voter_units(
+        [Owner("G1", OwnerKind.PUBLIC, "AG1", True)], [Ownership("G1", "p1")], POLICY)
+    assert units[0].excluded is True and units[0].kind is OwnerKind.PUBLIC
+    assert "WHEREABOUTS_UNKNOWN" in units[0].reasons
+
+
+def test_public_bridge_keeps_private_units_apart_and_flags_both_sides():
+    """Strengthened: A and B only 'meet' through the PUBLIC owner's lots -> separate units with
+    exact members, and the shared-asset flag only on units sharing a lot with the other kind."""
+    units = build_voter_units(
+        [priv("A"), priv("B"), priv("C"), pub("G1", "AG1")],
+        [Ownership("A", "p1"), Ownership("G1", "p1"), Ownership("G1", "p2"), Ownership("B", "p2"),
+         Ownership("C", "p3")],
+        POLICY,
+    )
+    by_owner = {u.owner_ids: u for u in units}
+    assert set(by_owner) == {("A",), ("B",), ("C",), ("G1",)}
+    for k in (("A",), ("B",), ("G1",)):
+        assert "PUBLIC_PRIVATE_SHARED_ASSET" in by_owner[k].reasons
+    assert "PUBLIC_PRIVATE_SHARED_ASSET" not in by_owner[("C",)].reasons
+    assert by_owner[("G1",)].asset_ids == ("p1", "p2")
