@@ -16,8 +16,13 @@ ARG BACKEND_URL=http://backend:8000
 ARG NEXT_PUBLIC_SITE_TITLE=
 ENV BACKEND_URL=$BACKEND_URL NEXT_PUBLIC_SITE_TITLE=$NEXT_PUBLIC_SITE_TITLE \
     NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
-# NEXT_PUBLIC_E2E is never set here: the e2e inspection hook is compiled out of this bundle
-RUN npx next build && npm prune --omit=dev
+# NEXT_PUBLIC_E2E is never set here: the e2e inspection hook is compiled out of this bundle.
+# `typescript` (same locked version) is kept after the prune: Next transpiles next.config.ts at
+# server start and would otherwise try to `yarn add` it into the read-only image.
+RUN npx next build \
+    && cp -a node_modules/typescript /tmp/typescript \
+    && npm prune --omit=dev \
+    && mv /tmp/typescript node_modules/typescript
 
 # ---- production runtime ----------------------------------------------------------------------
 FROM node:22-alpine AS prod
