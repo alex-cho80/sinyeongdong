@@ -418,6 +418,8 @@ export function useSetConsent(options: SetConsentOptions = {}) {
     }
     const confirmed = q.confirmed;
     writeRow(qc, task.id, (r) => {
+      // a refetch already brought a NEWER server row (someone else saved): keep it as it is
+      if (r.version > confirmed.version) return r;
       const next: Record<string, unknown> = { ...r };
       for (const k of keys) next[k] = confirmed[k as keyof ConsentRow];
       return next as unknown as ConsentRow;
@@ -429,7 +431,11 @@ export function useSetConsent(options: SetConsentOptions = {}) {
 
     // the retry carries the version that was sent: a concurrent change then answers 409
     const retry = () => submitRef.current(confirmed, task.patch);
-    const refetch = () => void qc.invalidateQueries({ queryKey: ["consents"], refetchType: "all" });
+    // list pages (cached ones too: their versions are stale) and the summary; not explain/superseded
+    const refetch = () => {
+      void qc.invalidateQueries({ queryKey: consentKeys.list, refetchType: "all" });
+      void qc.invalidateQueries({ queryKey: consentKeys.summary, refetchType: "all" });
+    };
     if (e instanceof ApiError && e.status === 409 && e.code === "stale_version") {
       toast.error(MSG.stale);
       refetch();
@@ -494,8 +500,10 @@ export function useSetConsent(options: SetConsentOptions = {}) {
           ? { from: before.intent, to: patch.intent }
           : null;
 
-      // an in-flight list refetch must not overwrite the optimistic value
-      void qc.cancelQueries({ queryKey: consentKeys.list });
+      // an in-flight REFETCH must not overwrite the optimistic value; but the FIRST fetch of a
+      // newly selected filter/page (no data yet) must never be cancelled, or the table would keep
+      // showing the previous filter's placeholder rows
+      void qc.cancelQueries({ queryKey: consentKeys.list, predicate: (query) => query.state.data !== undefined });
       q.projected = applyPatch(before, patch);
       writeRow(qc, row.voter_id, (r) => applyPatch(r, patch));
       if (notice) setNotice(row.voter_id, true);

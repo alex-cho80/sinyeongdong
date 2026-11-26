@@ -100,6 +100,8 @@ interface Opts {
   superseded?: Row[];
   /** hold the dashboard (summary) response */
   dashboard?: Promise<Response>;
+  /** custom handler for GET /api/admin/consents?... (receives the full url) */
+  list?: (url: string) => Response | Promise<Response>;
 }
 
 function setup(opts: Opts = {}) {
@@ -117,7 +119,8 @@ function setup(opts: Opts = {}) {
     if (path === "/api/admin/dashboard") return json({ latest_snapshot: opts.snapshot === undefined ? SNAP : opts.snapshot });
     if (path === "/api/admin/consents/superseded")
       return json({ items: opts.superseded ?? [], total: (opts.superseded ?? []).length });
-    if (path === "/api/admin/consents" && method === "GET") return json({ items: rows(), total: rows().length });
+    if (path === "/api/admin/consents" && method === "GET")
+      return opts.list ? opts.list(url) : json({ items: rows(), total: rows().length });
     if (/^\/api\/admin\/consents\/[^/]+\/explain$/.test(path))
       return json(opts.explain ?? { voter_id: "x", active: true, reasons: ["INCLUDED"], unit_reasons: [] });
     if (/^\/api\/admin\/consents\/[^/]+$/.test(path) && method === "PUT") {
@@ -627,6 +630,39 @@ describe("privacy", () => {
     await intentBox("소유자 A");
     expect(document.body.textContent).not.toMatch(/연락처|전화번호|010-/);
     expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe("I11: optimistic edits never cancel the first fetch of a newly selected filter", () => {
+  it("switch filter, edit a row at once: the new filter's rows still load", async () => {
+    const held = deferred();
+    const { putCalls } = setup({
+      list: (url) => (url.includes("intent=DISAGREE") ? held.promise : json({ items: [A(), B(), C()], total: 3 })),
+      put: (_id, body) => okRow(A(), body, 4),
+    });
+    const { user } = await renderView();
+    await intentBox("소유자 A");
+    await user.selectOptions(screen.getByLabelText("동의 상태"), "DISAGREE");
+    // the previous page is still shown as placeholder while the DISAGREE page loads; edit it now
+    await choose(user, "소유자 A", "동의");
+    await waitFor(() => expect(putCalls()).toHaveLength(1));
+    held.resolve(json({ items: [C()], total: 1 }));
+    await waitFor(() => expect(screen.queryByRole("combobox", { name: "소유자 A 동의 상태" })).toBeNull());
+    expect(await intentBox("소유자 C")).toHaveTextContent("비동의");
+  });
+
+  it("a failed save never stamps old values over a newer refetched row", async () => {
+    const d = deferred();
+    let served: Row[] = [A(), B(), C()];
+    setup({ rows: () => served, put: () => d.promise });
+    const { user, qc } = await renderView();
+    await choose(user, "소유자 A", "동의");
+    // meanwhile another admin saved a newer version that a refetch brings in
+    served = [row({ version: 9, intent: "PENDING", note: "다른 관리자" }), B(), C()];
+    await qc.invalidateQueries({ queryKey: ["consents", "list"] });
+    d.resolve(json({ detail: "boom" }, 500));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalled());
+    expect(await intentBox("소유자 A")).toHaveTextContent("보류");
   });
 });
 
