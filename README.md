@@ -20,6 +20,38 @@ docker compose exec backend python -m app.cli create-superadmin --email you@exam
 - 브라우저는 3000번 포트만 사용합니다. `/api/*`는 Next가 `BACKEND_URL`(기본 `http://backend:8000`)로 프록시합니다.
 - 호스트의 3000번 포트가 사용 중이면 `FRONTEND_PORT=3100 docker compose up -d frontend`.
 
+## 운영 배포 (요약 — 상세 운영 문서는 docs/15에서 다룹니다)
+
+```bash
+# .env: APP_SECRET_KEY(32자 이상)·CONNECTION_ENC_KEY 실제 값, APP_ENV는 override가 production으로 고정
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend alembic upgrade head
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend python -m app.cli recalc
+```
+
+- `docker-compose.prod.yml`: Next 운영 빌드(`node server.mjs`, 바인드 마운트 없음), 백엔드는 개발 도구·`--reload` 없이 비루트 사용자로 실행하고 8000번은 외부에 **공개하지 않습니다**(프런트엔드 포트만 공개). 읽기 전용 루트 파일시스템, 헬스체크, 재시작 정책 포함.
+- 클라이언트 IP: Next 서버(`frontend/server.mjs`)가 실제 접속 주소를 `X-Forwarded-For`에 덧붙이고, 백엔드 uvicorn은 `--proxy-headers --forwarded-allow-ips=$FORWARDED_ALLOW_IPS`(compose가 Next 컨테이너 고정 주소 `FRONTEND_IP`로 설정, `*` 금지)로 그 값만 믿습니다. 같은 호스트에서 compose 프로젝트를 하나 더 띄우면 `APP_SUBNET`/`FRONTEND_IP`/`FRONTEND_E2E_IP`를 다르게 지정하세요.
+- HTTPS 리버스 프록시를 앞에 두면 그 주소도 `FORWARDED_ALLOW_IPS`에 추가합니다. `/api/*` 프록시 시간 제한은 `NEXT_PROXY_TIMEOUT_MS`(기본 1,800,000ms = 30분, 구역 동기화 최대 시간).
+- `python -m app.cli recalc`(또는 `make recalc`): 동의 대상 단위를 다시 만들고 동의율을 재산정합니다(감사 로그 기록). 산정 엔진이 바뀐 버전을 배포한 뒤 한 번 실행하세요. 더 이상 만들어지지 않는 단위는 지우지 않고 비활성으로 남겨 재검토 목록에 표시합니다.
+
+### 백업·복구
+
+```bash
+scripts/backup.sh                                   # pg_dump -Fc -> ./backups/consent-<db>-<UTC시각>.dump
+COMPOSE_FILES="-f docker-compose.yml -f docker-compose.prod.yml" scripts/backup.sh
+TARGET_DB=consent_restore_check scripts/restore.sh backups/<파일>.dump   # 다른 DB로 복구 시험
+```
+
+백업 파일에는 개인정보(소유자 이름, 암호화된 연락처)가 들어 있습니다. 암호화해서 서버 밖에도 보관하세요. 운영 DB로 복구할 때는 백엔드를 먼저 멈추고(대상 DB 이름 확인 입력), 복구 후 `alembic upgrade head`와 `app.cli recalc`를 실행합니다.
+
+## 보안 점검 (릴리스 게이트)
+
+```bash
+make security          # = scripts/security-checks.sh all
+```
+
+백엔드 전체 테스트(저장소 전체 스캔 강제: 일반 `pytest`에서는 이 스캔들이 SKIP되고 실행 끝에 경고가 출력됩니다), 프런트엔드 Vitest + 타입 검사, 운영 `next build` 번들·CSP·헤더·`X-Forwarded-For` 점검을 자체 compose 프로젝트에서 실행합니다. 릴리스 전에 반드시 통과해야 합니다. 의존성 감사는 `make audit`.
+
 ## 프런트엔드 테스트
 
 ```bash

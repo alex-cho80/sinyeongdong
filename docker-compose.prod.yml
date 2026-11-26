@@ -1,0 +1,68 @@
+# Production override:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# - frontend: production `next build` image (no bind mounts), `node server.mjs`, the ONLY published port
+# - backend:  no dev extras (no pytest, no --reload, no bind mount), non-root, port 8000 only `expose`d
+#             to the compose network; uvicorn trusts X-Forwarded-For from the Next server only
+# - APP_ENV=production explicitly (no /docs, strict secrets), healthchecks, restart policies,
+#   read-only root filesystems with a tmpfs for scratch space.
+# Put a TLS reverse proxy in front of the frontend port for anything beyond localhost (the session
+# cookie is `Secure`); if that proxy sets X-Forwarded-For, add its address to FORWARDED_ALLOW_IPS.
+# Backups: scripts/backup.sh / scripts/restore.sh (pg_dump custom format).
+services:
+  db:
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+      args:
+        INSTALL_DEV: "0"
+    environment:
+      APP_ENV: production
+      FORWARDED_ALLOW_IPS: ${FRONTEND_IP:-10.89.30.10}
+    volumes: !reset []
+    ports: !reset []
+    expose:
+      - "8000"
+    command: sh -c 'exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips "$$FORWARDED_ALLOW_IPS"'
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  frontend:
+    build:
+      context: ./frontend
+      target: prod
+      args:
+        BACKEND_URL: http://backend:8000
+        NEXT_PUBLIC_SITE_TITLE: ${NEXT_PUBLIC_SITE_TITLE:-}
+    environment:
+      NODE_ENV: production
+    volumes: !reset []
+    depends_on: !override
+      backend:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/.next/cache:uid=1000,gid=1000
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/robots.txt').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+volumes:
+  # dev-only named volumes are simply unused here
+  frontend_node_modules:
+  frontend_next:
