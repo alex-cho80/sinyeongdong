@@ -1,0 +1,319 @@
+"""Admin consent and consent-policy endpoints.
+
+Owner contact is never selected here, so it cannot leak into any response.
+"""
+import uuid
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import array
+from sqlalchemy.orm import Session
+
+from app.audit import write_audit
+from app.db import get_session
+from app.engine.rates import explain_unit
+from app.engine.types import Intent
+from app.models import (
+    AssetType,
+    Building,
+    BuildingParcel,
+    BuildingUnit,
+    ConsentPolicy,
+    ConsentRecord,
+    Owner,
+    Parcel,
+    User,
+    VoterUnitRow,
+)
+from app.schemas.consent import ConsentPatch, PolicyIn
+from app.security.rbac import Role, require_role
+from app.services import consent_service as svc
+
+router = APIRouter(prefix="/api/admin", tags=["admin-consents"])
+
+READ = require_role(
+    Role.ADMIN, Role.DATA_ENTRY, Role.CONSENT_REVIEWER, Role.READ_ONLY, Role.SUPER_ADMIN
+)
+EDIT = require_role(Role.ADMIN, Role.DATA_ENTRY, Role.CONSENT_REVIEWER, Role.SUPER_ADMIN)
+POLICY_WRITE = require_role(Role.ADMIN, Role.SUPER_ADMIN)
+
+_DATA_ROLES = {Role.ADMIN.value, Role.DATA_ENTRY.value, Role.SUPER_ADMIN.value}
+_VERIFY_ROLES = {Role.CONSENT_REVIEWER.value, Role.ADMIN.value, Role.SUPER_ADMIN.value}
+
+
+# ---- row rendering ----------------------------------------------------------
+def _join(values) -> str | None:
+    vals = sorted({v for v in values if v})
+    return ", ".join(vals) if vals else None
+
+
+def _by_id(db: Session, model, ids: set) -> dict:
+    # Only the display columns are used; contact columns are never rendered.
+    return {o.id: o for o in db.scalars(select(model).where(model.id.in_(ids)))}
+
+
+def _describe(db: Session, rows: list[VoterUnitRow]) -> dict[str, dict]:
+    """Location/owner display fields per voter unit, resolved in bulk."""
+    keys = {k for r in rows for k in r.asset_ids}
+    parsed = [svc.parse_asset_key(k) for k in keys]
+    land = {i for t, i in parsed if t is AssetType.LAND}
+    bld = {i for t, i in parsed if t is AssetType.BUILDING}
+    unit_ids = {i for t, i in parsed if t is AssetType.UNIT}
+    units = _by_id(db, BuildingUnit, unit_ids)
+    bld_all = bld | {u.building_id for u in units.values()}
+    buildings = _by_id(db, Building, bld_all)
+    bparcels: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for b_id, p_id in db.execute(
+        select(BuildingParcel.building_id, BuildingParcel.parcel_id)
+        .where(BuildingParcel.building_id.in_(bld_all))
+    ):
+        bparcels.setdefault(b_id, set()).add(p_id)
+    parcels = _by_id(db, Parcel, land | {p for s in bparcels.values() for p in s})
+    owner_ids = {uuid.UUID(o) for r in rows for o in r.owner_ids}
+    names = {
+        i: n for i, n in db.execute(
+            select(Owner.id, Owner.display_name).where(Owner.id.in_(owner_ids))
+        )
+    }
+
+    out: dict[str, dict] = {}
+    for r in rows:
+        r_land, r_bld, r_units = set(), set(), []
+        for k in r.asset_ids:
+            t, i = svc.parse_asset_key(k)
+            if t is AssetType.LAND:
+                r_land.add(i)
+            elif t is AssetType.BUILDING:
+                r_bld.add(i)
+            elif i in units:
+                r_units.append(units[i])
+                r_bld.add(units[i].building_id)
+        for b in r_bld:
+            r_land |= bparcels.get(b, set())
+        ps = [parcels[p] for p in r_land if p in parcels]
+        bs = [buildings[b] for b in r_bld if b in buildings]
+        out[r.voter_id] = {
+            "jibun": _join(p.address or p.pnu for p in ps),
+            "building_name": _join(b.name for b in bs),
+            "housing_type": _join(b.housing_type.value for b in bs),
+            "dong": _join(u.dong for u in r_units),
+            "ho": _join(u.ho for u in r_units),
+            "owner_display_name": _join(names.get(uuid.UUID(o)) for o in r.owner_ids),
+        }
+    return out
+
+
+def _row(desc: dict, unit: VoterUnitRow, rec: ConsentRecord) -> dict:
+    return {
+        "voter_id": unit.voter_id,
+        **desc,
+        "excluded": unit.excluded,
+        "unit_reasons": list(unit.reasons or []),
+        "active": unit.active,
+        "intent": Intent(rec.intent).value,
+        "document_submitted": rec.document_submitted,
+        "document_verified": rec.document_verified,
+        "confirmed_on": rec.confirmed_on,
+        "agreed_on": rec.agreed_on,
+        "method": rec.method,
+        "note": rec.note,
+        "joint_agree_ratio": None if rec.joint_agree_ratio is None else str(rec.joint_agree_ratio),
+        "updated_by": rec.updated_by,
+        "updated_at": rec.updated_at,
+        "version": rec.version,
+    }
+
+
+def _rows(db: Session, pairs) -> list[dict]:
+    pairs = list(pairs)
+    desc = _describe(db, [u for u, _ in pairs])
+    return [_row(desc[u.voter_id], u, r) for u, r in pairs]
+
+
+def _json(payload, status_code: int = 200) -> JSONResponse:
+    return JSONResponse(status_code=status_code, content=jsonable_encoder(payload))
+
+
+def _base():
+    return select(VoterUnitRow, ConsentRecord).join(
+        ConsentRecord, ConsentRecord.voter_id == VoterUnitRow.voter_id
+    )
+
+
+# ---- consents ---------------------------------------------------------------
+@router.get("/consents")
+def list_consents(
+    building_id: uuid.UUID | None = None,
+    parcel_id: uuid.UUID | None = None,
+    intent: Intent | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    _: User = Depends(READ),
+    db: Session = Depends(get_session),
+):
+    stmt = _base().where(VoterUnitRow.active.is_(True))
+    if intent is not None:
+        stmt = stmt.where(ConsentRecord.intent == intent)
+    if building_id is not None:
+        keys = [svc.asset_key(AssetType.BUILDING, building_id)] + [
+            svc.asset_key(AssetType.UNIT, u)
+            for u in db.scalars(select(BuildingUnit.id).where(BuildingUnit.building_id == building_id))
+        ]
+        stmt = stmt.where(VoterUnitRow.asset_ids.has_any(array(keys)))
+    if parcel_id is not None:
+        b_ids = list(db.scalars(
+            select(BuildingParcel.building_id).where(BuildingParcel.parcel_id == parcel_id)
+        ))
+        keys = [svc.asset_key(AssetType.LAND, parcel_id)]
+        keys += [svc.asset_key(AssetType.BUILDING, b) for b in b_ids]
+        if b_ids:
+            keys += [
+                svc.asset_key(AssetType.UNIT, u)
+                for u in db.scalars(select(BuildingUnit.id).where(BuildingUnit.building_id.in_(b_ids)))
+            ]
+        stmt = stmt.where(VoterUnitRow.asset_ids.has_any(array(keys)))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    pairs = db.execute(
+        stmt.order_by(VoterUnitRow.voter_id).limit(page_size).offset((page - 1) * page_size)
+    ).all()
+    return _json({"items": _rows(db, pairs), "total": total})
+
+
+@router.get("/consents/superseded")
+def list_superseded(_: User = Depends(READ), db: Session = Depends(get_session)):
+    """Inactive (superseded) units that still carry a non-UNKNOWN intent: re-review."""
+    pairs = db.execute(
+        _base()
+        .where(VoterUnitRow.active.is_(False), ConsentRecord.intent != Intent.UNKNOWN)
+        .order_by(VoterUnitRow.voter_id)
+    ).all()
+    owner_to_active = {
+        o: vid
+        for vid, owners in db.execute(
+            select(VoterUnitRow.voter_id, VoterUnitRow.owner_ids)
+            .where(VoterUnitRow.active.is_(True))
+        )
+        for o in owners
+    }
+    items = _rows(db, pairs)
+    for item, (unit, _r) in zip(items, pairs, strict=True):
+        item["superseded_by"] = sorted(
+            {owner_to_active[o] for o in unit.owner_ids if o in owner_to_active}
+        )
+    return _json({"items": items, "total": len(items)})
+
+
+@router.get("/consents/{voter_id}/explain")
+def explain(voter_id: str, _: User = Depends(READ), db: Session = Depends(get_session)):
+    pair = db.execute(_base().where(VoterUnitRow.voter_id == voter_id)).first()
+    if pair is None:
+        raise HTTPException(status_code=404, detail="voter unit not found")
+    unit_row, rec = pair
+    unit = svc.unit_from_row(db, unit_row)
+    reasons = explain_unit(unit, svc.consent_input(rec), svc.current_policy(db))
+    return _json({
+        "voter_id": voter_id, "active": unit_row.active, "reasons": reasons,
+        "unit_reasons": list(unit_row.reasons or []),
+    })
+
+
+@router.put("/consents/{voter_id}")
+def put_consent(
+    voter_id: str,
+    patch: ConsentPatch,
+    actor: User = Depends(EDIT),
+    db: Session = Depends(get_session),
+):
+    fields = set(patch.model_fields_set) - {"version"}
+    if not fields:
+        raise HTTPException(status_code=422, detail="no fields to update")
+    if "document_verified" in fields and actor.role not in _VERIFY_ROLES:
+        raise HTTPException(status_code=403, detail="forbidden")
+    if fields - {"document_verified"} and actor.role not in _DATA_ROLES:
+        raise HTTPException(status_code=403, detail="forbidden")
+    try:
+        rec = svc.set_consent(db, voter_id, patch, patch.version, actor.id)
+        db.commit()
+    except svc.StaleVersion as e:
+        db.rollback()
+        return _json({"detail": "stale_version", "current_version": e.current_version}, 409)
+    except svc.ConsentNotFound:
+        db.rollback()
+        raise HTTPException(status_code=404, detail="voter unit not found") from None
+    except svc.ConsentConflict as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=e.code) from None
+    except Exception:
+        db.rollback()
+        raise
+    unit = db.scalars(select(VoterUnitRow).where(VoterUnitRow.voter_id == voter_id)).one()
+    row = _rows(db, [(unit, rec)])[0]
+    return _json({"row": row, "summary": svc.summary_of(svc.latest_snapshot(db))})
+
+
+# ---- policies ---------------------------------------------------------------
+def _policy_out(p: ConsentPolicy) -> dict:
+    return {
+        "id": p.id,
+        "version": p.version,
+        "rule_set": p.rule_set,
+        "approved": p.approved,
+        "approved_by": p.approved_by,
+        "approved_at": p.approved_at,
+        "target_ratio": None if p.target_ratio is None else str(p.target_ratio),
+        "target_op": p.target_op,
+        "joint_rep_threshold": str(p.joint_rep_threshold),
+        "area_requirement_applies": p.area_requirement_applies,
+        "law_refs": p.law_refs,
+        "created_at": p.created_at,
+    }
+
+
+@router.get("/policies")
+def list_policies(_: User = Depends(READ), db: Session = Depends(get_session)):
+    rows = db.scalars(select(ConsentPolicy).order_by(ConsentPolicy.version.desc())).all()
+    active = svc.current_policy(db)
+    return _json({
+        "active": {**svc.policy_json(active), "provisional": not active.approved},
+        "items": [_policy_out(p) for p in rows],
+    })
+
+
+@router.put("/policies", status_code=201)
+def put_policy(
+    body: PolicyIn, actor: User = Depends(POLICY_WRITE), db: Session = Depends(get_session)
+):
+    """Every PUT creates a new immutable version; only SUPER_ADMIN may approve."""
+    if body.approved and actor.role != Role.SUPER_ADMIN.value:
+        raise HTTPException(status_code=403, detail="forbidden")
+    try:
+        svc.acquire_lock(db)  # serialise version allocation
+        version = (db.scalar(select(func.max(ConsentPolicy.version))) or 0) + 1
+        p = ConsentPolicy(
+            version=version,
+            approved=body.approved,
+            approved_by=actor.id if body.approved else None,
+            approved_at=datetime.now(UTC) if body.approved else None,
+            target_ratio=body.target_ratio,
+            target_op=body.target_op,
+            joint_rep_threshold=body.joint_rep_threshold,
+            area_requirement_applies=body.area_requirement_applies,
+            law_refs=body.law_refs,
+        )
+        db.add(p)
+        db.flush()
+        write_audit(
+            db, actor.id, "policy.create", f"policy:{version}",
+            {"version": version, "approved": body.approved},
+        )
+        if body.approved:
+            svc.rebuild_voter_units(db)
+            svc.recalculate(db)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return _json(_policy_out(p), 201)

@@ -1,0 +1,460 @@
+"""Consent service: voter-unit rebuild, consent edits and rate recalculation.
+
+Nothing here commits. Callers own the transaction; ``set_consent`` runs its
+whole unit of work (version check -> update -> history -> audit -> recalculate)
+inside a SAVEPOINT so a failure leaves no partial state behind.
+
+Rebuild and recalculation serialise on one transaction-scoped advisory lock so
+voter-unit upserts never race and snapshots are produced in commit order.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from datetime import UTC, date, datetime, time, timedelta, timezone
+from fractions import Fraction
+
+from sqlalchemy import exists, func, select, text
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
+
+from app.audit import write_audit
+from app.engine.rates import ConsentInput, RateResult, compute_rates
+from app.engine.types import Intent, OwnerKind, Policy, VoterUnit
+from app.engine.types import Owner as EOwner
+from app.engine.types import Ownership as EOwnership
+from app.engine.units import build_voter_units
+from app.models import (
+    AssetType,
+    CalculationSnapshot,
+    ConsentHistory,
+    ConsentPolicy,
+    ConsentRecord,
+    Owner,
+    Ownership,
+    Parcel,
+    VoterUnitRow,
+)
+from app.schemas.consent import ConsentPatch
+
+KST = timezone(timedelta(hours=9))  # Korea has no DST
+
+# Used until a SUPER_ADMIN approves a policy. Never persisted; every summary
+# computed with it is provisional (no target_ratio -> no "achieved" verdict).
+PROVISIONAL_POLICY = Policy(
+    version=0,
+    approved=False,
+    target_ratio=None,
+    target_op="GTE",
+    joint_rep_threshold=Fraction(3, 4),
+    area_requirement_applies=False,
+)
+
+_LOCK_KEY = 2026_1126_07
+
+
+class StaleVersion(Exception):
+    def __init__(self, current_version: int | None):
+        super().__init__("stale_version")
+        self.current_version = current_version
+
+
+class ConsentNotFound(Exception):
+    pass
+
+
+class ConsentConflict(Exception):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def today_kst() -> date:
+    return datetime.now(KST).date()
+
+
+def acquire_lock(db: Session) -> None:
+    db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _LOCK_KEY})
+
+
+def asset_key(asset_type: AssetType, asset_id: uuid.UUID) -> str:
+    return f"{AssetType(asset_type).value}:{asset_id}"
+
+
+def parse_asset_key(key: str) -> tuple[AssetType, uuid.UUID]:
+    t, i = key.split(":", 1)
+    return AssetType(t), uuid.UUID(i)
+
+
+# ---- policy -----------------------------------------------------------------
+def latest_approved_policy_row(db: Session) -> ConsentPolicy | None:
+    return db.scalars(
+        select(ConsentPolicy)
+        .where(ConsentPolicy.approved.is_(True))
+        .order_by(ConsentPolicy.version.desc())
+        .limit(1)
+    ).first()
+
+
+def current_policy(db: Session) -> Policy:
+    row = latest_approved_policy_row(db)
+    if row is None:
+        return PROVISIONAL_POLICY
+    return Policy(
+        version=row.version,
+        approved=True,
+        target_ratio=None if row.target_ratio is None else Fraction(row.target_ratio),
+        target_op=row.target_op,  # type: ignore[arg-type]
+        joint_rep_threshold=Fraction(row.joint_rep_threshold),
+        area_requirement_applies=row.area_requirement_applies,
+    )
+
+
+# ---- serialisation helpers --------------------------------------------------
+def frac_json(f: Fraction | None) -> dict | None:
+    return None if f is None else {"num": f.numerator, "den": f.denominator}
+
+
+def frac_float(f: Fraction | None) -> float | None:
+    """Display convenience only; None stays None (never 0)."""
+    return None if f is None else float(f)
+
+
+def policy_json(p: Policy) -> dict:
+    return {
+        "version": p.version,
+        "approved": p.approved,
+        "target_ratio": frac_json(p.target_ratio),
+        "target_op": p.target_op,
+        "joint_rep_threshold": frac_json(p.joint_rep_threshold),
+        "area_requirement_applies": p.area_requirement_applies,
+    }
+
+
+def record_state(rec: ConsentRecord) -> dict:
+    """History snapshot of a record (never contains owner contact)."""
+    return {
+        "intent": Intent(rec.intent).value,
+        "document_submitted": rec.document_submitted,
+        "document_verified": rec.document_verified,
+        "confirmed_on": rec.confirmed_on.isoformat() if rec.confirmed_on else None,
+        "method": rec.method,
+        "note": rec.note,
+        "agreed_on": rec.agreed_on.isoformat() if rec.agreed_on else None,
+        "joint_agree_ratio": (
+            None if rec.joint_agree_ratio is None else str(rec.joint_agree_ratio)
+        ),
+        "version": rec.version,
+    }
+
+
+def _history(db: Session, voter_id: str, before, after, actor_id) -> None:
+    # clock_timestamp(): ordering by created_at must follow write order even
+    # within one transaction (now() is the transaction start time).
+    db.add(
+        ConsentHistory(
+            voter_id=voter_id, before=before, after=after, changed_by=actor_id,
+            created_at=func.clock_timestamp(), changed_at=func.clock_timestamp(),
+        )
+    )
+
+
+# ---- voter units ------------------------------------------------------------
+def rebuild_voter_units(db: Session) -> list[VoterUnitRow]:
+    """Recompute voter units from owners/ownerships and UPSERT them by voter_id.
+
+    Units produced by the engine are upserted (active) and get a ConsentRecord
+    (intent UNKNOWN) if they have none. Existing rows the engine no longer
+    produces are deactivated, never deleted; their record and history are kept
+    and a ``{"superseded": true}`` history row is written. Returns active rows.
+    """
+    acquire_lock(db)
+    policy = current_policy(db)
+    owners = db.scalars(select(Owner)).all()
+    ownerships = db.scalars(select(Ownership)).all()
+    units = build_voter_units(
+        [EOwner(str(o.id), OwnerKind(o.kind), o.agency_id, o.whereabouts_unknown)
+         for o in owners],
+        [EOwnership(str(x.owner_id), asset_key(x.asset_type, x.asset_id))
+         for x in ownerships],
+        policy,
+    )
+    existing = {r.voter_id: r for r in db.scalars(select(VoterUnitRow))}
+    records = {r.voter_id: r for r in db.scalars(select(ConsentRecord))}
+    unit_ids = {u.voter_id for u in units}
+    owner_to_unit = {oid: u.voter_id for u in units for oid in u.owner_ids}
+
+    active_rows: list[VoterUnitRow] = []
+    reactivated: list[str] = []
+    for u in units:
+        vals = {
+            "owner_ids": list(u.owner_ids),
+            "asset_ids": list(u.asset_ids),
+            "excluded": u.excluded,
+            "reasons": list(u.reasons),
+            "policy_version": policy.version,
+        }
+        row = existing.get(u.voter_id)
+        if row is None:
+            row = VoterUnitRow(voter_id=u.voter_id, active=True, **vals)
+            db.add(row)
+        else:
+            if not row.active:
+                row.active = True
+                reactivated.append(u.voter_id)
+            for k, v in vals.items():
+                if getattr(row, k) != v:
+                    setattr(row, k, v)
+        active_rows.append(row)
+    db.flush()
+
+    for u in units:
+        if u.voter_id not in records:
+            rec = ConsentRecord(voter_id=u.voter_id, intent=Intent.UNKNOWN)
+            db.add(rec)
+            records[u.voter_id] = rec
+    for vid in reactivated:
+        state = record_state(records[vid])
+        _history(db, vid, state, {**state, "reactivated": True}, None)
+    for vid, row in existing.items():
+        if vid in unit_ids or not row.active:
+            continue
+        row.active = False
+        rec = records.get(vid)
+        state = record_state(rec) if rec is not None else None
+        superseded_by = sorted({owner_to_unit[o] for o in row.owner_ids if o in owner_to_unit})
+        _history(
+            db, vid, state,
+            {**(state or {}), "superseded": True, "superseded_by": superseded_by}, None,
+        )
+    db.flush()
+    return active_rows
+
+
+def _owner_kinds(db: Session) -> dict[str, OwnerKind]:
+    return {str(i): OwnerKind(k) for i, k in db.execute(select(Owner.id, Owner.kind))}
+
+
+def unit_from_row(db: Session, row: VoterUnitRow, kinds: dict | None = None) -> VoterUnit:
+    kinds = kinds if kinds is not None else _owner_kinds(db)
+    public = any(kinds.get(o) is OwnerKind.PUBLIC for o in row.owner_ids)
+    return VoterUnit(
+        voter_id=row.voter_id,
+        owner_ids=tuple(row.owner_ids),
+        asset_ids=tuple(row.asset_ids),
+        kind=OwnerKind.PUBLIC if public else OwnerKind.PRIVATE,
+        excluded=row.excluded,
+        reasons=tuple(row.reasons or ()),
+    )
+
+
+def consent_input(rec: ConsentRecord) -> ConsentInput:
+    return ConsentInput(
+        voter_id=rec.voter_id,
+        intent=Intent(rec.intent),
+        document_verified=rec.document_verified,
+        agreed_on=rec.agreed_on,
+        # The withdrawal rule was removed from scope; the column is unused.
+        withdrawn=False,
+        joint_agree_ratio=(
+            None if rec.joint_agree_ratio is None else Fraction(rec.joint_agree_ratio)
+        ),
+    )
+
+
+def unverified_asset_count(db: Session) -> int:
+    """Unverified Ownership rows + Parcels with no LAND ownership at all."""
+    unverified = db.scalar(
+        select(func.count()).select_from(Ownership).where(Ownership.verified.is_(False))
+    ) or 0
+    has_land = exists().where(
+        (Ownership.asset_type == AssetType.LAND) & (Ownership.asset_id == Parcel.id)
+    )
+    orphan_parcels = db.scalar(
+        select(func.count()).select_from(Parcel).where(~has_land)
+    ) or 0
+    return int(unverified) + int(orphan_parcels)
+
+
+# ---- recalculation ----------------------------------------------------------
+def _canonical_hash(obj) -> str:
+    raw = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
+    acquire_lock(db)
+    as_of_date = as_of or today_kst()
+    policy = current_policy(db)
+    kinds = _owner_kinds(db)
+    rows = db.scalars(
+        select(VoterUnitRow)
+        .where(VoterUnitRow.active.is_(True))
+        .order_by(VoterUnitRow.voter_id)
+    ).all()
+    units = [unit_from_row(db, r, kinds) for r in rows]
+    unit_ids = [u.voter_id for u in units]
+    recs = db.scalars(
+        select(ConsentRecord)
+        .where(ConsentRecord.voter_id.in_(unit_ids))
+        .order_by(ConsentRecord.voter_id)
+    ).all() if unit_ids else []
+    consents = [consent_input(r) for r in recs]
+    unverified = unverified_asset_count(db)
+    res: RateResult = compute_rates(units, consents, policy, unverified)
+
+    intents = {c.voter_id: c.intent for c in consents}
+    counts = {i.value: 0 for i in Intent}
+    for u in units:
+        if not u.excluded:
+            counts[intents.get(u.voter_id, Intent.UNKNOWN).value] += 1
+    by_source = {
+        s.value: n
+        for s, n in db.execute(
+            select(Ownership.source, func.count()).group_by(Ownership.source)
+        )
+    }
+    provisional = res.provisional
+    result = {
+        "as_of": as_of_date.isoformat(),
+        "policy_version": policy.version,
+        "policy": policy_json(policy),
+        "provisional": provisional,
+        "reasons": list(res.reasons),
+        "denominator": res.denominator,
+        "counts_by_intent": counts,
+        "intent_agree": res.intent_agree,
+        "intent_rate": frac_json(res.intent_rate),
+        "intent_rate_float": frac_float(res.intent_rate),
+        "official_agree": res.official_agree,
+        "official_rate": frac_json(res.official_rate),
+        "official_rate_float": frac_float(res.official_rate),
+        # A provisional count must never read as "achieved".
+        "target_reached": None if provisional else res.target_reached,
+        "additional_needed": None if provisional else res.additional_needed,
+        "data_source": {
+            "unverified_asset_count": unverified,
+            "voter_units": len(units),
+            "excluded_units": sum(1 for u in units if u.excluded),
+            "ownerships_by_source": by_source,
+        },
+    }
+    input_hash = _canonical_hash({
+        "policy": policy_json(policy),
+        "units": [
+            {"voter_id": u.voter_id, "owner_ids": list(u.owner_ids),
+             "asset_ids": list(u.asset_ids), "excluded": u.excluded}
+            for u in units
+        ],
+        "consents": [
+            {"voter_id": c.voter_id, "intent": c.intent.value,
+             "document_verified": c.document_verified,
+             "agreed_on": c.agreed_on.isoformat() if c.agreed_on else None,
+             "withdrawn": c.withdrawn,
+             "joint_agree_ratio": frac_json(c.joint_agree_ratio)}
+            for c in consents
+        ],
+        "unverified_asset_count": unverified,
+        "as_of": as_of_date.isoformat(),
+    })
+    snap = CalculationSnapshot(
+        as_of=(datetime.now(UTC) if as_of is None
+               else datetime.combine(as_of, time.min, tzinfo=KST)),
+        policy_version=policy.version,
+        input_hash=input_hash,
+        result=result,
+        created_at=func.clock_timestamp(),
+    )
+    db.add(snap)
+    db.flush()
+    return snap
+
+
+def latest_snapshot(db: Session) -> CalculationSnapshot | None:
+    return db.scalars(
+        select(CalculationSnapshot)
+        .order_by(CalculationSnapshot.created_at.desc(), CalculationSnapshot.id.desc())
+        .limit(1)
+    ).first()
+
+
+SUMMARY_KEYS = (
+    "as_of", "policy_version", "provisional", "reasons", "denominator",
+    "counts_by_intent", "intent_agree", "intent_rate", "intent_rate_float",
+    "official_agree", "official_rate", "official_rate_float",
+    "target_reached", "additional_needed",
+)
+
+
+def summary_of(snap: CalculationSnapshot | None) -> dict | None:
+    if snap is None:
+        return None
+    out = {k: snap.result.get(k) for k in SUMMARY_KEYS}
+    if out["provisional"]:  # defensive: never "achieved" while provisional
+        out["target_reached"] = None
+        out["additional_needed"] = None
+    out["snapshot_id"] = str(snap.id)
+    return out
+
+
+# ---- consent edits ----------------------------------------------------------
+def _lock_record(db: Session, voter_id: str) -> ConsentRecord | None:
+    return db.scalars(
+        select(ConsentRecord)
+        .where(ConsentRecord.voter_id == voter_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
+
+
+def set_consent(
+    db: Session,
+    voter_id: str,
+    patch: ConsentPatch,
+    expected_version: int,
+    actor_id: uuid.UUID | None,
+) -> ConsentRecord:
+    """Apply ``patch`` atomically. Role checks are the caller's job.
+
+    Raises StaleVersion (expected_version mismatch or lost compare-and-set),
+    ConsentNotFound, ConsentConflict("VOTER_UNIT_INACTIVE"). Any exception
+    rolls back the savepoint: no history, audit, snapshot or field change.
+    """
+    changes = patch.changes()
+    try:
+        with db.begin_nested():
+            # Row lock: concurrent editors queue here and then see the new version.
+            rec = _lock_record(db, voter_id)
+            if rec is None:
+                raise ConsentNotFound(voter_id)
+            row = db.scalars(
+                select(VoterUnitRow).where(VoterUnitRow.voter_id == voter_id)
+            ).one()
+            if not row.active:
+                raise ConsentConflict("VOTER_UNIT_INACTIVE")
+            if rec.version != expected_version:
+                raise StaleVersion(rec.version)
+            before = record_state(rec)
+            was_agree = Intent(rec.intent) is Intent.AGREE
+            for k, v in changes.items():
+                setattr(rec, k, v)
+            if Intent(rec.intent) is Intent.AGREE and not was_agree:
+                rec.agreed_on = rec.confirmed_on or today_kst()
+            rec.updated_by = actor_id
+            # version_id_col: UPDATE ... WHERE version = :loaded (compare-and-set).
+            db.flush()
+            after = record_state(rec)
+            _history(db, voter_id, before, after, actor_id)
+            write_audit(
+                db, actor_id, "consent.update", f"consent:{voter_id}",
+                {"fields": sorted(changes), "intent_before": before["intent"],
+                 "intent_after": after["intent"], "version": rec.version},
+            )
+            recalculate(db)
+    except StaleDataError:
+        current = db.scalar(
+            select(ConsentRecord.version).where(ConsentRecord.voter_id == voter_id)
+        )
+        raise StaleVersion(current) from None
+    return rec

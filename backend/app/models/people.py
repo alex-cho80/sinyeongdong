@@ -10,6 +10,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -59,6 +60,8 @@ class Ownership(IdTimestampMixin, SourceMixin, Base):
         CheckConstraint("share_den > 0", name="share_den_positive"),
         CheckConstraint("share_num >= 0", name="share_num_nonneg"),
         CheckConstraint("share_num <= share_den", name="share_le_den"),
+        # One row per (owner, asset); shares are edited, not duplicated.
+        UniqueConstraint("owner_id", "asset_type", "asset_id"),
     )
 
     owner_id: Mapped[uuid.UUID] = mapped_column(

@@ -1,4 +1,4 @@
-"""Extension points called by API endpoints; implemented by later tasks."""
+"""Extension points called by API endpoints."""
 
 from sqlalchemy.orm import Session
 
@@ -6,6 +6,10 @@ from sqlalchemy.orm import Session
 def after_ownership_change(db: Session) -> None:
     """Called (flushed, before commit) after any owner/ownership mutation.
 
-    No-op for now; Task 7 wires consent_service.rebuild_voter_units here.
+    Rebuilds voter units and stores a new snapshot inside the caller's
+    transaction; no commit here, so a failure rolls back the mutation too.
     """
-    return None
+    from app.services.consent_service import rebuild_voter_units, recalculate
+
+    rebuild_voter_units(db)
+    recalculate(db)

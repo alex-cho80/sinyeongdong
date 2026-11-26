@@ -3,6 +3,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api._listing import paginate, search_clause
@@ -216,6 +217,15 @@ def create_ownership(
     # ownerships.asset_id has no FK, so validate the polymorphic reference here.
     if db.get(_ASSET_MODEL[body.asset_type], body.asset_id) is None:
         raise HTTPException(status_code=404, detail="asset not found")
+    duplicate = db.scalar(
+        select(Ownership.id).where(
+            Ownership.owner_id == body.owner_id,
+            Ownership.asset_type == body.asset_type,
+            Ownership.asset_id == body.asset_id,
+        )
+    )
+    if duplicate is not None:
+        raise HTTPException(status_code=409, detail="duplicate ownership")
     ownership = Ownership(
         owner_id=body.owner_id,
         asset_type=body.asset_type,
@@ -226,7 +236,11 @@ def create_ownership(
         source=Source.MANUAL,
     )
     db.add(ownership)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:  # lost a race with a concurrent identical insert
+        db.rollback()
+        raise HTTPException(status_code=409, detail="duplicate ownership") from None
     _history(db, actor, ownership.id, None, _snapshot(ownership))
     write_audit(
         db, actor.id, "ownership.create", f"ownership:{ownership.id}",

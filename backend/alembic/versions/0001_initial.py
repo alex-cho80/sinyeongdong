@@ -77,6 +77,7 @@ def upgrade() -> None:
     sa.Column('excluded', sa.Boolean(), server_default='false', nullable=False),
     sa.Column('reasons', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
     sa.Column('policy_version', sa.Integer(), nullable=False),
+    sa.Column('active', sa.Boolean(), server_default='true', nullable=False),
     sa.Column('id', sa.UUID(), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
@@ -342,7 +343,8 @@ def upgrade() -> None:
     sa.CheckConstraint('share_num >= 0', name=op.f('ck_ownerships_share_num_nonneg')),
     sa.ForeignKeyConstraint(['import_batch_id'], ['import_batches.id'], name=op.f('fk_ownerships_import_batch_id_import_batches')),
     sa.ForeignKeyConstraint(['owner_id'], ['owners.id'], name=op.f('fk_ownerships_owner_id_owners')),
-    sa.PrimaryKeyConstraint('id', name=op.f('pk_ownerships'))
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_ownerships')),
+    sa.UniqueConstraint('owner_id', 'asset_type', 'asset_id', name=op.f('uq_ownerships_owner_id'))
     )
     op.create_index(op.f('ix_ownerships_asset_id'), 'ownerships', ['asset_id'], unique=False)
     op.create_index(op.f('ix_ownerships_owner_id'), 'ownerships', ['owner_id'], unique=False)

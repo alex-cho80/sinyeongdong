@@ -65,6 +65,11 @@ class VoterUnitRow(IdTimestampMixin, Base):
     )
     reasons = mapped_column(JSONB, nullable=True)
     policy_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    # False once a rebuild no longer produces this voter_id (e.g. owners merged).
+    # Rows are never deleted: consent_records / consent_histories reference them.
+    active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true", nullable=False
+    )
 
 
 class ConsentRecord(IdTimestampMixin, Base):

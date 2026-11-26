@@ -162,12 +162,6 @@ def test_hook_called_on_ownership_and_owner_mutations(sclient, login_as, assets,
     assert len(calls) == 5
 
 
-def test_hook_is_noop_by_default():
-    from app.services import hooks
-
-    assert hooks.after_ownership_change(None) is None
-
-
 @pytest.mark.parametrize("role", ["READ_ONLY", "CONSENT_REVIEWER"])
 def test_read_only_role_cannot_mutate(sclient, make_user, full_login, db_session, assets, role):
     p, _, _ = assets
@@ -253,3 +247,29 @@ def test_owner_list_q_sort_and_escape(sclient, login_as):
     assert len(asc) == 2 and asc == desc[::-1]
     assert sclient.get(f"{P}/owners?sort=contact_encrypted").status_code == 422
     assert sclient.get(f"{P}/owners?page_size=500").status_code == 422
+
+
+def test_duplicate_ownership_returns_409(sclient, login_as, assets, db_session):
+    p, _, _ = assets
+    csrf = login_as()
+    oid = _owner(sclient, csrf).json()["id"]
+    body = {"owner_id": oid, "asset_type": "LAND", "asset_id": str(p.id), "verified": True}
+    assert sclient.post(f"{P}/ownerships", json=body, headers={H: csrf}).status_code == 201
+    r = sclient.post(f"{P}/ownerships", json=body, headers={H: csrf})
+    assert r.status_code == 409 and r.json()["detail"] == "duplicate ownership"
+    assert len(db_session.scalars(select(Ownership)).all()) == 1
+
+
+def test_duplicate_ownership_blocked_by_db_index(assets, db_session):
+    from sqlalchemy.exc import IntegrityError
+
+    p, _, _ = assets
+    o = Owner(display_name="중복")
+    db_session.add(o)
+    db_session.flush()
+    for _ in range(2):
+        db_session.add(Ownership(owner_id=o.id, asset_type="LAND", asset_id=p.id,
+                                 share_num=1, share_den=1))
+    with pytest.raises(IntegrityError):
+        db_session.flush()
+    db_session.rollback()
