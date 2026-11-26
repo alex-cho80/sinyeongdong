@@ -285,6 +285,15 @@ def create_unit(
     return unit
 
 
+@router.get("/units/{unit_id}", response_model=UnitOut)
+def get_unit(unit_id: uuid.UUID, _: User = Depends(READ), db: Session = Depends(get_session)):
+    """Resolve one unit by id alone (ownerships reference units without their building)."""
+    unit = db.get(BuildingUnit, unit_id)
+    if unit is None:
+        raise HTTPException(status_code=404, detail="unit not found")
+    return unit
+
+
 @router.put("/buildings/{building_id}/units/{unit_id}", response_model=UnitOut)
 def update_unit(
     building_id: uuid.UUID,

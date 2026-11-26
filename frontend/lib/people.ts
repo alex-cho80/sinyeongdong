@@ -1,0 +1,100 @@
+"use client";
+
+import { keepPreviousData, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { apiFetch } from "./api";
+import { ASSET_KEYS, buildingLabel, listQuery, parcelLabel, type Building, type ListParams, type Page, type Parcel, type Unit } from "./assets";
+import { DASHBOARD_KEY } from "./dashboard";
+
+export type OwnerKind = "PRIVATE" | "PUBLIC";
+export const OWNER_KIND_LABEL: Record<OwnerKind, string> = { PRIVATE: "개인·민간", PUBLIC: "공공(재산관리청)" };
+
+export type AssetType = "LAND" | "BUILDING" | "UNIT";
+export const ASSET_TYPE_LABEL: Record<AssetType, string> = { LAND: "토지", BUILDING: "건축물", UNIT: "전유부" };
+
+export interface Ownership {
+  id: string;
+  owner_id: string;
+  asset_type: AssetType;
+  asset_id: string;
+  share_num: number;
+  share_den: number;
+  verified: boolean;
+  source: string;
+}
+
+export interface Owner {
+  id: string;
+  kind: OwnerKind;
+  agency_id: string | null;
+  display_name: string;
+  rrn_absent_in_register: boolean;
+  address_mismatch: boolean;
+  whereabouts_unknown: boolean;
+  whereabouts_note: string | null;
+  source: string;
+  /** present ONLY in responses to ADMIN / SUPER_ADMIN */
+  contact?: string | null;
+  ownerships?: Ownership[] | null;
+}
+
+export const OWNER_PATH = "/api/admin/people";
+
+export function useOwnerList(params: ListParams) {
+  return useQuery({
+    queryKey: [...ASSET_KEYS.owners, "list", params] as const,
+    queryFn: () => apiFetch<Page<Owner>>(`${OWNER_PATH}/owners?${listQuery(params)}`, { cache: "no-store" }),
+    placeholderData: keepPreviousData,
+    gcTime: 30_000, // contact (admins only) must not linger in the cache
+  });
+}
+
+export function useOwner(id: string | null) {
+  return useQuery({
+    queryKey: [...ASSET_KEYS.owners, "one", id] as const,
+    queryFn: () => apiFetch<Owner>(`${OWNER_PATH}/owners/${id}`, { cache: "no-store" }),
+    enabled: !!id,
+    gcTime: 30_000,
+  });
+}
+
+/**
+ * Owner / ownership writes make the server rebuild the voter units and recalculate, so the consent
+ * list, the dashboard and the (public) summary are stale afterwards.
+ */
+export function invalidateAfterPeopleChange(qc: QueryClient) {
+  void qc.invalidateQueries({ queryKey: ["consents"] });
+  void qc.invalidateQueries({ queryKey: DASHBOARD_KEY });
+  void qc.invalidateQueries({ queryKey: ["public", "summary"] });
+  void qc.invalidateQueries({ queryKey: ASSET_KEYS.owners });
+}
+
+/** 010-1234-5678 -> 010-****-5678 ; anything short or odd is fully masked. */
+export function maskContact(value: string): string {
+  const digits = value.replace(/\D/g, "");
+  if (digits.length < 8) return "****";
+  const head = digits.length >= 10 ? digits.slice(0, 3) : digits.slice(0, 2);
+  return `${head}-****-${digits.slice(-4)}`;
+}
+
+export const shareText = (o: { share_num: number; share_den: number }) => `${o.share_num}/${o.share_den}`;
+
+/** Human label of an ownership's asset, resolved through the asset endpoints. */
+export function useAssetLabel(type: AssetType, id: string) {
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: ["admin", "asset-label", type, id] as const,
+    staleTime: 60_000,
+    queryFn: async (): Promise<string> => {
+      if (type === "LAND") return parcelLabel(await apiFetch<Parcel>(`/api/admin/assets/parcels/${id}`));
+      if (type === "BUILDING") return buildingLabel(await apiFetch<Building>(`/api/admin/assets/buildings/${id}`));
+      const unit = await apiFetch<Unit>(`/api/admin/assets/units/${id}`);
+      const b = await qc.fetchQuery({
+        queryKey: ["admin", "asset-label", "BUILDING-raw", unit.building_id],
+        staleTime: 60_000,
+        queryFn: () => apiFetch<Building>(`/api/admin/assets/buildings/${unit.building_id}`),
+      });
+      const place = [unit.dong ? `${unit.dong}동` : null, unit.ho ? `${unit.ho}호` : null].filter(Boolean).join(" ");
+      return `${buildingLabel(b)} ${place || unit.register_unit_id || ""}`.trim();
+    },
+  });
+}

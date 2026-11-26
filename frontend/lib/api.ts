@@ -61,7 +61,7 @@ function codeFrom(status: number, body: unknown): string {
   return `http_${status}`;
 }
 
-function handleUnauthorized() {
+export function handleUnauthorized() {
   csrfToken = null;
   unauthorizedListeners.forEach((l) => l());
   if (typeof window !== "undefined" && window.location.pathname !== LOGIN_PATH) {

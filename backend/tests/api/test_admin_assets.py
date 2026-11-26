@@ -95,6 +95,19 @@ def test_building_with_two_parcels_and_many_units(sclient, login_as):
     assert r.status_code == 200 and r.json()["ho"] == "999"
 
 
+def test_get_unit_by_id(sclient, login_as):
+    csrf = login_as("READ_ONLY")
+    admin = login_as("ADMIN")
+    b = sclient.post(f"{BASE}/buildings", json={"register_id": "REG-U"}, headers={H: admin}).json()
+    u = sclient.post(
+        f"{BASE}/buildings/{b['id']}/units", json={"dong": "1", "ho": "2"}, headers={H: admin}
+    ).json()
+    got = sclient.get(f"{BASE}/units/{u['id']}")
+    assert got.status_code == 200
+    assert got.json()["building_id"] == b["id"] and got.json()["ho"] == "2"
+    assert sclient.get(f"{BASE}/units/{ZERO}").status_code == 404
+
+
 def test_duplicate_building_register_id_and_unknown_parcel(sclient, login_as):
     csrf = login_as()
     body = {"register_id": "REG-D"}
