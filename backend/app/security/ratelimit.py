@@ -50,3 +50,8 @@ class RateLimiter:
 login_limiter = RateLimiter()
 LOGIN_LIMIT = 5
 LOGIN_WINDOW_S = 15 * 60
+
+
+public_limiter = RateLimiter()
+PUBLIC_LIMIT = 30
+PUBLIC_WINDOW_S = 60

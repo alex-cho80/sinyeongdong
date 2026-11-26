@@ -1,0 +1,215 @@
+"""Public, unauthenticated, read-only aggregate endpoint.
+
+Reads ONLY the latest calculation snapshot and aggregate counts. It never
+touches ConsentRecord, and never selects Owner/Ownership columns other than
+``source``. Small cells are suppressed so no individual's consent is derivable.
+"""
+from __future__ import annotations
+
+import threading
+import time
+from datetime import UTC, date, datetime, timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from sqlalchemy import func, select, union
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.db import get_session
+from app.models import Building, CalculationSnapshot, Owner, Ownership, Parcel
+from app.models.base import Source
+from app.schemas.public import PublicSummary
+from app.security import ratelimit
+from app.services.consent_service import KST, latest_snapshot, today_kst
+
+router = APIRouter(prefix="/api/public")
+
+CACHE_TTL_S = 15
+TREND_DAYS = 90
+INTENTS = ("AGREE", "DISAGREE", "PENDING", "UNKNOWN")
+
+HOUSING_LABELS = {
+    "DETACHED": "단독주택",
+    "MULTI_HOUSEHOLD": "다가구",
+    "MULTI_UNIT": "다세대",
+    "ROW_HOUSE": "연립",
+    "APARTMENT": "아파트",
+    "NON_RESIDENTIAL": "비주거",
+    "OTHER": "기타",
+    "UNCLASSIFIED": "미분류",
+}
+
+BASIS_NOTE = (
+    "의사 확인 기준 동의율 = 동의 의사가 확인된 대상 ÷ 전체 산정 대상"
+    "(미확인·보류·비동의 포함). "
+    "공식(잠정) 동의율 = 승인된 정책과 검증된 동의서 기준으로 산정하며, "
+    "정책 미승인·소유권 미확인 상태이면 산정 불가 또는 잠정 값입니다."
+)
+SUPPRESSION_NOTE = " 일부 집계는 개인 식별 방지를 위해 표시하지 않습니다."
+
+_cache: tuple[float, dict] | None = None
+_cache_lock = threading.Lock()
+
+
+def reset_public_cache() -> None:
+    global _cache
+    with _cache_lock:
+        _cache = None
+
+
+def _suppressed(min_cell: int) -> dict:
+    return {"suppressed": True, "lt": min_cell}
+
+
+def _data_source(db: Session) -> str:
+    sources = union(
+        select(Parcel.source), select(Building.source),
+        select(Owner.source), select(Ownership.source),
+    )
+    found = {s for (s,) in db.execute(sources)}
+    if not found:
+        return "NONE"
+    has_mock = Source.MOCK in found
+    has_real = any(s != Source.MOCK for s in found)
+    return "MIXED" if has_mock and has_real else "MOCK" if has_mock else "REAL"
+
+
+def _housing(db: Session, min_cell: int) -> list[dict]:
+    buckets: dict[str, int] = {}
+    for htype, n in db.execute(
+        select(Building.housing_type, func.count()).group_by(Building.housing_type)
+    ):
+        label = HOUSING_LABELS.get(getattr(htype, "value", htype), "미분류")
+        buckets[label] = buckets.get(label, 0) + n
+    other = buckets.pop("기타", 0)
+    shown: list[dict] = []
+    for label, n in sorted(buckets.items(), key=lambda kv: (kv[1], kv[0])):
+        if n < min_cell:
+            other += n
+        else:
+            shown.append({"type": label, "count": n})
+    shown.sort(key=lambda b: (-b["count"], b["type"]))
+    if other > 0:
+        shown.append({"type": "기타",
+                      "count": _suppressed(min_cell) if other < min_cell else other})
+    return shown
+
+
+def _trend(db: Session) -> list[dict]:
+    since = datetime.now(UTC) - timedelta(days=TREND_DAYS)
+    rows = db.execute(
+        select(CalculationSnapshot.created_at,
+               CalculationSnapshot.result["intent_rate_float"].as_float())
+        .where(CalculationSnapshot.created_at >= since)
+        .order_by(CalculationSnapshot.created_at)
+    )
+    per_day: dict[date, float | None] = {}
+    for created, rate in rows:  # ascending: last write per day wins
+        per_day[created.astimezone(KST).date()] = rate
+    return [{"date": d, "intent_rate": r} for d, r in sorted(per_day.items())]
+
+
+def _ratio_float(frac: dict | None) -> float | None:
+    if not frac or not frac.get("den"):
+        return None
+    return frac["num"] / frac["den"]
+
+
+def build_summary(db: Session) -> dict:
+    min_cell = get_settings().public_min_cell
+    snap = latest_snapshot(db)
+    res = snap.result if snap is not None else {}
+
+    counts_raw = res.get("counts_by_intent") or {}
+    cells = {k.lower(): int(counts_raw.get(k, 0)) for k in INTENTS}
+    hidden = {k for k, v in cells.items() if 0 < v < min_cell}
+    if hidden:
+        # A lone hidden cell is recoverable by subtraction from any total or
+        # rate; hide the smallest remaining positive cell as well.
+        rest = sorted((v, k) for k, v in cells.items() if v > 0 and k not in hidden)
+        if rest:
+            hidden.add(rest[0][1])
+    counts = {k: (_suppressed(min_cell) if k in hidden else v) for k, v in cells.items()}
+
+    denominator = int(res.get("denominator") or 0)
+    if snap is None or denominator == 0:
+        status = "UNAVAILABLE"
+    elif res.get("provisional"):
+        status = "PROVISIONAL"
+    else:
+        status = "OFFICIAL"
+
+    available = status != "UNAVAILABLE"
+    intent_rate = res.get("intent_rate_float") if available else None
+    official_rate = res.get("official_rate_float") if available else None
+    official = status == "OFFICIAL"
+    target_ratio = _ratio_float((res.get("policy") or {}).get("target_ratio")) if official else None
+    additional = res.get("additional_needed") if official else None
+    trend = _trend(db) if snap is not None else []
+    voter_units = sum(cells.values()) if snap is not None else 0
+    note = BASIS_NOTE
+
+    if hidden:
+        voter_units = None
+        intent_rate = official_rate = additional = None
+        trend = []
+        note += SUPPRESSION_NOTE
+
+    households, dwellings, buildings = db.execute(
+        select(func.coalesce(func.sum(Building.household_count), 0),
+               func.coalesce(func.sum(Building.dwelling_count), 0),
+               func.count())
+    ).one()
+    parcels = db.scalar(select(func.count()).select_from(Parcel)) or 0
+
+    updated = snap.created_at if snap is not None else datetime.now(UTC)
+    as_of = (date.fromisoformat(res["as_of"]) if res.get("as_of") else today_kst())
+    return PublicSummary(
+        as_of=as_of,
+        updated_at=updated,
+        parcels=parcels,
+        buildings=buildings,
+        households=int(households),
+        dwellings=int(dwellings),
+        voter_units=voter_units,
+        counts=counts,
+        intent_rate=intent_rate,
+        official_rate=official_rate,
+        official_status=status,
+        target_ratio=target_ratio,
+        additional_needed=additional,
+        trend=trend,
+        by_housing_type=_housing(db, min_cell),
+        data_source=_data_source(db),
+        basis_note=note,
+    ).model_dump(mode="json")
+
+
+@router.get("/summary", response_model=PublicSummary)
+def public_summary(request: Request, db: Session = Depends(get_session)):
+    global _cache
+    ip = request.client.host if request.client else "unknown"
+    if not ratelimit.public_limiter.hit(
+        ip, ratelimit.PUBLIC_LIMIT, ratelimit.PUBLIC_WINDOW_S
+    ):
+        raise HTTPException(status_code=429, detail="rate_limited")
+    now = time.monotonic()
+    with _cache_lock:
+        cached = _cache
+    if cached is None or cached[0] <= now:
+        body = build_summary(db)
+        with _cache_lock:
+            _cache = (now + CACHE_TTL_S, body)
+    else:
+        body = cached[1]
+    return JSONResponse(body, headers={"Cache-Control": f"public, max-age={CACHE_TTL_S}"})
+
+
+@router.api_route(
+    "/{rest:path}",
+    methods=["POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    include_in_schema=False,
+)
+def public_read_only(rest: str) -> Response:
+    return Response(status_code=405, headers={"Allow": "GET"})

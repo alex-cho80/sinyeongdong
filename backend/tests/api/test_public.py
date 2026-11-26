@@ -1,0 +1,266 @@
+from datetime import UTC, datetime
+
+import pytest
+from sqlalchemy import delete
+
+from app.engine.types import OwnerKind
+from app.models import (
+    Building,
+    CalculationSnapshot,
+    HousingType,
+    Owner,
+    Parcel,
+    Source,
+)
+from app.security import crypto
+
+URL = "/api/public/summary"
+OWNER_NAME = "홍길동비밀"
+OWNER_CONTACT = "010-5555-4444"
+
+
+@pytest.fixture(autouse=True)
+def _reset(db_session):
+    from app.api.public import reset_public_cache
+    from app.security.ratelimit import public_limiter
+
+    reset_public_cache()
+    public_limiter.clear()
+    yield
+    reset_public_cache()
+    public_limiter.clear()
+
+
+@pytest.fixture
+def pc(client):
+    return client
+
+
+def snap(db, agree=0, disagree=0, pending=0, unknown=0, provisional=True,
+         intent_rate=0.1, official_rate=None, target_ratio=None,
+         additional_needed=None, denominator=None):
+    total = agree + disagree + pending + unknown
+    s = CalculationSnapshot(
+        as_of=datetime.now(UTC),
+        policy_version=0,
+        input_hash="h" * 64,
+        result={
+            "as_of": "2026-11-26",
+            "provisional": provisional,
+            "reasons": [],
+            "denominator": total if denominator is None else denominator,
+            "counts_by_intent": {"AGREE": agree, "DISAGREE": disagree,
+                                 "PENDING": pending, "UNKNOWN": unknown},
+            "intent_rate_float": intent_rate,
+            "official_rate_float": official_rate,
+            "target_reached": None,
+            "additional_needed": None if provisional else additional_needed,
+            "policy": {"target_ratio": None if provisional else {"num": 66, "den": 100}},
+        },
+    )
+    db.add(s)
+    db.flush()
+    return s
+
+
+def bld(db, n, htype, source=Source.IMPORT):
+    for i in range(n):
+        db.add(Building(register_id=f"{htype.value}-{i}", housing_type=htype, source=source))
+    db.flush()
+
+
+def get(client):
+    r = client.get(URL)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_small_cell_suppressed(pc, db_session):
+    snap(db_session, agree=4, disagree=10, pending=10, unknown=16)
+    c = get(pc)["counts"]
+    assert c["agree"] == {"suppressed": True, "lt": 5}
+    assert c["unknown"] == 16  # largest cell stays visible
+
+
+def test_suppression_not_recoverable_by_subtraction(pc, db_session):
+    snap(db_session, agree=4, disagree=10, pending=12, unknown=14, intent_rate=0.1)
+    d = get(pc)
+    hidden = [v for v in d["counts"].values() if isinstance(v, dict)]
+    assert d["voter_units"] is None
+    assert len(hidden) >= 2
+    assert d["intent_rate"] is None and d["official_rate"] is None
+    assert d["trend"] == []
+    assert "개인 식별 방지" in d["basis_note"]
+
+
+def test_no_suppression_shows_everything(pc, db_session):
+    snap(db_session, agree=10, disagree=10, pending=10, unknown=10, intent_rate=0.25)
+    d = get(pc)
+    assert d["counts"] == {"agree": 10, "disagree": 10, "pending": 10, "unknown": 10}
+    assert d["voter_units"] == 40
+    assert d["intent_rate"] == 0.25
+    assert len(d["trend"]) == 1 and d["trend"][0]["intent_rate"] == 0.25
+    assert set(d["trend"][0]) == {"date", "intent_rate"}
+    assert "의사 확인 기준" in d["basis_note"] and "공식" in d["basis_note"]
+    assert "30일" not in d["basis_note"]
+
+
+def test_zero_cells_shown_as_zero(pc, db_session):
+    snap(db_session, agree=20, disagree=0, pending=0, unknown=20)
+    d = get(pc)
+    assert d["counts"]["disagree"] == 0 and d["counts"]["pending"] == 0
+    assert d["voter_units"] == 40
+
+
+def test_zero_cell_with_suppression_still_hides_second(pc, db_session):
+    snap(db_session, agree=3, disagree=0, pending=0, unknown=30)
+    d = get(pc)
+    assert d["counts"]["agree"]["suppressed"] is True
+    assert d["counts"]["unknown"]["suppressed"] is True
+    assert d["counts"]["disagree"] == 0
+    assert d["voter_units"] is None
+
+
+def test_zero_denominator_shows_unavailable_not_zero(pc, db_session):
+    snap(db_session, denominator=0, intent_rate=None)
+    d = get(pc)
+    assert d["official_status"] == "UNAVAILABLE"
+    assert d["intent_rate"] is None and d["official_rate"] is None
+
+
+def test_no_snapshot_unavailable(pc):
+    d = get(pc)
+    assert d["official_status"] == "UNAVAILABLE"
+    assert d["intent_rate"] is None and d["trend"] == []
+    assert d["target_ratio"] is None and d["additional_needed"] is None
+
+
+def test_target_ratio_null_when_provisional(pc, db_session):
+    snap(db_session, 10, 10, 10, 10, provisional=True, target_ratio=0.66,
+         additional_needed=5, official_rate=0.2)
+    d = get(pc)
+    assert d["official_status"] == "PROVISIONAL"
+    assert d["target_ratio"] is None and d["additional_needed"] is None
+    assert d["official_rate"] == 0.2
+
+
+def test_official_exposes_target(pc, db_session):
+    snap(db_session, 10, 10, 10, 10, provisional=False, target_ratio=0.66,
+         additional_needed=5, official_rate=0.2)
+    d = get(pc)
+    assert d["official_status"] == "OFFICIAL"
+    assert d["target_ratio"] == 0.66 and d["additional_needed"] == 5
+
+
+def test_housing_type_below_threshold_merged_into_other(pc, db_session):
+    bld(db_session, 10, HousingType.MULTI_UNIT)
+    bld(db_session, 2, HousingType.APARTMENT)
+    bld(db_session, 3, HousingType.ROW_HOUSE)
+    bld(db_session, 1, HousingType.OTHER)
+    by = {b["type"]: b["count"] for b in get(pc)["by_housing_type"]}
+    assert by["기타"] == 6
+    assert "아파트" not in by and "연립" not in by
+    assert by["다세대"] == 10
+
+
+def test_still_small_other_is_suppressed(pc, db_session):
+    bld(db_session, 10, HousingType.MULTI_UNIT)
+    bld(db_session, 2, HousingType.APARTMENT)
+    bld(db_session, 1, HousingType.ROW_HOUSE)
+    by = {b["type"]: b["count"] for b in get(pc)["by_housing_type"]}
+    assert by["기타"] == {"suppressed": True, "lt": 5}
+    assert by["다세대"] == 10
+
+
+def test_unconfirmed_buildings_counted_as_unclassified(pc, db_session):
+    for i in range(6):
+        db_session.add(Building(register_id=f"U{i}", housing_type=HousingType.UNCLASSIFIED,
+                                housing_type_suggested="APARTMENT", source=Source.IMPORT))
+    db_session.flush()
+    by = {b["type"]: b["count"] for b in get(pc)["by_housing_type"]}
+    assert by == {"미분류": 6}
+
+
+def test_summary_marks_mock_data(pc, db_session):
+    db_session.add(Parcel(pnu="1" * 19, source=Source.MOCK))
+    db_session.flush()
+    assert get(pc)["data_source"] == "MOCK"
+
+
+def test_data_source_variants(pc, db_session):
+    from app.api.public import reset_public_cache
+
+    assert get(pc)["data_source"] == "NONE"
+    reset_public_cache()
+    db_session.add(Parcel(pnu="2" * 19, source=Source.IMPORT))
+    db_session.flush()
+    assert get(pc)["data_source"] == "REAL"
+    reset_public_cache()
+    db_session.add(Parcel(pnu="3" * 19, source=Source.MOCK))
+    db_session.flush()
+    assert get(pc)["data_source"] == "MIXED"
+
+
+def test_owner_source_counts_for_data_source(pc, db_session):
+    db_session.add(Owner(display_name="x", source=Source.MOCK))
+    db_session.flush()
+    assert get(pc)["data_source"] == "MOCK"
+
+
+def test_counts_of_assets(pc, db_session):
+    db_session.add_all([Parcel(pnu="4" * 19, source=Source.MOCK),
+                        Parcel(pnu="5" * 19, source=Source.MOCK)])
+    db_session.add(Building(register_id="A", household_count=3, dwelling_count=2,
+                            source=Source.MOCK))
+    db_session.add(Building(register_id="B", household_count=4, dwelling_count=None,
+                            source=Source.MOCK))
+    db_session.flush()
+    d = get(pc)
+    assert (d["parcels"], d["buildings"], d["households"], d["dwellings"]) == (2, 2, 7, 2)
+
+
+def test_owner_and_contact_never_in_body(pc, db_session):
+    db_session.add(Owner(kind=OwnerKind.PRIVATE, display_name=OWNER_NAME,
+                         contact_encrypted=crypto.encrypt(OWNER_CONTACT),
+                         source=Source.MOCK))
+    db_session.flush()
+    snap(db_session, 10, 10, 10, 10)
+    r = pc.get(URL)
+    assert OWNER_NAME not in r.text and OWNER_CONTACT not in r.text
+    assert "voter_id" not in r.text and "owner" not in r.text
+
+
+def test_cache_header(pc):
+    r = pc.get(URL)
+    assert r.headers["cache-control"] == "public, max-age=15"
+
+
+def test_response_cached_in_process(pc, db_session):
+    snap(db_session, 10, 10, 10, 10)
+    a = get(pc)
+    db_session.execute(delete(CalculationSnapshot))
+    assert get(pc) == a
+
+
+def test_public_endpoint_rate_limited(pc):
+    for _ in range(30):
+        assert pc.get(URL).status_code == 200
+    assert pc.get(URL).status_code == 429
+
+
+@pytest.mark.parametrize("method", ["post", "put", "patch", "delete"])
+def test_public_non_get_is_405(pc, method):
+    assert getattr(pc, method)(URL).status_code == 405
+    assert getattr(pc, method)("/api/public/anything").status_code == 405
+
+
+def test_public_post_is_405(pc):
+    assert pc.post(URL, json={}).status_code == 405
+
+
+def test_public_works_without_cookie(pc, db_session):
+    snap(db_session, 10, 10, 10, 10)
+    pc.cookies.clear()
+    assert pc.get(URL).status_code == 200
+    pc.cookies.set("session", "garbage")
+    assert pc.get(URL).status_code == 200
