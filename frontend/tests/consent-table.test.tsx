@@ -98,6 +98,7 @@ interface Opts {
   put?: (id: string, body: Record<string, unknown>, n: number) => Response | Promise<Response>;
   explain?: Record<string, unknown>;
   superseded?: Row[];
+  reactivated?: Row[];
   /** hold the dashboard (summary) response */
   dashboard?: Promise<Response>;
   /** custom handler for GET /api/admin/consents?... (receives the full url) */
@@ -118,7 +119,7 @@ function setup(opts: Opts = {}) {
     if (path === "/api/admin/dashboard" && opts.dashboard) return opts.dashboard;
     if (path === "/api/admin/dashboard") return json({ latest_snapshot: opts.snapshot === undefined ? SNAP : opts.snapshot });
     if (path === "/api/admin/consents/superseded")
-      return json({ items: opts.superseded ?? [], total: (opts.superseded ?? []).length });
+      return json({ items: opts.superseded ?? [], total: (opts.superseded ?? []).length, reactivated: opts.reactivated ?? [] });
     if (path === "/api/admin/consents" && method === "GET")
       return opts.list ? opts.list(url) : json({ items: rows(), total: rows().length });
     if (/^\/api\/admin\/consents\/[^/]+\/explain$/.test(path))
@@ -619,6 +620,18 @@ describe("superseded", () => {
     expect(screen.getByText(/병합되거나 대체/)).toBeInTheDocument();
     // read-only: no editing controls in this section
     expect(screen.queryByRole("combobox", { name: /소유자 Z/ })).toBeNull();
+  });
+});
+
+describe("reactivated (T7)", () => {
+  it("units that came back with a prior consent are flagged for re-check and counted in the tab", async () => {
+    setup({ reactivated: [row({ voter_id: "v-back", owner_display_name: "소유자 R", intent: "AGREE", document_verified: true })] });
+    const { user } = await renderView();
+    await user.click(await screen.findByRole("tab", { name: /재검토 필요 \(대체된 대상\) 1건/ }));
+    const box = await screen.findByTestId("reactivated");
+    expect(box).toHaveTextContent("다시 활성화된 대상");
+    expect(box).toHaveTextContent("소유자 R");
+    expect(box).toHaveTextContent("동의서 검증됨");
   });
 });
 

@@ -16,7 +16,6 @@ class ConsentInput:
     intent: Intent
     document_verified: bool
     agreed_on: date | None
-    withdrawn: bool
     joint_agree_ratio: Fraction | None
 
 
@@ -49,8 +48,6 @@ def explain_unit(
         return []
     if not _joint_ok(unit, consent, policy):
         return ["JOINT_BELOW_THRESHOLD"]
-    if consent.withdrawn:
-        return ["WITHDRAWN"]
     if not consent.document_verified:
         return ["INTENT_ONLY", "DOCUMENT_NOT_VERIFIED"]
     return ["INCLUDED"]
@@ -74,7 +71,7 @@ def compute_rates(
             continue
         den += 1
         c = by_voter.get(u.voter_id)
-        if c is None or c.intent is not Intent.AGREE or c.withdrawn:
+        if c is None or c.intent is not Intent.AGREE:
             continue
         if not _joint_ok(u, c, policy):
             continue

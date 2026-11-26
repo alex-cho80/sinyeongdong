@@ -21,6 +21,7 @@ from app.models import (
     Building,
     BuildingParcel,
     BuildingUnit,
+    ConsentHistory,
     ConsentPolicy,
     ConsentRecord,
     Owner,
@@ -205,7 +206,32 @@ def list_superseded(_: User = Depends(READ), db: Session = Depends(get_session))
         item["superseded_by"] = sorted(
             {owner_to_active[o] for o in unit.owner_ids if o in owner_to_active}
         )
-    return _json({"items": items, "total": len(items)})
+    return _json({"items": items, "total": len(items), "reactivated": _reactivated(db)})
+
+
+def _reactivated(db: Session) -> list[dict]:
+    """ACTIVE units whose latest history entry is a system reactivation and that carry a
+    prior consent (intent other than UNKNOWN): the old consent came back with the unit and
+    must be re-checked before it is trusted again."""
+    latest = (
+        select(ConsentHistory.voter_id, ConsentHistory.after,
+               func.row_number().over(partition_by=ConsentHistory.voter_id,
+                                      order_by=(ConsentHistory.created_at.desc(),
+                                                ConsentHistory.id.desc())).label("rn"))
+        .subquery()
+    )
+    vids = [vid for vid, after in db.execute(
+        select(latest.c.voter_id, latest.c.after).where(latest.c.rn == 1))
+        if isinstance(after, dict) and after.get("reactivated")]
+    if not vids:
+        return []
+    pairs = db.execute(
+        _base()
+        .where(VoterUnitRow.voter_id.in_(vids), VoterUnitRow.active.is_(True),
+               ConsentRecord.intent != Intent.UNKNOWN)
+        .order_by(VoterUnitRow.voter_id)
+    ).all()
+    return _rows(db, pairs)
 
 
 @router.get("/consents/{voter_id}/explain")

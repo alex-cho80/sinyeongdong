@@ -225,9 +225,11 @@ def rebuild_voter_units(db: Session) -> list[VoterUnitRow]:
             rec = ConsentRecord(voter_id=u.voter_id, intent=Intent.UNKNOWN)
             db.add(rec)
             records[u.voter_id] = rec
+    # System changes (rebuild): changed_by stays NULL (no user did it; users.id is an FK, so
+    # there is no "system" user row) and the after-state carries "system": true.
     for vid in reactivated:
         state = record_state(records[vid])
-        _history(db, vid, state, {**state, "reactivated": True}, None)
+        _history(db, vid, state, {**state, "reactivated": True, "system": True}, None)
     for vid, row in existing.items():
         if vid in unit_ids or not row.active:
             continue
@@ -237,7 +239,8 @@ def rebuild_voter_units(db: Session) -> list[VoterUnitRow]:
         superseded_by = sorted({owner_to_unit[o] for o in row.owner_ids if o in owner_to_unit})
         _history(
             db, vid, state,
-            {**(state or {}), "superseded": True, "superseded_by": superseded_by}, None,
+            {**(state or {}), "superseded": True, "superseded_by": superseded_by, "system": True},
+            None,
         )
     db.flush()
     return active_rows
@@ -266,8 +269,6 @@ def consent_input(rec: ConsentRecord) -> ConsentInput:
         intent=Intent(rec.intent),
         document_verified=rec.document_verified,
         agreed_on=rec.agreed_on,
-        # The withdrawal rule was removed from scope; the column is unused.
-        withdrawn=False,
         joint_agree_ratio=rec.joint_fraction,  # exact Fraction(count, total) or None
     )
 
@@ -378,7 +379,6 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
             {"voter_id": c.voter_id, "intent": c.intent.value,
              "document_verified": c.document_verified,
              "agreed_on": c.agreed_on.isoformat() if c.agreed_on else None,
-             "withdrawn": c.withdrawn,
              "joint_agree_ratio": frac_json(c.joint_agree_ratio)}
             for c in consents
         ],
@@ -453,6 +453,10 @@ def set_consent(
     changes = patch.changes()
     try:
         with db.begin_nested():
+            # Advisory lock FIRST, like rebuild/recalculate: a rebuild cannot deactivate this
+            # unit between the "active" check below and the save, and the lock order
+            # (advisory -> row) is the same everywhere (no deadlock with recalculate).
+            acquire_lock(db)
             # Row lock: concurrent editors queue here and then see the new version.
             rec = _lock_record(db, voter_id)
             if rec is None:
@@ -482,6 +486,8 @@ def set_consent(
                 raise ConsentInvalid("document_verified requires a submitted document")
             if Intent(rec.intent) is Intent.AGREE and not was_agree:
                 rec.agreed_on = rec.confirmed_on or today_kst()
+            elif Intent(rec.intent) is not Intent.AGREE and was_agree:
+                rec.agreed_on = None  # the agreement no longer stands
             rec.updated_by = actor_id
             # version_id_col: UPDATE ... WHERE version = :loaded (compare-and-set).
             db.flush()

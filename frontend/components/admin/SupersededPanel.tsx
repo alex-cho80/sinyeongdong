@@ -8,8 +8,26 @@ import { formatDateTime } from "@/lib/public";
 export function SupersededPanel() {
   const q = useSuperseded();
   const items = q.data?.items ?? [];
+  const reactivated = q.data?.reactivated ?? [];
   return (
     <section aria-labelledby="superseded-title" className="space-y-3">
+      {reactivated.length > 0 && (
+        <div data-testid="reactivated" className="space-y-2 rounded-lg border border-consent-pending bg-consent-pending-soft p-4">
+          <h2 className="text-base font-semibold text-consent-pending-text">다시 활성화된 대상 — 예전 동의 상태 확인 필요</h2>
+          <p className="text-sm">
+            소유 정보가 다시 생겨 아래 대상이 예전 동의 상태({reactivated.length}건)를 그대로 가진 채 산정에 돌아왔습니다. 그 사이 사정이 바뀌었을 수
+            있으니 동의 상태와 동의서 검증을 다시 확인하세요.
+          </p>
+          <ul className="list-disc pl-5 text-sm">
+            {reactivated.map((r) => (
+              <li key={r.voter_id}>
+                {r.owner_display_name || `대상 ${shortId(r.voter_id)}`} · <IntentLabel intent={r.intent} />
+                {r.document_verified ? " · 동의서 검증됨" : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <h2 id="superseded-title" className="text-lg font-semibold">
         재검토 필요 (대체된 대상)
       </h2>

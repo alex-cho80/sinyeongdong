@@ -60,6 +60,8 @@ export interface ConsentRow {
 export interface ConsentPage {
   items: ConsentRow[];
   total: number;
+  /** only on /consents/superseded: active units that came back with a prior consent (re-check) */
+  reactivated?: ConsentRow[];
 }
 
 export interface ConsentPatch {

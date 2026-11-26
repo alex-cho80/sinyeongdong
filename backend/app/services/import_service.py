@@ -8,7 +8,8 @@ Design notes
   column is reduced to ``[{row, errors}]`` so no personal data is retained.
 - parcels/buildings/owners/ownerships are create-only (existing keys are
   reported as duplicates and skipped). consents update existing records through
-  ``set_consent`` and can never set ``document_verified`` / ``withdrawn``.
+  ``set_consent`` and can never set ``document_verified`` (a ``withdrawn`` column is
+  refused too: withdrawal is an ordinary intent change, there is no such field).
 - approve runs in ONE transaction: all rows, the batch status, the audit row and
   a single ``hooks.after_data_change`` (rebuild + recalculate). Any failure rolls
   everything back and the batch stays PREVIEW.

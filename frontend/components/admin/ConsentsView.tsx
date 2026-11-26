@@ -20,7 +20,7 @@ export function ConsentsView() {
   const editor = useSetConsent();
   const [tab, setTab] = useState<Tab>("list");
   const shown = useMemo(() => applyDeltas(summary.data, editor.pendingDeltas), [summary.data, editor.pendingDeltas]);
-  const staleCount = superseded.data?.total ?? 0;
+  const staleCount = (superseded.data?.total ?? 0) + (superseded.data?.reactivated?.length ?? 0);
 
   const tabs: { id: Tab; label: string }[] = [
     { id: "list", label: "동의 대상자 목록" },

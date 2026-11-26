@@ -123,9 +123,6 @@ class ConsentRecord(IdTimestampMixin, Base):
     method: Mapped[str | None] = mapped_column(String(30))
     note: Mapped[str | None] = mapped_column(Text)
     agreed_on: Mapped[date | None] = mapped_column(Date)
-    withdrawn: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default="false", nullable=False
-    )
     # Co-owner consent of a multi-owner unit as exact counts (e.g. 2 of 3 agree);
     # both NULL = not recorded. Compared exactly with the policy's joint fraction.
     joint_agree_count: Mapped[int | None] = mapped_column(Integer)

@@ -33,7 +33,7 @@ def test_engine_two_thirds_of_three_needs_two():
     units = [VoterUnit(f"V{i}", (f"o{i}",), (f"a{i}",), OwnerKind.PRIVATE, False, ())
              for i in range(3)]
     consents = [ConsentInput(voter_id=f"V{i}", intent=Intent.AGREE, document_verified=True,
-                             agreed_on=None, withdrawn=False, joint_agree_ratio=None)
+                             agreed_on=None, joint_agree_ratio=None)
                 for i in range(2)]
     exact = Policy(1, True, Fraction(2, 3), "GTE", Fraction(3, 4), False)
     r = compute_rates(units, consents, exact, 0)

@@ -30,8 +30,8 @@ def unit(i, owners=1, excluded=False):
     )
 
 
-def ci(i, intent=Intent.AGREE, verified=True, withdrawn=False, ratio=None):
-    return ConsentInput(f"v{i}", intent, verified, None, withdrawn, ratio)
+def ci(i, intent=Intent.AGREE, verified=True, ratio=None):
+    return ConsentInput(f"v{i}", intent, verified, None, ratio)
 
 
 def units(n):
@@ -86,10 +86,10 @@ def test_missing_target_ratio_is_unapproved():
 
 
 @pytest.mark.provisional_policy
-def test_official_counts_only_verified_nonwithdrawn_agree():
+def test_official_counts_only_verified_agree():
     cs = [ci(0), ci(1), ci(2)]
     cs += [ci(3, verified=False), ci(4, verified=False)]
-    cs += [ci(5, withdrawn=True)]
+    cs += [ci(5, intent=Intent.DISAGREE)]  # withdrawal = an ordinary intent change
     r = compute_rates(units(10), cs, policy(), 0)
     assert r.intent_agree == 5
     assert r.official_agree == 3
@@ -150,7 +150,8 @@ def test_explain_unit_codes():
         "EXCLUDED_WHEREABOUTS_UNKNOWN"
     ]
     assert explain_unit(unit(0), ci(0), p) == ["INCLUDED"]
-    assert explain_unit(unit(0), ci(0, withdrawn=True), p) == ["WITHDRAWN"]
+    # no WITHDRAWN code any more: withdrawal is an ordinary intent change (owner removed the rule)
+    assert explain_unit(unit(0), ci(0, Intent.DISAGREE), p) == []
     assert explain_unit(unit(0), ci(0, verified=False), p) == [
         "INTENT_ONLY",
         "DOCUMENT_NOT_VERIFIED",
