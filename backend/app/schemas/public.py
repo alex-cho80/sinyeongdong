@@ -34,8 +34,8 @@ class HousingBucket(BaseModel):
 
 
 class PublicSummary(BaseModel):
-    as_of: date
-    updated_at: datetime
+    as_of: date | None
+    updated_at: datetime | None
     parcels: int
     buildings: int
     households: int

@@ -21,7 +21,7 @@ from app.models import Building, CalculationSnapshot, Owner, Ownership, Parcel
 from app.models.base import Source
 from app.schemas.public import PublicSummary
 from app.security import ratelimit
-from app.services.consent_service import KST, latest_snapshot, today_kst
+from app.services.consent_service import KST, latest_snapshot
 
 router = APIRouter(prefix="/api/public")
 
@@ -96,18 +96,44 @@ def _housing(db: Session, min_cell: int) -> list[dict]:
     return shown
 
 
-def _trend(db: Session) -> list[dict]:
+def _small(v: int, m: int) -> bool:
+    return 0 < v < m
+
+
+def rate_withheld(res: dict, m: int, num_key: str) -> bool:
+    """Single rule for the latest summary and every trend day: True when the
+    rate (num_key = intent_agree | official_agree) could reveal a small count."""
+    den = int(res.get("denominator") or 0)
+    if den < m:
+        return True
+    counts = res.get("counts_by_intent") or {}
+    if any(_small(int(v), m) for v in counts.values()):
+        return True
+    if res.get(num_key) is None:
+        return True
+    num = int(res[num_key])
+    if _small(num, m) or _small(den - num, m):
+        return True
+    if num_key == "intent_agree" and _small(abs(int(counts.get("AGREE", 0)) - num), m):
+        return True
+    return False
+
+
+def _trend(db: Session, m: int) -> list[dict]:
     since = datetime.now(UTC) - timedelta(days=TREND_DAYS)
     rows = db.execute(
-        select(CalculationSnapshot.created_at,
-               CalculationSnapshot.result["intent_rate_float"].as_float())
+        select(CalculationSnapshot.created_at, CalculationSnapshot.result)
         .where(CalculationSnapshot.created_at >= since)
         .order_by(CalculationSnapshot.created_at)
     )
-    per_day: dict[date, float | None] = {}
-    for created, rate in rows:  # ascending: last write per day wins
-        per_day[created.astimezone(KST).date()] = rate
-    return [{"date": d, "intent_rate": r} for d, r in sorted(per_day.items())]
+    per_day: dict[date, dict] = {}
+    for created, result in rows:  # ascending: last write per day wins
+        per_day[created.astimezone(KST).date()] = result
+    return [
+        {"date": d, "intent_rate": r.get("intent_rate_float")}
+        for d, r in sorted(per_day.items())
+        if r.get("intent_rate_float") is not None and not rate_withheld(r, m, "intent_agree")
+    ]
 
 
 def _ratio_float(frac: dict | None) -> float | None:
@@ -143,11 +169,18 @@ def build_summary(db: Session) -> dict:
     available = status != "UNAVAILABLE"
     intent_rate = res.get("intent_rate_float") if available else None
     official_rate = res.get("official_rate_float") if available else None
+    if rate_withheld(res, min_cell, "intent_agree"):
+        intent_rate = None
+    official_withheld = rate_withheld(res, min_cell, "official_agree")
+    if official_withheld:
+        official_rate = None
     official = status == "OFFICIAL"
     target_ratio = _ratio_float((res.get("policy") or {}).get("target_ratio")) if official else None
     additional = res.get("additional_needed") if official else None
-    trend = _trend(db) if snap is not None else []
-    voter_units = sum(cells.values()) if snap is not None else 0
+    if official_withheld or _small(int(res.get("official_agree") or 0), min_cell):
+        additional = None
+    trend = _trend(db, min_cell) if snap is not None else []
+    voter_units = sum(cells.values()) if snap is not None else None
     note = BASIS_NOTE
 
     if hidden:
@@ -163,8 +196,8 @@ def build_summary(db: Session) -> dict:
     ).one()
     parcels = db.scalar(select(func.count()).select_from(Parcel)) or 0
 
-    updated = snap.created_at if snap is not None else datetime.now(UTC)
-    as_of = (date.fromisoformat(res["as_of"]) if res.get("as_of") else today_kst())
+    updated = snap.created_at if snap is not None else None
+    as_of = date.fromisoformat(res["as_of"]) if res.get("as_of") else None
     return PublicSummary(
         as_of=as_of,
         updated_at=updated,

@@ -38,10 +38,12 @@ def pc(client):
 
 def snap(db, agree=0, disagree=0, pending=0, unknown=0, provisional=True,
          intent_rate=0.1, official_rate=None, target_ratio=None,
-         additional_needed=None, denominator=None):
+         additional_needed=None, denominator=None,
+         intent_agree=None, official_agree=0, when=None):
     total = agree + disagree + pending + unknown
     s = CalculationSnapshot(
         as_of=datetime.now(UTC),
+        created_at=when,
         policy_version=0,
         input_hash="h" * 64,
         result={
@@ -51,6 +53,8 @@ def snap(db, agree=0, disagree=0, pending=0, unknown=0, provisional=True,
             "denominator": total if denominator is None else denominator,
             "counts_by_intent": {"AGREE": agree, "DISAGREE": disagree,
                                  "PENDING": pending, "UNKNOWN": unknown},
+            "intent_agree": agree if intent_agree is None else intent_agree,
+            "official_agree": official_agree,
             "intent_rate_float": intent_rate,
             "official_rate_float": official_rate,
             "target_reached": None,
@@ -131,13 +135,14 @@ def test_zero_denominator_shows_unavailable_not_zero(pc, db_session):
 def test_no_snapshot_unavailable(pc):
     d = get(pc)
     assert d["official_status"] == "UNAVAILABLE"
+    assert d["voter_units"] is None and d["as_of"] is None and d["updated_at"] is None
     assert d["intent_rate"] is None and d["trend"] == []
     assert d["target_ratio"] is None and d["additional_needed"] is None
 
 
 def test_target_ratio_null_when_provisional(pc, db_session):
     snap(db_session, 10, 10, 10, 10, provisional=True, target_ratio=0.66,
-         additional_needed=5, official_rate=0.2)
+         additional_needed=5, official_rate=0.2, official_agree=8)
     d = get(pc)
     assert d["official_status"] == "PROVISIONAL"
     assert d["target_ratio"] is None and d["additional_needed"] is None
@@ -146,7 +151,7 @@ def test_target_ratio_null_when_provisional(pc, db_session):
 
 def test_official_exposes_target(pc, db_session):
     snap(db_session, 10, 10, 10, 10, provisional=False, target_ratio=0.66,
-         additional_needed=5, official_rate=0.2)
+         additional_needed=5, official_rate=0.2, official_agree=8)
     d = get(pc)
     assert d["official_status"] == "OFFICIAL"
     assert d["target_ratio"] == 0.66 and d["additional_needed"] == 5
@@ -264,3 +269,49 @@ def test_public_works_without_cookie(pc, db_session):
     assert pc.get(URL).status_code == 200
     pc.cookies.set("session", "garbage")
     assert pc.get(URL).status_code == 200
+
+
+# ---- review fixes: rates / trend must not reveal small counts ----------------
+def test_official_agree_small_hides_official_rate_and_additional(pc, db_session):
+    snap(db_session, 10, 10, 10, 10, provisional=False, target_ratio=0.66,
+         additional_needed=21, official_rate=0.025, official_agree=1)
+    d = get(pc)
+    assert d["counts"] == {"agree": 10, "disagree": 10, "pending": 10, "unknown": 10}
+    assert d["official_rate"] is None and d["additional_needed"] is None
+    assert d["official_status"] == "OFFICIAL"
+    assert d["intent_rate"] is not None
+
+
+def test_intent_agree_differs_from_counts_agree_by_small_hides_intent(pc, db_session):
+    snap(db_session, 10, 10, 10, 10, intent_agree=8, intent_rate=0.2)
+    d = get(pc)
+    assert d["intent_rate"] is None
+    assert d["counts"]["agree"] == 10
+
+
+def test_numerator_equal_to_min_is_shown(pc, db_session):
+    snap(db_session, 5, 10, 10, 15, intent_rate=0.125, official_agree=5,
+         official_rate=0.125)
+    d = get(pc)
+    assert d["intent_rate"] == 0.125 and d["official_rate"] == 0.125
+
+
+def test_complement_small_hides_rate(pc, db_session):
+    snap(db_session, 10, 10, 10, 10, official_agree=38, official_rate=0.95)
+    assert get(pc)["official_rate"] is None
+
+
+def test_older_small_trend_days_dropped(pc, db_session):
+    from datetime import timedelta
+
+    now = datetime.now(UTC)
+    snap(db_session, agree=2, disagree=10, pending=10, unknown=18, intent_rate=0.05,
+         when=now - timedelta(days=5))
+    snap(db_session, agree=2, disagree=0, pending=0, unknown=1, intent_rate=0.66,
+         denominator=3, when=now - timedelta(days=4))
+    snap(db_session, agree=10, disagree=10, pending=10, unknown=10, intent_rate=0.25,
+         when=now - timedelta(days=3))
+    snap(db_session, agree=12, disagree=10, pending=10, unknown=8, intent_rate=0.3)
+    d = get(pc)
+    rates = [t["intent_rate"] for t in d["trend"]]
+    assert rates == [0.25, 0.3]
