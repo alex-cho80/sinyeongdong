@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.api import admin, auth, super_users
 from app.config import get_settings
 from app.db import get_session
+from app.errors import register_error_handlers
 
 
 @asynccontextmanager
@@ -16,6 +17,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Consent Management", lifespan=lifespan)
+register_error_handlers(app)
 app.include_router(auth.router)
 app.include_router(super_users.router)
 app.include_router(admin.router)
