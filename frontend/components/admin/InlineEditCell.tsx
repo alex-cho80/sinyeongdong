@@ -10,6 +10,8 @@ interface Props {
   type?: "text" | "date";
   maxLength?: number;
   disabled?: boolean;
+  /** a save of this cell is in flight: the shown value is the typed one, marked 저장 중 */
+  saving?: boolean;
   placeholder?: string;
   /** called with the trimmed value (null when emptied); only when it differs from `value` */
   onCommit: (next: string | null) => void;
@@ -19,7 +21,7 @@ interface Props {
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Click to edit; Enter or blur commits, Escape cancels. Validation mirrors the backend schema. */
-export function InlineEditCell({ label, value, type = "text", maxLength, disabled, placeholder, onCommit, className }: Props) {
+export function InlineEditCell({ label, value, type = "text", maxLength, disabled, saving, placeholder, onCommit, className }: Props) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -70,6 +72,7 @@ export function InlineEditCell({ label, value, type = "text", maxLength, disable
         className={cn("w-full min-w-[5rem] rounded-sm px-1 py-1 text-left hover:bg-muted", className)}
       >
         {value || <span className="text-muted-foreground">—</span>}
+        {saving && <span className="ml-1 text-xs text-muted-foreground">(저장 중)</span>}
       </button>
     );
   }

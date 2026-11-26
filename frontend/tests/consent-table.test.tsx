@@ -141,7 +141,7 @@ async function renderView() {
   );
   // the screen sits behind the admin layout's session guard in the app: wait for the role like it does
   await screen.findByText(/현재 권한: /);
-  return { user };
+  return { user, qc };
 }
 
 const intentBox = (owner: string) => screen.findByRole("combobox", { name: `${owner} 동의 상태` });
@@ -281,7 +281,27 @@ describe("consent table", () => {
     expect(screen.getByTestId("summary-UNKNOWN")).toHaveTextContent("1");
   });
 
-  it("double clicks are not sent twice and rapid changes on one row are queued in order", async () => {
+  it("a second change to the same control while its save is in flight is queued, not dropped", async () => {
+    const first = deferred();
+    const { putCalls } = setup({
+      put: (_id, _body, n) => (n === 1 ? first.promise : okRow(A(), { intent: "DISAGREE" }, 5)),
+    });
+    const { user } = await renderView();
+
+    await choose(user, "소유자 A", "동의");
+    await choose(user, "소유자 A", "비동의"); // same control, first PUT still in flight
+    expect(await intentBox("소유자 A")).toHaveTextContent("비동의"); // typed value stays visible
+    expect(putCalls()).toHaveLength(1); // not sent in parallel
+
+    first.resolve(okRow(A(), { intent: "AGREE" }, 4));
+    await waitFor(() => expect(putCalls()).toHaveLength(2));
+    expect(putCalls()[0]!.body).toEqual({ intent: "AGREE", version: 3 });
+    expect(putCalls()[1]!.body).toEqual({ intent: "DISAGREE", version: 4 }); // version from PUT #1
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("저장됨"));
+    expect(await intentBox("소유자 A")).toHaveTextContent("비동의");
+  });
+
+  it("rapid changes on different controls of one row are queued in order with the returned version", async () => {
     const first = deferred();
     const { putCalls } = setup({
       put: (_id, _body, n) => (n === 1 ? first.promise : okRow(A(), { document_submitted: true, intent: "AGREE" }, 5)),
@@ -289,13 +309,6 @@ describe("consent table", () => {
     const { user } = await renderView();
 
     await choose(user, "소유자 A", "동의");
-    // the same control is busy: a second change while in flight is ignored
-    await user.click(await intentBox("소유자 A"));
-    const opt = screen.queryByRole("option", { name: "비동의" });
-    if (opt) await user.click(opt);
-    await user.keyboard("{Escape}");
-
-    // another control of the same row is queued behind the first request
     await user.click(await submittedBox("소유자 A"));
     expect(putCalls()).toHaveLength(1);
     expect(await submittedBox("소유자 A")).toBeChecked(); // optimistic
@@ -303,9 +316,102 @@ describe("consent table", () => {
     first.resolve(okRow(A(), { intent: "AGREE" }, 4));
     await waitFor(() => expect(putCalls()).toHaveLength(2));
     expect(putCalls()[0]!.body).toEqual({ intent: "AGREE", version: 3 });
-    expect(putCalls()[1]!.body).toEqual({ document_submitted: true, version: 4 }); // uses the version returned by PUT #1
+    expect(putCalls()[1]!.body).toEqual({ document_submitted: true, version: 4 });
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("저장됨"));
     expect(putCalls()).toHaveLength(2);
+  });
+
+  it("after a 409 with a filter switched in between, the next change carries the refetched version", async () => {
+    let a = A();
+    const { putCalls, listCalls } = setup({
+      rows: () => [a, B(), C()],
+      put: (_id, _body, n) => {
+        if (n === 1) {
+          a = row({ version: 4, note: "다른 관리자 메모" });
+          return json({ detail: "stale_version", current_version: 4 }, 409);
+        }
+        return okRow(a, { intent: "AGREE" }, 5);
+      },
+    });
+    const { user } = await renderView();
+    await intentBox("소유자 A");
+    // the unfiltered page stays cached while the user looks at a filtered one
+    await user.selectOptions(screen.getByLabelText("동의 상태"), "UNKNOWN");
+    await waitFor(() => expect(listCalls().some((c) => c.url.includes("intent=UNKNOWN"))).toBe(true));
+    await intentBox("소유자 A");
+
+    await choose(user, "소유자 A", "동의");
+    await waitFor(() =>
+      expect(toastMock.error).toHaveBeenCalledWith("다른 관리자가 먼저 수정했습니다. 최신 값으로 갱신했습니다"),
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "소유자 A 비고 편집" })).toHaveTextContent("다른 관리자 메모"));
+    expect(putCalls()).toHaveLength(1); // nothing retried automatically
+
+    await choose(user, "소유자 A", "동의");
+    await waitFor(() => expect(putCalls()).toHaveLength(2));
+    expect(putCalls()[1]!.body).toEqual({ intent: "AGREE", version: 4 });
+  });
+
+  it("a late refetch with an older version never rolls back a saved row", async () => {
+    let served: Row[] = [A(), B(), C()];
+    const { putCalls, listCalls } = setup({
+      rows: () => served,
+      put: () => okRow(A(), { intent: "AGREE" }, 4),
+    });
+    const { user, qc } = await renderView();
+    await choose(user, "소유자 A", "동의");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("저장됨"));
+
+    const before = listCalls().length;
+    await qc.invalidateQueries({ queryKey: ["consents", "list"] }); // server still serves version 3
+    expect(listCalls().length).toBeGreaterThan(before);
+    expect(await intentBox("소유자 A")).toHaveTextContent("동의");
+
+    served = [A(), B(), C()];
+    await user.click(await submittedBox("소유자 A"));
+    await waitFor(() => expect(putCalls()).toHaveLength(2));
+    expect(putCalls()[1]!.body).toEqual({ document_submitted: true, version: 4 });
+  });
+
+  it("the retry action re-sends with the version that was sent, so a concurrent change answers 409", async () => {
+    let a = A();
+    const { putCalls } = setup({
+      rows: () => [a, B(), C()],
+      put: (_id, _body, n) => (n === 1 ? json({ detail: "boom" }, 500) : json({ detail: "stale_version", current_version: 4 }, 409)),
+    });
+    const { user, qc } = await renderView();
+    await choose(user, "소유자 A", "동의");
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalled());
+
+    a = row({ version: 4, note: "다른 관리자 메모" }); // someone else saves meanwhile; the page refetches it
+    await qc.invalidateQueries({ queryKey: ["consents", "list"] });
+    await waitFor(() => expect(screen.getByRole("button", { name: "소유자 A 비고 편집" })).toHaveTextContent("다른 관리자 메모"));
+
+    const action = toastMock.error.mock.calls[0]![1].action;
+    action.onClick();
+    await waitFor(() => expect(putCalls()).toHaveLength(2));
+    expect(putCalls()[1]!.body).toEqual({ intent: "AGREE", version: 3 });
+  });
+
+  it("a failed queued change reverts only its own fields to the last confirmed row", async () => {
+    const first = deferred();
+    const second = deferred();
+    const { putCalls } = setup({ put: (_id, _body, n) => (n === 1 ? first.promise : second.promise) });
+    const { user } = await renderView();
+    expect(await verifiedBox("소유자 B")).toBeChecked();
+    await choose(user, "소유자 B", "비동의");
+    await user.click(await screen.findByRole("button", { name: "소유자 B 비고 편집" }));
+    await user.type(screen.getByRole("textbox", { name: "소유자 B 비고" }), "메모{Enter}");
+
+    first.resolve(okRow(B(), { intent: "DISAGREE", document_verified: false }, 6));
+    await waitFor(() => expect(putCalls()).toHaveLength(2));
+    expect(putCalls()[1]!.body).toEqual({ note: "메모", version: 6 });
+    second.resolve(json({ detail: "x" }, 500));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalled());
+
+    expect(await intentBox("소유자 B")).toHaveTextContent("비동의"); // confirmed change stays
+    expect(await verifiedBox("소유자 B")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "소유자 B 비고 편집" })).not.toHaveTextContent("메모");
   });
 
   it("a failed request drops the queued ones behind it and restores the whole row", async () => {

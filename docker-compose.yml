@@ -55,13 +55,35 @@ services:
         condition: service_healthy
     volumes:
       - ./frontend/e2e/seed_e2e.py:/seed/seed_e2e.py:ro
-      - ./frontend/e2e/seed_consents.py:/seed/seed_consents.py:ro
-    command: sh -c "python /seed/seed_e2e.py && python /seed/seed_consents.py && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    command: sh -c "python /seed/seed_e2e.py && uvicorn app.main:app --host 0.0.0.0 --port 8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/health')"]
       interval: 3s
       timeout: 5s
       retries: 40
+
+  # Seeds/clears synthetic consent data on request (consent-entry spec: beforeAll/afterAll), so the
+  # e2e database stays EMPTY at start-up and the public empty-state test always runs. No published port.
+  e2e-seeder:
+    profiles: ["e2e"]
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}_e2e
+      E2E_PASSWORD: e2e-Throwaway-Passw0rd!
+      E2E_TOTP_SECRET: JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP
+    depends_on:
+      backend-e2e:
+        condition: service_healthy
+    volumes:
+      - ./frontend/e2e/seed_consents.py:/seed/seed_consents.py:ro
+      - ./frontend/e2e/seeder.py:/seed/seeder.py:ro
+    command: python /seed/seeder.py
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8001/health')"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
 
   frontend-e2e:
     profiles: ["e2e"]
@@ -86,7 +108,11 @@ services:
       E2E_PASSWORD: e2e-Throwaway-Passw0rd!
       E2E_TOTP_SECRET: JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP
       E2E_BASE_URL: http://localhost:3000
+      E2E_SEEDER_URL: http://e2e-seeder:8001
       CI: "1"
+    depends_on:
+      e2e-seeder:
+        condition: service_healthy
     volumes:
       - ./frontend:/work
       - e2e_node_modules:/work/node_modules

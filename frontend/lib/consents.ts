@@ -183,14 +183,17 @@ export const consentKeys = {
 };
 
 export function useConsentList(f: ConsentFilters) {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: consentKeys.listWith(f),
-    queryFn: () => {
+    queryFn: async () => {
       const p = new URLSearchParams({ page: String(f.page), page_size: String(f.pageSize) });
       if (f.buildingId) p.set("building_id", f.buildingId);
       if (f.parcelId) p.set("parcel_id", f.parcelId);
       if (f.intent) p.set("intent", f.intent);
-      return apiFetch<ConsentPage>(`/api/admin/consents?${p}`, { cache: "no-store" });
+      const fresh = await apiFetch<ConsentPage>(`/api/admin/consents?${p}`, { cache: "no-store" });
+      // a late/slow refetch must never lower a row's version: keep a newer copy we already saved
+      return { ...fresh, items: fresh.items.map((r) => keepNewer(r, newestCached(qc, r.voter_id))) };
     },
     placeholderData: keepPreviousData,
   });
@@ -257,14 +260,20 @@ export function useAssetOptions(kind: "buildings" | "parcels", q: string) {
 }
 
 // ---- cache helpers ---------------------------------------------------------
-function findRow(qc: QueryClient, voterId: string): ConsentRow | undefined {
+/** The highest-version cached copy of a row. Used only to refuse downgrades, never as a version source. */
+function newestCached(qc: QueryClient, voterId: string): ConsentRow | undefined {
+  let best: ConsentRow | undefined;
   for (const [, data] of qc.getQueriesData<ConsentPage>({ queryKey: consentKeys.list })) {
     const hit = data?.items?.find((r) => r.voter_id === voterId);
-    if (hit) return hit;
+    if (hit && (!best || hit.version > best.version)) best = hit;
   }
-  return undefined;
+  return best;
 }
 
+const keepNewer = (incoming: ConsentRow, cached: ConsentRow | undefined) =>
+  cached && cached.version > incoming.version ? cached : incoming;
+
+/** Write into every cached list page that contains the row (optimistic/confirmed values only). */
 function writeRow(qc: QueryClient, voterId: string, fn: (r: ConsentRow) => ConsentRow) {
   qc.setQueriesData<ConsentPage>({ queryKey: consentKeys.list }, (old) =>
     old && old.items ? { ...old, items: old.items.map((r) => (r.voter_id === voterId ? fn(r) : r)) } : old,
@@ -304,11 +313,22 @@ interface Task {
   id: string;
   key: string;
   patch: ConsentPatch;
-  before: ConsentRow;
-  baseVersion: number;
   delta: Delta | null;
   notice: boolean;
   cancelled: boolean;
+}
+
+/**
+ * Per-row queue. `confirmed` is the last server-confirmed row (the displayed row handed to the first
+ * submit, then the row returned by each PUT): the ONLY source of the `version` sent. `projected` is
+ * confirmed + queued patches, the base for the next optimistic change. The query cache is only ever
+ * written to, never read for a version.
+ */
+interface Queue {
+  tail: Promise<void>;
+  tasks: Task[];
+  confirmed: ConsentRow;
+  projected: ConsentRow;
 }
 
 const NOTICE_MS = 10_000;
@@ -324,15 +344,16 @@ export function useSetConsent() {
   });
   const putAsync = put.mutateAsync;
 
-  const queues = useRef(new Map<string, { tail: Promise<void>; tasks: Task[] }>());
-  const busyRef = useRef(new Set<string>());
+  const queues = useRef(new Map<string, Queue>());
+  const busyRef = useRef(new Map<string, number>());
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const submitRef = useRef<(row: ConsentRow, patch: ConsentPatch) => boolean>(() => false);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [notices, setNotices] = useState<ReadonlySet<string>>(new Set());
   const [announcement, setAnnouncement] = useState({ text: "", n: 0 });
 
-  const syncBusy = () => setBusy(new Set(busyRef.current));
+  const syncBusy = () => setBusy(new Set([...busyRef.current].filter(([, n]) => n > 0).map(([k]) => k)));
+  const bump = (key: string, by: 1 | -1) => busyRef.current.set(key, Math.max(0, (busyRef.current.get(key) ?? 0) + by));
   const announce = (text: string) => setAnnouncement((a) => ({ text, n: a.n + 1 }));
   const setNotice = (id: string, on: boolean) => {
     const t = timers.current.get(id);
@@ -351,38 +372,41 @@ export function useSetConsent() {
     return () => t.forEach(clearTimeout);
   }, []);
 
-  /** Restore exactly the fields this change touched (keeps the row's current version). */
-  const revert = (t: Task) => {
-    const keys = [...Object.keys(t.patch), "document_verified"] as (keyof ConsentRow)[];
-    writeRow(qc, t.id, (r) => {
+  const fail = (task: Task, e: unknown) => {
+    const q = queues.current.get(task.id)!;
+    const dropped = q.tasks;
+    q.tasks = [];
+    for (const t of dropped) {
+      t.cancelled = true;
+      if (t.delta) shiftCounts(qc, t.delta, -1);
+      bump(t.key, -1);
+    }
+    // restore exactly the fields the dropped patches touched, from the last confirmed server row
+    const keys = new Set<string>();
+    for (const t of dropped) {
+      for (const k of Object.keys(t.patch)) keys.add(k);
+      if ("intent" in t.patch || "document_submitted" in t.patch) keys.add("document_verified");
+    }
+    const confirmed = q.confirmed;
+    writeRow(qc, task.id, (r) => {
       const next: Record<string, unknown> = { ...r };
-      for (const k of keys) next[k] = t.before[k];
+      for (const k of keys) next[k] = confirmed[k as keyof ConsentRow];
       return next as unknown as ConsentRow;
     });
-    if (t.delta) shiftCounts(qc, t.delta, -1);
-    if (t.notice) setNotice(t.id, false);
-    busyRef.current.delete(t.key);
-  };
-
-  const fail = (task: Task, e: unknown) => {
-    const q = queues.current.get(task.id);
-    const later = q ? q.tasks.filter((t) => t !== task) : [];
-    if (q) q.tasks = [];
-    for (const t of [...later].reverse()) {
-      t.cancelled = true;
-      revert(t);
-    }
-    revert(task);
+    q.projected = confirmed;
+    setNotice(task.id, false);
     syncBusy();
     announce("저장 실패");
 
-    const retry = () => submitRef.current(task.before, task.patch);
+    // the retry carries the version that was sent: a concurrent change then answers 409
+    const retry = () => submitRef.current(confirmed, task.patch);
+    const refetch = () => void qc.invalidateQueries({ queryKey: ["consents"], refetchType: "all" });
     if (e instanceof ApiError && e.status === 409 && e.code === "stale_version") {
       toast.error(MSG.stale);
-      void qc.invalidateQueries({ queryKey: ["consents"] });
+      refetch();
     } else if (e instanceof ApiError && e.status === 409 && e.code === "VOTER_UNIT_INACTIVE") {
       toast.error(MSG.inactive);
-      void qc.invalidateQueries({ queryKey: ["consents"] });
+      refetch();
     } else if (e instanceof ApiError && e.status === 403) {
       toast.error(errorMessage(e));
     } else if (e instanceof ApiError && e.status === 422 && e.code === "document_verified requires a submitted document") {
@@ -398,20 +422,21 @@ export function useSetConsent() {
     if (task.cancelled) return;
     const q = queues.current.get(task.id)!;
     try {
-      const version = findRow(qc, task.id)?.version ?? task.baseVersion;
-      const res = await putAsync({ id: task.id, patch: task.patch, version });
+      const res = await putAsync({ id: task.id, patch: task.patch, version: q.confirmed.version });
+      q.confirmed = res.row;
       q.tasks = q.tasks.filter((t) => t !== task);
       // server row wins, but changes still queued behind this one stay visible
       let next = res.row;
       for (const t of q.tasks) next = applyPatch(next, t.patch);
-      writeRow(qc, task.id, () => next);
+      q.projected = next;
+      writeRow(qc, task.id, (cur) => (cur.version > res.row.version ? cur : next)); // never lower a version
       const summary = normalizeSummary(res.summary);
       if (summary) {
         qc.setQueryData(consentKeys.summary, summary);
         for (const other of queues.current.values())
           for (const t of other.tasks) if (t.delta && !t.cancelled) shiftCounts(qc, t.delta, 1);
       }
-      busyRef.current.delete(task.key);
+      bump(task.key, -1);
       syncBusy();
       announce(task.notice ? "저장됨. 검증이 해제되었습니다" : "저장됨");
     } catch (e) {
@@ -419,40 +444,40 @@ export function useSetConsent() {
     }
   };
 
-  /** Returns false when the change was ignored (same control still saving). */
+  /**
+   * `row` is the row object the user is looking at. Returns false only for a no-op (value already
+   * what the row will be). A change to a control whose save is still in flight is queued, not dropped.
+   */
   const submit = useCallback(
     (row: ConsentRow, patch: ConsentPatch): boolean => {
-      const field = Object.keys(patch)[0]!;
-      const key = `${row.voter_id}:${field}`;
-      if (busyRef.current.has(key)) return false;
-      busyRef.current.add(key);
-      syncBusy();
+      let q = queues.current.get(row.voter_id);
+      if (!q) {
+        q = { tail: Promise.resolve(), tasks: [], confirmed: row, projected: row };
+        queues.current.set(row.voter_id, q);
+      } else if (q.tasks.length === 0) {
+        q.confirmed = row;
+        q.projected = row;
+      }
+      const before = q.projected;
+      if ((Object.keys(patch) as (keyof ConsentPatch)[]).every((k) => before[k] === patch[k])) return false;
 
-      const cur = findRow(qc, row.voter_id) ?? row;
-      const notice = resetsVerification(cur, patch);
+      const key = `${row.voter_id}:${Object.keys(patch)[0]}`;
+      const notice = resetsVerification(before, patch);
       const delta: Delta | null =
-        patch.intent !== undefined && patch.intent !== cur.intent && !cur.excluded
-          ? { from: cur.intent, to: patch.intent }
+        patch.intent !== undefined && patch.intent !== before.intent && !row.excluded
+          ? { from: before.intent, to: patch.intent }
           : null;
+
+      // an in-flight list refetch must not overwrite the optimistic value
+      void qc.cancelQueries({ queryKey: consentKeys.list });
+      q.projected = applyPatch(before, patch);
       writeRow(qc, row.voter_id, (r) => applyPatch(r, patch));
       if (delta) shiftCounts(qc, delta, 1);
       if (notice) setNotice(row.voter_id, true);
+      bump(key, 1);
+      syncBusy();
 
-      const task: Task = {
-        id: row.voter_id,
-        key,
-        patch,
-        before: cur,
-        baseVersion: cur.version,
-        delta,
-        notice,
-        cancelled: false,
-      };
-      let q = queues.current.get(row.voter_id);
-      if (!q) {
-        q = { tail: Promise.resolve(), tasks: [] };
-        queues.current.set(row.voter_id, q);
-      }
+      const task: Task = { id: row.voter_id, key, patch, delta, notice, cancelled: false };
       q.tasks.push(task);
       q.tail = q.tail.then(() => run(task));
       return true;

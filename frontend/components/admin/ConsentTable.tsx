@@ -260,6 +260,7 @@ export function ConsentTable({ caps, editor }: { caps: Capabilities; editor: Edi
                 busy={editor.busy.has(`${r.voter_id}:intent`)}
                 onChange={(intent) => editor.submit(r, { intent })}
               />
+              {editor.busy.has(`${r.voter_id}:intent`) && <p className="mt-1 text-xs text-muted-foreground">저장 중</p>}
               {r.excluded && <p className="mt-1 text-xs text-muted-foreground">분모 제외 대상 (소재불명)</p>}
               {editor.notices.has(r.voter_id) && (
                 <p className="mt-1 text-xs font-medium text-consent-pending-text">검증이 해제되었습니다. 다시 검증해야 공식 동의율에 반영됩니다.</p>
@@ -291,6 +292,7 @@ export function ConsentTable({ caps, editor }: { caps: Capabilities; editor: Edi
               type="date"
               value={r.confirmed_on}
               disabled={!caps.data}
+              saving={editor.busy.has(`${r.voter_id}:confirmed_on`)}
               onCommit={(v) => editor.submit(r, { confirmed_on: v })}
             />
           );
@@ -307,6 +309,7 @@ export function ConsentTable({ caps, editor }: { caps: Capabilities; editor: Edi
               value={r.method}
               maxLength={METHOD_MAX}
               disabled={!caps.data}
+              saving={editor.busy.has(`${r.voter_id}:method`)}
               onCommit={(v) => editor.submit(r, { method: v })}
             />
           );
@@ -324,6 +327,7 @@ export function ConsentTable({ caps, editor }: { caps: Capabilities; editor: Edi
               value={r.note}
               maxLength={NOTE_MAX}
               disabled={!caps.data}
+              saving={editor.busy.has(`${r.voter_id}:note`)}
               className="max-w-[16rem]"
               onCommit={(v) => editor.submit(r, { note: v })}
             />

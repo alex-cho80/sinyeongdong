@@ -37,6 +37,6 @@ docker compose --profile e2e run --rm --build e2e   # 공식 playwright 이미�
 docker compose --profile e2e down                   # 정리
 ```
 
-`backend-e2e`는 이어서 `frontend/e2e/seed_consents.py`로 합성 데이터(테스트빌라, 소유자 A/B/C)와 역할별 테스트 사용자(DATA_ENTRY/CONSENT_REVIEWER/READ_ONLY, 같은 비밀번호·TOTP 비밀키)를 만듭니다. 동의 입력 화면(`/admin/consents`)을 직접 확인하려면 이 스택을 띄운 뒤 위 계정으로 로그인하세요.
+동의 입력 스펙(`consent-entry.spec.ts`)은 `e2e-seeder` 서비스(`frontend/e2e/seeder.py`)를 통해 beforeAll에서 합성 데이터(테스트빌라, 소유자 A/B/C)와 역할별 테스트 사용자(DATA_ENTRY/CONSENT_REVIEWER/READ_ONLY)를 만들고 afterAll에서 모두 지웁니다. 스택 시작 시에는 아무것도 시드하지 않으므로 공개 화면의 빈 DB 테스트는 기본 실행에서도 항상 실행됩니다.
 
 Playwright 이미지 태그는 `frontend/package.json`의 `@playwright/test` 버전과 같아야 합니다.

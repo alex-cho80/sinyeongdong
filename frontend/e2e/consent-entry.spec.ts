@@ -3,7 +3,9 @@ import * as OTPAuth from "otpauth";
 
 /**
  * Admin consent entry against the real stack. The synthetic data (building 테스트빌라,
- * 소유자 A/B/C) and the role users come from e2e/seed_consents.py (run by backend-e2e at start-up).
+ * 소유자 A/B/C) and the role users are seeded in beforeAll through the e2e-seeder service
+ * (e2e/seeder.py -> seed_consents.py) and cleared in afterAll, so the database is empty again for the
+ * public empty-state spec whatever the file order.
  * Every test starts from a reset state (done through the API as the SUPER_ADMIN), no fixed sleeps.
  */
 const PASSWORD = process.env.E2E_PASSWORD!;
@@ -94,6 +96,16 @@ async function choose(page: Page, owner: string, label: string) {
 
 const isConsentPut = (r: { url(): string; request(): { method(): string } }) =>
   /\/api\/admin\/consents\/[^/?]+$/.test(new URL(r.url()).pathname) && r.request().method() === "PUT";
+
+const SEEDER = process.env.E2E_SEEDER_URL!;
+
+async function seeder(action: "seed" | "clear") {
+  const res = await fetch(`${SEEDER}/${action}`, { method: "POST" });
+  if (res.status !== 204) throw new Error(`e2e-seeder ${action} failed: ${res.status} ${await res.text()}`);
+}
+
+test.beforeAll(() => seeder("seed"));
+test.afterAll(() => seeder("clear"));
 
 test.beforeEach(async ({ browser }) => {
   const admin = await contextFor(browser, ADMIN);
