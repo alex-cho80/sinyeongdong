@@ -51,4 +51,10 @@ docker compose --profile e2e down                   # 정리
 - `/admin/validation`: 데이터 공백 점검. '잠정 사유'(검증 안 된 소유 정보, 소유자 없는 토지, 전유부 없는 건축물 중 건물 소유 정보가 없는 것, 소유자 없는 전유부)가 하나라도 있으면 동의율은 잠정입니다(잠정 규칙 v0, 행정기관 확인 필요).
 - `/admin/reports/history`: 동의·소유권 변경 이력, 최고관리자는 감사 로그도 봅니다. 통계 및 보고서 화면과 동의 대상자 관리 화면에서 링크합니다.
 
+### 정비구역 지도 (`/admin/map`)
+
+MapLibre GL JS(5.24.1 고정)로 그립니다. **외부 지도/타일/글꼴/스프라이트 요청은 전혀 하지 않습니다**(열람 구역이 외부 타일 서버에 노출되지 않도록). 배경은 코드에 정의된 단색이고 경계·필지는 `/api/admin/gis/*` 데이터로만 그립니다. 배경지도는 2단계에서 검토합니다. 공식 경계(`GET /api/admin/gis/boundary.geojson`)가 없으면 지도 대신 "정비구역 경계 미확보" 안내와 업로드 링크만 보입니다(`FEATURE_MAP=false`면 "지도 기능이 비활성화되어 있습니다"). 혼합 상태(MIXED)는 단일 색이 아닌 사선 무늬로 표시합니다. WebGL을 쓸 수 없으면 필지 목록(처음 200건)과 검색으로 대체됩니다.
+
+지도 E2E(`map.spec.ts`)는 합성 3×3 필지로 실제 WebGL 렌더링(SwiftShader)을 검사합니다. 컨테이너에 WebGL이 없으면 렌더링 테스트는 "skipped"로 표시됩니다. `window.__gisTest` 점검 훅은 e2e 프로필(`NEXT_PUBLIC_E2E=1`)에서만 생기며 운영 빌드에는 없습니다.
+
 Playwright 이미지 태그는 `frontend/package.json`의 `@playwright/test` 버전과 같아야 합니다.

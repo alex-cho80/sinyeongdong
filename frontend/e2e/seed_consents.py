@@ -112,6 +112,71 @@ def seed() -> None:
         db.commit()
 
 
+GIS_PNU = "99998000000000{:05d}"
+GIS_ADDR = "서울 종로구 신영동 지도시험 {}"
+# k -> intents. Two entries = two distinct voter units (land owner + building owner).
+GIS_PLAN = {
+    0: ["AGREE"], 1: ["DISAGREE"], 2: ["PENDING"], 3: ["UNKNOWN"],
+    4: ["AGREE", "AGREE"],  # uniform now; the e2e flips one unit and expects MIXED
+    5: ["UNKNOWN"], 6: [], 7: ["AGREE", "DISAGREE"],  # 7 is MIXED from the start
+    8: [],
+}
+
+
+def seed_gis() -> None:
+    """A 3x3 parcel grid WITHOUT geometry (the spec imports boundary + polygons through the real GIS
+    endpoints) plus synthetic owners so the parcels end up with different consent statuses. Also
+    creates the district (boundary_status UNAVAILABLE). Run after seed() (users) on an empty db."""
+    _guard()
+    from app.db import get_engine
+    from app.models import (
+        AssetType,
+        Building,
+        BuildingParcel,
+        ConsentRecord,
+        District,
+        Owner,
+        Ownership,
+        Parcel,
+        VoterUnitRow,
+    )
+    from app.services.consent_service import rebuild_voter_units, recalculate
+
+    with sessionmaker(bind=get_engine())() as db:
+        db.add(District(name="E2E 지도 시험 구역", boundary_status="UNAVAILABLE"))
+        wanted: list[tuple[Owner, str]] = []
+        for k, intents in GIS_PLAN.items():
+            parcel = Parcel(pnu=GIS_PNU.format(k), address=GIS_ADDR.format(k), jimok="대", area_m2=100 + k)
+            db.add(parcel)
+            db.flush()
+            for n, intent in enumerate(intents):
+                owner = Owner(kind="PRIVATE", display_name=f"지도소유자 {k}-{n}", external_key=f"E2E-GIS-{k}-{n}")
+                db.add(owner)
+                db.flush()
+                if n == 0:
+                    asset_type, asset_id = AssetType.LAND, parcel.id
+                else:  # a building on the parcel owned by someone else: a separate voter unit
+                    b = Building(register_id=f"E2E-GIS-B{k}", name=f"지도시험빌딩 {k}", household_count=1, dwelling_count=1)
+                    db.add(b)
+                    db.flush()
+                    db.add(BuildingParcel(building_id=b.id, parcel_id=parcel.id))
+                    asset_type, asset_id = AssetType.BUILDING, b.id
+                db.add(Ownership(owner_id=owner.id, asset_type=asset_type, asset_id=asset_id,
+                                 share_num=1, share_den=1, verified=True))
+                wanted.append((owner, intent))
+        db.flush()
+        rebuild_voter_units(db)
+        db.flush()
+        for owner, intent in wanted:
+            vid = next(v for v, ids in db.execute(select(VoterUnitRow.voter_id, VoterUnitRow.owner_ids))
+                       if str(owner.id) in ids)
+            rec = db.scalars(select(ConsentRecord).where(ConsentRecord.voter_id == vid)).one()
+            rec.intent = intent
+        db.flush()
+        recalculate(db)
+        db.commit()
+
+
 def clear() -> None:
     _guard()
     from app.db import get_engine
@@ -134,5 +199,5 @@ def clear() -> None:
 
 if __name__ == "__main__":
     action = sys.argv[1] if len(sys.argv) > 1 else "seed"
-    {"seed": seed, "clear": clear}[action]()
+    {"seed": seed, "seed-gis": seed_gis, "clear": clear}[action]()
     print(f"consent e2e {action} done")

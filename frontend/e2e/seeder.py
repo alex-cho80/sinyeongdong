@@ -2,6 +2,7 @@
 clear synthetic consent data around the consent-entry spec:
 
     POST http://e2e-seeder:8001/seed    -> seed_consents.seed()
+    POST http://e2e-seeder:8001/seed-gis -> seed_consents.seed_gis() (map spec: district + 3x3 parcels, no geometry)
     POST http://e2e-seeder:8001/clear   -> seed_consents.clear()
 
 Only started by the `e2e` compose profile, publishes no port, and the seed module refuses to run
@@ -21,12 +22,12 @@ LOCK = threading.Lock()
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         action = self.path.strip("/")
-        if action not in ("seed", "clear"):
+        if action not in ("seed", "seed-gis", "clear"):
             self.send_error(404)
             return
         try:
             with LOCK:
-                getattr(seed_consents, action)()
+                getattr(seed_consents, action.replace("-", "_"))()
         except BaseException as e:  # SystemExit from the guard too
             self.send_response(500)
             self.end_headers()

@@ -90,6 +90,7 @@ services:
     build: ./frontend
     environment:
       BACKEND_URL: http://backend-e2e:8000
+      NEXT_PUBLIC_E2E: "1"   # enables the map spec's window.__gisTest inspection hook; never set outside this profile
     depends_on:
       backend-e2e:
         condition: service_healthy
