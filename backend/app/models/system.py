@@ -46,6 +46,8 @@ class Session(IdTimestampMixin, Base):
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # NULL = password-only (pending MFA) session; set once the TOTP step passed.
+    mfa_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AuditLog(IdTimestampMixin, Base):

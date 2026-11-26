@@ -4,6 +4,7 @@ from fastapi import Depends, FastAPI
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.api import admin, auth, super_users
 from app.config import get_settings
 from app.db import get_session
 
@@ -15,6 +16,9 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Consent Management", lifespan=lifespan)
+app.include_router(auth.router)
+app.include_router(super_users.router)
+app.include_router(admin.router)
 
 
 @app.get("/api/health")
