@@ -37,6 +37,20 @@ export const consentColors: Record<ConsentState, { solid: string; soft: string; 
   UNKNOWN: { solid: "#6B7280", soft: "#F3F4F6", text: "#374151", label: "미확인" },
 };
 
+/**
+ * Map-only colours that are not consent states. MIXED has no colour on purpose: it is drawn as a
+ * stripe pattern (stripeDark on stripeLight) so it can never be mistaken for a single state.
+ */
+export const mapColors = {
+  /** 산정 제외 */
+  excluded: "#2563EB",
+  /** 연결된 동의 대상 없음 */
+  none: "#F8FAFC",
+  parcelOutline: "#334155",
+  stripeDark: "#334155",
+  stripeLight: "#FFFFFF",
+} as const;
+
 export const fontStack =
   "-apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif";
 

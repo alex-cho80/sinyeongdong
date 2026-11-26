@@ -9,6 +9,7 @@ const isDev = process.env.NODE_ENV !== "production";
  *   a later hardening step.
  * - DEV ONLY relaxations: 'unsafe-eval' (React dev tooling / HMR source maps)
  *   and ws:/wss: in connect-src (HMR websocket). Production omits both.
+ * - worker-src blob: is for MapLibre's web worker (the map loads no remote tiles/fonts/sprites).
  * - Same-origin only for everything else; the SPA never talks to the backend
  *   directly (it goes through the /api rewrite below), so no external origins.
  */
@@ -18,6 +19,9 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
+  // MapLibre runs its tile/geojson workers from a blob: URL; still no remote origin anywhere
+  "worker-src 'self' blob:",
+  "child-src 'self' blob:",
   `connect-src 'self'${isDev ? " ws: wss:" : ""}`,
   "object-src 'none'",
   "base-uri 'self'",
