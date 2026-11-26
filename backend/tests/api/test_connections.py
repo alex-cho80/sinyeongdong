@@ -331,3 +331,43 @@ def test_unknown_connection_404(sclient, login_as):
     assert sclient.post(f"{BASE}/{z}/sync", headers={H: csrf}).status_code == 404
     assert sclient.get(f"{BASE}/{z}/logs").status_code == 404
     assert sclient.patch(f"{BASE}/{z}/enabled", json={"enabled": True}, headers={H: csrf}).status_code == 404
+
+
+def test_put_endpoint_provider_or_kind_change_requires_new_key(sclient, login_as, db_session):
+    csrf = login_as()
+    cid = _create(sclient, csrf, _real_body())["id"]
+    sclient.post(f"{BASE}/{cid}/test", headers={H: csrf})
+    for change in (
+        {"endpoint": "https://evil.example.com/x"},
+        {"provider": "other"},
+        {"service_kind": "LAND_REGISTER"},
+    ):
+        r = sclient.put(f"{BASE}/{cid}", json=change, headers={H: csrf})
+        assert r.status_code == 422 and r.json() == {"detail": "api_key_required"}, change
+    row = db_session.get(ApiConnection, cid)
+    db_session.refresh(row)
+    assert row.endpoint == "https://apis.data.go.kr/svc" and decrypt(row.key_encrypted) == KEY
+    # same values are not a change
+    assert sclient.put(
+        f"{BASE}/{cid}", json={"endpoint": "https://apis.data.go.kr/svc", "provider": "datagokr"},
+        headers={H: csrf}).status_code == 200
+    r = sclient.put(
+        f"{BASE}/{cid}", json={"endpoint": "https://new.example.com/x", "api_key": KEY2},
+        headers={H: csrf})
+    assert r.status_code == 200 and r.json()["status"] == "UNTESTED"
+    assert r.json()["last_test_at"] is None
+
+
+def test_put_provider_change_resets_test_status(sclient, login_as):
+    csrf = login_as()
+    cid = _create(sclient, csrf, _mock_body())["id"]
+    sclient.post(f"{BASE}/{cid}/test", headers={H: csrf})
+    r = sclient.put(f"{BASE}/{cid}", json={"provider": "mock2"}, headers={H: csrf})
+    assert r.status_code == 200 and r.json()["status"] == "UNTESTED"
+
+
+def test_put_null_service_kind_is_422_not_500(sclient, login_as):
+    csrf = login_as()
+    cid = _create(sclient, csrf, _mock_body())["id"]
+    r = sclient.put(f"{BASE}/{cid}", json={"service_kind": None}, headers={H: csrf})
+    assert r.status_code == 422

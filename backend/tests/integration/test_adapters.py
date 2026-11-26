@@ -300,28 +300,6 @@ def test_invalid_pnu_is_skipped(db_session, conn):
     assert log.diff["invalid"] == 1 and log.diff["created"] == 1
 
 
-def test_upsert_does_not_overwrite_manual_rows_and_records_conflict(db_session, conn):
-    manual = Parcel(pnu=f"{1:019d}", address="manual address", jimok=None, source=Source.MANUAL)
-    db_session.add(manual)
-    mb = Building(
-        register_id="R1", name="manual name", main_use_name="단독주택", source=Source.IMPORT
-    )
-    db_session.add(mb)
-    db_session.flush()
-    ad = FakeAdapter([pdto(1)], [bdto(1, [f"{1:019d}"])])
-    log = _run(db_session, conn, ad)
-    db_session.refresh(manual)
-    db_session.refresh(mb)
-    assert manual.address == "manual address" and manual.source == Source.MANUAL
-    assert manual.jimok == "대"  # empty field may be filled; source stays MANUAL
-    assert mb.name == "manual name" and mb.main_use_name == "단독주택"
-    assert mb.source == Source.IMPORT
-    assert mb.etc_use_text == "다세대주택"  # was empty -> filled
-    assert log.diff["conflicts"] >= 3
-    kinds = {s["change"] for s in log.diff["samples"]}
-    assert "conflict" in kinds
-
-
 def test_upsert_never_touches_housing_type(db_session, conn):
     from app.models import HousingType
 
@@ -355,11 +333,82 @@ def test_recalculate_called_once_on_success(db_session, conn, monkeypatch):
     assert calls == [1]
 
 
-def test_recalculate_not_called_on_failed_run(db_session, conn, monkeypatch):
+def test_recalculate_not_called_when_failing_before_any_row(db_session, conn, monkeypatch):
     calls = []
     monkeypatch.setattr(consent_service, "recalculate", lambda db, *a, **k: calls.append(1))
     _run(db_session, conn, FakeAdapter([pdto(1)], fail_parcels=[AdapterError("x")]))
     assert calls == []
+
+
+def test_recalculate_called_once_on_partial_run(db_session, conn, monkeypatch):
+    calls = []
+    monkeypatch.setattr(consent_service, "recalculate", lambda db, *a, **k: calls.append(1))
+    ad = FakeAdapter([pdto(i) for i in range(1, 5)], fail_parcels=[None, AdapterError("x")])
+    log = _run(db_session, conn, ad, page_size=2)
+    assert log.ok is False and log.diff["partial"] is True
+    assert calls == [1]
+
+
+@pytest.fixture
+def api_conn(db_session, monkeypatch):
+    monkeypatch.setattr(net, "_resolve", lambda h, p: ["93.184.216.34"])
+    c = ApiConnection(
+        service_kind=ServiceKind.BUILDING_REGISTER, provider="p", service_name="s",
+        endpoint="https://apis.data.go.kr/svc", key_encrypted=encrypt(KEY), enabled=True,
+    )
+    db_session.add(c)
+    db_session.flush()
+    return c
+
+
+def test_api_run_forces_source_api_whatever_dto_says(db_session, api_conn):
+    _run(db_session, api_conn, FakeAdapter([pdto(1, source="MANUAL")], [bdto(1, source="MOCK")]))
+    assert db_session.scalar(select(Parcel.source)) == Source.API
+    assert db_session.scalar(select(Building.source)) == Source.API
+
+
+def test_mock_run_forces_source_mock(db_session, conn):
+    _run(db_session, conn, FakeAdapter([pdto(1, source="API")]))
+    assert db_session.scalar(select(Parcel.source)) == Source.MOCK
+
+
+def test_api_run_does_not_overwrite_manual_but_fills_empty(db_session, api_conn):
+    manual = Parcel(pnu=f"{1:019d}", address="manual address", jimok=None, source=Source.MANUAL)
+    mb = Building(register_id="R1", name="manual name", main_use_name="단독주택", source=Source.IMPORT)
+    db_session.add_all([manual, mb])
+    db_session.flush()
+    log = _run(db_session, api_conn, FakeAdapter([pdto(1, source="API")], [bdto(1, [f"{1:019d}"], source="API")]))
+    db_session.refresh(manual)
+    db_session.refresh(mb)
+    assert manual.address == "manual address" and manual.source == Source.MANUAL
+    assert manual.jimok == "대"
+    assert mb.name == "manual name" and mb.source == Source.IMPORT
+    assert mb.etc_use_text == "다세대주택"
+    assert log.diff["conflicts"] >= 3
+    assert "conflict" in {s["change"] for s in log.diff["samples"]}
+
+
+def test_mock_run_never_overwrites_or_fills_non_mock_rows(db_session, conn):
+    manual = Parcel(pnu=f"{1:019d}", address="manual address", jimok=None, source=Source.MANUAL)
+    api = Parcel(pnu=f"{2:019d}", address="api address", source=Source.API)
+    db_session.add_all([manual, api])
+    db_session.flush()
+    log = _run(db_session, conn, FakeAdapter([pdto(1), pdto(2)]))
+    db_session.refresh(manual)
+    db_session.refresh(api)
+    assert manual.jimok is None and manual.address == "manual address"
+    assert manual.source == Source.MANUAL
+    assert api.address == "api address" and api.source == Source.API
+    assert log.diff["conflicts"] >= 2
+
+
+def test_api_run_may_replace_mock_rows(db_session, api_conn):
+    p = Parcel(pnu=f"{1:019d}", address="mock addr", source=Source.MOCK)
+    db_session.add(p)
+    db_session.flush()
+    _run(db_session, api_conn, FakeAdapter([pdto(1)]))
+    db_session.refresh(p)
+    assert p.address == "addr 1" and p.source == Source.API
 
 
 def test_failed_run_logs_sanitized_error_without_key(db_session, caplog, monkeypatch):
@@ -443,3 +492,67 @@ def test_safe_get_maps_transient_and_validates(monkeypatch):
             "https://apis.data.go.kr/x",
             transport=httpx.MockTransport(lambda r: httpx.Response(200)),
         )
+
+
+# ---- DNS pinning ---------------------------------------------------------------------
+def test_safe_get_pins_validated_ip(monkeypatch):
+    lookups = []
+
+    def resolver(host, port):
+        lookups.append(host)
+        return ["93.184.216.34"] if len(lookups) == 1 else ["10.0.0.1"]
+
+    monkeypatch.setattr(net, "_resolve", resolver)
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={})
+
+    safe_get("https://apis.data.go.kr/x", params={"a": "1"}, transport=httpx.MockTransport(handler))
+    assert len(lookups) == 1
+    req = seen[0]
+    assert req.url.host == "93.184.216.34" and req.url.path == "/x"
+    assert req.headers["host"] == "apis.data.go.kr"
+    assert req.extensions["sni_hostname"] == "apis.data.go.kr"
+
+
+def test_safe_get_rejects_mixed_public_and_private(monkeypatch):
+    monkeypatch.setattr(net, "_resolve", lambda h, p: ["93.184.216.34", "10.0.0.1"])
+    seen = []
+    with pytest.raises(net.UnsafeEndpointError):
+        safe_get(
+            "https://apis.data.go.kr/x",
+            transport=httpx.MockTransport(lambda r: seen.append(r) or httpx.Response(200)),
+        )
+    assert seen == []
+
+
+def test_safe_get_falls_back_to_next_validated_address(monkeypatch):
+    monkeypatch.setattr(net, "_resolve", lambda h, p: ["93.184.216.34", "93.184.216.35"])
+    hosts = []
+
+    def handler(request):
+        hosts.append(request.url.host)
+        if len(hosts) == 1:
+            raise httpx.ConnectError("down", request=request)
+        return httpx.Response(200)
+
+    safe_get("https://apis.data.go.kr/x", transport=httpx.MockTransport(handler))
+    assert hosts == ["93.184.216.34", "93.184.216.35"]
+
+
+def test_safe_get_rejects_non_443_port_and_ignores_proxy_env(monkeypatch):
+    monkeypatch.setattr(net, "_resolve", lambda h, p: ["93.184.216.34"])
+    with pytest.raises(net.UnsafeEndpointError):
+        safe_get("https://apis.data.go.kr:8443/x", transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    created = {}
+    real = httpx.Client
+
+    def spy(*a, **kw):
+        created.update(kw)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(httpx, "Client", spy)
+    safe_get("https://apis.data.go.kr/x", transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    assert created["trust_env"] is False and created["follow_redirects"] is False

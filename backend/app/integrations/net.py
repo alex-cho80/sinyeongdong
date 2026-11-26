@@ -44,7 +44,9 @@ def _parse(url: str):
         raise UnsafeEndpointError("missing_host")
     if parts.username is not None or parts.password is not None:
         raise UnsafeEndpointError("credentials_in_url")
-    return host.lower().rstrip("."), port or 443
+    if port not in (None, 443):
+        raise UnsafeEndpointError("port_not_allowed")
+    return host.lower().rstrip("."), 443
 
 
 def check_url_syntax(url: str) -> str:
@@ -68,12 +70,14 @@ def check_url_syntax(url: str) -> str:
     raise UnsafeEndpointError("obfuscated_ip_not_allowed")
 
 
-def validate_outbound_url(url: str) -> None:
+def resolve_validated(url: str) -> tuple[str, list[str]]:
+    """Resolve ONCE and validate every address. Returns (hostname, validated IPs in
+    resolver order); callers must connect only to these addresses (DNS pinning)."""
     host = check_url_syntax(url)
     _, port = _parse(url)
     try:
         ipaddress.ip_address(host)
-        return  # literal, already checked
+        return host, [host]  # literal, already checked
     except ValueError:
         pass
     try:
@@ -82,6 +86,7 @@ def validate_outbound_url(url: str) -> None:
         raise UnsafeEndpointError("unresolvable_host") from e
     if not addrs:
         raise UnsafeEndpointError("unresolvable_host")
+    out: list[str] = []
     for a in addrs:
         try:
             ip = ipaddress.ip_address(a.split("%")[0])
@@ -89,3 +94,9 @@ def validate_outbound_url(url: str) -> None:
             raise UnsafeEndpointError("unparseable_address") from e
         if _is_blocked(ip):
             raise UnsafeEndpointError("non_public_address")
+        out.append(str(ip))
+    return host, list(dict.fromkeys(out))
+
+
+def validate_outbound_url(url: str) -> None:
+    resolve_validated(url)

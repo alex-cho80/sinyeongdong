@@ -6,6 +6,8 @@ Design choices (see task report):
   ``diff.partial = True``.
 - Rows whose ``source`` is MANUAL/IMPORT are never overwritten by API/MOCK values: empty
   fields may be filled, differing values are recorded as conflicts and left alone.
+- The run's source is forced (MOCK for MOCK connections, API otherwise); DTO ``source`` is
+  ignored. A MOCK run never touches non-MOCK rows.
 - ``housing_type*`` and all ownership/owner rows are never touched.
 """
 
@@ -142,17 +144,24 @@ class _Stats:
         }
 
 
-def _merge(row, dto, fields: tuple[str, ...]) -> tuple[list[str], list[str], bool]:
-    """Apply DTO values to an existing row. Returns (changed, conflicts, protected)."""
-    src = Source(dto.source)
-    protected = row.source != src and row.source in _PROTECTED
+def _merge(
+    row, dto, fields: tuple[str, ...], src: Source
+) -> tuple[list[str], list[str], bool]:
+    """Apply DTO values to an existing row. Returns (changed, conflicts, protected).
+
+    ``src`` is the run's source (MOCK for MOCK connections, API otherwise), never the DTO's.
+    MANUAL/IMPORT rows are protected from API runs (empty fields may be filled); a MOCK run
+    protects every non-MOCK row completely (no fill, no source switch).
+    """
+    mock_run = src == Source.MOCK
+    protected = row.source != src and (mock_run or row.source in _PROTECTED)
     changed: list[str] = []
     conflicts: list[str] = []
     for f in fields:
         new, old = _norm(getattr(dto, f)), _norm(getattr(row, f))
         if new is None or new == old:
             continue  # an absent API value never erases stored data
-        if old is not None and protected:
+        if protected and (old is not None or mock_run):
             conflicts.append(f)
             continue
         setattr(row, f, new)
@@ -175,7 +184,7 @@ def _tally(st: _Stats, kind: str, key: str, changed: list[str], conflicts: list[
         bucket["unchanged"] += 1
 
 
-def _upsert_parcels(db: Session, items: list[ParcelDTO], st: _Stats) -> None:
+def _upsert_parcels(db: Session, items: list[ParcelDTO], st: _Stats, src: Source) -> None:
     for dto in items:
         if not (len(dto.pnu) == 19 and dto.pnu.isdigit()):
             st.invalid += 1
@@ -189,18 +198,20 @@ def _upsert_parcels(db: Session, items: list[ParcelDTO], st: _Stats) -> None:
             db.add(
                 Parcel(
                     pnu=dto.pnu, address=dto.address, jimok=dto.jimok,
-                    area_m2=_norm(dto.area_m2), source=Source(dto.source),
+                    area_m2=_norm(dto.area_m2), source=src,
                 )
             )
             st.by_kind["parcels"]["created"] += 1
             st.record("parcels", dto.pnu, "created")
         else:
-            changed, conflicts, _ = _merge(row, dto, PARCEL_FIELDS)
+            changed, conflicts, _ = _merge(row, dto, PARCEL_FIELDS, src)
             _tally(st, "parcels", dto.pnu, changed, conflicts)
     db.flush()
 
 
-def _upsert_buildings(db: Session, items: list[BuildingDTO], st: _Stats) -> None:
+def _upsert_buildings(
+    db: Session, items: list[BuildingDTO], st: _Stats, src: Source
+) -> None:
     for dto in items:
         if not dto.register_id or len(dto.register_id) > 64:
             st.invalid += 1
@@ -213,7 +224,7 @@ def _upsert_buildings(db: Session, items: list[BuildingDTO], st: _Stats) -> None
         protected = False
         if row is None:
             row = Building(
-                register_id=dto.register_id, source=Source(dto.source),
+                register_id=dto.register_id, source=src,
                 **{f: _norm(getattr(dto, f)) for f in BUILDING_FIELDS},
             )
             db.add(row)
@@ -221,7 +232,7 @@ def _upsert_buildings(db: Session, items: list[BuildingDTO], st: _Stats) -> None
             st.by_kind["buildings"]["created"] += 1
             st.record("buildings", dto.register_id, "created")
         else:
-            changed, conflicts, protected = _merge(row, dto, BUILDING_FIELDS)
+            changed, conflicts, protected = _merge(row, dto, BUILDING_FIELDS, src)
             _tally(st, "buildings", dto.register_id, changed, conflicts)
         if protected:
             continue  # do not alter the parcel links of a manually curated building
@@ -278,6 +289,7 @@ def run_sync(
             api_key=key,
             params={"timeout_s": timeout_s, "dataset_ref": conn.dataset_ref},
         )
+        run_source = Source.MOCK if conn.service_kind == ServiceKind.MOCK else Source.API
         deadline = now() + max_runtime_s
 
         def fetch(fn, page: int) -> Page:
@@ -301,7 +313,7 @@ def run_sync(
             while page is not None:
                 result = fetch(fn, page)
                 st.fetched += len(result.items)
-                upsert(db, result.items, st)
+                upsert(db, result.items, st, run_source)
                 db.commit()  # keep every completed page
                 page = result.next_page
     except Exception as e:  # noqa: BLE001 - every failure must be logged, never raised
@@ -311,7 +323,7 @@ def run_sync(
 
     ok = error is None
     recalc_failed = False
-    if ok:
+    if ok or st.changed_rows() > 0:  # committed rows change the unverified count
         try:
             consent_service.recalculate(db)
             db.commit()

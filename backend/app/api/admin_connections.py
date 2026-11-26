@@ -177,22 +177,26 @@ def update_connection(
 ):
     conn = _get(db, connection_id)
     changes = body.model_dump(exclude_unset=True, exclude={"api_key"})
+    if changes.get("service_kind", ...) is None or changes.get("service_name", ...) is None:
+        raise _err(422, "invalid_field")
     kind = changes.get("service_kind") or conn.service_kind
-    endpoint = changes.get("endpoint", conn.endpoint)
     if "endpoint" in changes or "service_kind" in changes:
-        endpoint = _check_endpoint(kind, endpoint)
-        changes["endpoint"] = endpoint
+        changes["endpoint"] = _check_endpoint(kind, changes.get("endpoint", conn.endpoint))
     key_changed = body.api_key is not None
-    if kind != ServiceKind.MOCK and not key_changed and not conn.key_encrypted:
+    # A stored key must never follow a change of destination: re-enter it.
+    destination_changed = any(
+        k in changes and changes[k] != getattr(conn, k)
+        for k in ("endpoint", "provider", "service_kind")
+    )
+    if kind != ServiceKind.MOCK and not key_changed and (
+        destination_changed or not conn.key_encrypted
+    ):
         raise _err(422, "api_key_required")
     for k, v in changes.items():
-        if k == "service_name" and v is None:
-            continue
         setattr(conn, k, v)
     if key_changed:
         conn.key_encrypted = encrypt(body.api_key.get_secret_value())
-    security_relevant = key_changed or "endpoint" in changes or "service_kind" in changes
-    if security_relevant:
+    if key_changed or destination_changed:
         conn.status = "UNTESTED"
         conn.last_test_at = conn.last_test_ok = conn.last_test_message = None
     db.flush()
