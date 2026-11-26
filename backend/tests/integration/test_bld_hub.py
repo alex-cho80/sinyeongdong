@@ -271,6 +271,39 @@ def test_safe_get_exposes_status_and_capped_body_on_4xx():
     assert ei.value.body == "slow down"
 
 
+def test_safe_get_refuses_an_oversized_success_body_while_reading():
+    """E: a 2xx body beyond MAX_BODY_BYTES is refused (never silently truncated), read in chunks."""
+    from app.integrations.base import AdapterError
+    from app.integrations.http import MAX_BODY_BYTES, safe_get
+
+    srv = FakeServer()
+    srv.route("/big", httpx.Response(200, content=b"x" * (MAX_BODY_BYTES + 1)))
+    with pytest.raises(AdapterError) as ei:
+        safe_get("https://bld.example/big", transport=srv.transport)
+    assert str(ei.value) == "response_too_large"
+    srv.route("/ok", httpx.Response(200, json={"a": 1}))
+    r = safe_get("https://bld.example/ok", transport=srv.transport)
+    assert r.status_code == 200 and r.json() == {"a": 1}
+
+
+def test_safe_get_caps_after_content_decoding():
+    """A small gzip body that expands past the cap is refused as well (no zip-bomb bypass)."""
+    import gzip
+
+    from app.integrations.base import AdapterError
+    from app.integrations.http import MAX_BODY_BYTES, safe_get
+
+    bomb = gzip.compress(b"\x00" * (MAX_BODY_BYTES + 10))
+    assert len(bomb) < 100_000
+    srv = FakeServer()
+    srv.route("/gz", httpx.Response(200, content=bomb, headers={"content-encoding": "gzip"}))
+    with pytest.raises(AdapterError):
+        safe_get("https://bld.example/gz", transport=srv.transport)
+    small = gzip.compress(b'{"ok": true}')
+    srv.route("/gz2", httpx.Response(200, content=small, headers={"content-encoding": "gzip"}))
+    assert safe_get("https://bld.example/gz2", transport=srv.transport).json() == {"ok": True}
+
+
 # ---- pagination safety ---------------------------------------------------------------------
 def test_pagination_does_not_trust_num_of_rows():
     """Provider caps pages at 10 although numOfRows=100 was requested; totalCount=25."""

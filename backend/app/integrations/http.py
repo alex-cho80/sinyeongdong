@@ -13,6 +13,11 @@ from app.integrations.base import (
 )
 
 MAX_ERROR_BODY = 2048  # chars of a 4xx/5xx body exposed to adapters (never in messages)
+# Successful bodies are read in chunks and refused beyond this size (after content decoding,
+# so a small gzip bomb cannot expand past it either): memory stays bounded per call.
+MAX_BODY_BYTES = 20 * 1024 * 1024
+_ERROR_READ_BYTES = MAX_ERROR_BODY * 4  # utf-8: enough bytes for MAX_ERROR_BODY characters
+_DROP_HEADERS = ("content-encoding", "content-length", "transfer-encoding")
 
 
 def safe_get(
@@ -42,7 +47,11 @@ def safe_get(
                     "GET", base.copy_with(host=ip), params=params, headers=merged,
                     extensions={"sni_hostname": host},  # SNI + cert check use the hostname
                 )
-                resp = client.send(req)
+                raw = client.send(req, stream=True)
+                try:
+                    resp = _buffered(raw, req)
+                finally:
+                    raw.close()
                 break
             except (httpx.ConnectError, httpx.ConnectTimeout) as e:
                 last = e  # try the next validated address
@@ -61,8 +70,26 @@ def safe_get(
     return resp
 
 
+def _buffered(raw: httpx.Response, req: httpx.Request) -> httpx.Response:
+    """Read a streamed response with a byte cap and return it as a regular (read) Response.
+
+    2xx: refused beyond MAX_BODY_BYTES (AdapterError, never silently truncated);
+    errors / redirects: only the first bytes are kept (the body is diagnostics only)."""
+    limit = MAX_BODY_BYTES if raw.status_code < 300 else _ERROR_READ_BYTES
+    buf = bytearray()
+    for chunk in raw.iter_bytes():  # decoded (gzip/deflate) bytes
+        buf += chunk
+        if len(buf) > limit:
+            if raw.status_code < 300:
+                raise AdapterError("response_too_large")
+            del buf[limit:]
+            break
+    headers = [(k, v) for k, v in raw.headers.multi_items() if k.lower() not in _DROP_HEADERS]
+    return httpx.Response(raw.status_code, headers=headers, content=bytes(buf), request=req)
+
+
 def _capped_body(resp: httpx.Response) -> str:
-    """At most MAX_ERROR_BODY characters of an (already fully received) error body."""
+    """At most MAX_ERROR_BODY characters of an error body (already capped while reading)."""
     try:
         return resp.text[:MAX_ERROR_BODY]
     except Exception:  # noqa: BLE001 - undecodable body

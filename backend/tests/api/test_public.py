@@ -125,6 +125,20 @@ def test_zero_cell_with_suppression_still_hides_second(pc, db_session):
     assert d["voter_units"] is None
 
 
+def test_only_positive_cell_is_small_everything_derivable_is_withheld(pc, db_session):
+    """The ONLY positive cell is below the threshold (no second cell can be hidden): the
+    total, every rate, the trend and the additional-needed figure are withheld, so the
+    small count cannot be read back from them; zero cells stay real zeros."""
+    snap(db_session, agree=3, disagree=0, pending=0, unknown=0, intent_rate=1.0,
+         official_rate=1.0, official_agree=3, provisional=False, additional_needed=0)
+    d = get(pc)
+    assert d["counts"]["agree"] == {"suppressed": True, "lt": 5}
+    assert (d["counts"]["disagree"], d["counts"]["pending"], d["counts"]["unknown"]) == (0, 0, 0)
+    assert d["voter_units"] is None
+    assert d["intent_rate"] is None and d["official_rate"] is None
+    assert d["additional_needed"] is None and d["trend"] == []
+
+
 def test_zero_denominator_shows_unavailable_not_zero(pc, db_session):
     snap(db_session, denominator=0, intent_rate=None)
     d = get(pc)

@@ -459,6 +459,7 @@ def test_missing_connection_skips_step_without_exception(db_session, actor):
     rep = _sync(db_session, d, actor, srv)
     assert sorted(rep.missing_connection) == ["ADDRESS", "BUILDING_REGISTER", "LAND_REGISTER"]
     assert srv.requests == []
+    assert rep.status == "partial"  # T9B: nothing could be queried -> never "ok"
     # a disabled or key-less connection counts as missing too
     conns = _conns(db_session, [ServiceKind.LAND_REGISTER, ServiceKind.BUILDING_REGISTER])
     conns[ServiceKind.LAND_REGISTER].enabled = False

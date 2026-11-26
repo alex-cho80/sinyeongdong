@@ -475,8 +475,9 @@ CHECKS: dict[str, Check] = {c.key: c for c in (
           "편입 필지 목록 밖의 토지·건축물·전유부에 대한 소유 정보입니다. 동의 대상 산정에서 "
           "제외됩니다(OUTSIDE_DISTRICT).",
           _q_outside, _r_outside),
-    Check("official_parcels_not_fetched", "공공데이터 미조회 편입 필지", "warning",
-          "편입 필지 목록에 있으나 공공데이터(토지대장)로 조회된 지목·면적이 없습니다.",
+    Check("official_parcels_not_fetched", "공공데이터 미조회 편입 필지(추정)", "warning",
+          "(추정) 편입 필지 목록에 있으나 공공데이터(토지대장)로 조회된 지목·면적이 없는 것으로 보입니다. "
+          "직접 입력·가져오기 자료는 출처만으로 판단하므로 실제로는 조회된 필지일 수 있습니다.",
           lambda db: _parcels(_in_official_list(), _not_fetched) if _has_official_list(db) else None,
           _parcel_rows),
     Check("import_batches_preview_pending", "승인 대기 중인 가져오기", "info",

@@ -341,7 +341,10 @@ def sync_district(
     rep.diff = st.diff(partial=False)
     rep.diff.pop("samples", None)
     rep.diff["truncated"] = bool(rep.truncated)
-    if rep.status == "ok" and (rep.errors or rep.truncated or any(
+    # Nothing (or no register) could be queried: the run did not do its job, never "ok". A missing
+    # ADDRESS connection alone is fine (the address step only fills addresses that are absent).
+    registers_missing = {"BUILDING_REGISTER", "LAND_REGISTER"} & set(rep.missing_connection)
+    if rep.status == "ok" and (rep.errors or rep.truncated or not conns or registers_missing or any(
         u["reason"] in ("lookup_failed", "connection_disabled") for u in rep.unmatched
     )):
         rep.status = "partial"
