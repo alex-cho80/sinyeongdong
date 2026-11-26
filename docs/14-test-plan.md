@@ -1,0 +1,38 @@
+# 14. 테스트 계획
+
+설계서 §10: Pytest(엔진 단위), Vitest, Playwright(E2E), 보안 테스트. 테스트하지 않은 기능은 완료로 표시하지 않는다. 결과는 `docs/17`, 요구사항별 추적은 `docs/18`.
+
+## 1. 계층
+
+| 계층 | 위치 | 실행 | 데이터 |
+|---|---|---|---|
+| 엔진 단위(TDD) | `backend/tests/engine/` | pytest, `@pytest.mark.provisional_policy` | 순수 입력 |
+| 도메인 | `backend/tests/domain/` | pytest | 건축물대장 용도 텍스트 |
+| API | `backend/tests/api/` | pytest + TestClient, 실제 PostgreSQL/PostGIS(`consent_test` DB) | 합성 |
+| 통합 | `backend/tests/integration/` | 마이그레이션 왕복, 어댑터(httpx MockTransport + 합성 fixture), GIS, 원자성·동시성 | 합성 |
+| 보안 | `backend/tests/security/` | 라우트×역할 전수, CSRF, 세션, PII/Secret 스캔, 업로드·주입, 프록시·한도 | 합성 |
+| 프론트 단위 | `frontend/tests/*.test.ts(x)` 24파일 | Vitest + jsdom, `tsc --noEmit` | 모의 응답 |
+| E2E | `frontend/e2e/*.spec.ts` 9파일 | Playwright(공식 이미지 v1.65.1), 별도 DB `${POSTGRES_DB}_e2e` | 스펙별 시드/정리 |
+| 빌드·배포 점검 | `scripts/security-checks.sh build` | 운영 `next build` 번들 스캔 + `next start` 블랙박스 | sentinel 값 |
+
+## 2. 명령
+
+```bash
+make security                         # 릴리스 게이트 = scripts/security-checks.sh all (backend + frontend + build)
+docker compose run --rm backend pytest -q              # 일반 실행: 저장소 전체 스캔 10개는 SKIP(끝에 경고)
+docker compose run --rm --no-deps frontend npm test    # Vitest
+docker compose --profile e2e run --rm --build e2e      # E2E
+```
+
+일반 `pytest`는 저장소를 마운트하지 않아 저장소 스캔 테스트(Secret·.env·compose·프론트 소스 등)를 **건너뛰며, 이것은 통과가 아니다**. 릴리스 판단에는 `scripts/security-checks.sh all`(저장소 마운트 + `REQUIRE_REPO_SCAN=1`)만 쓴다. 이 스크립트와 E2E는 자체 compose 프로젝트(`SEC_PROJECT`, `-p`)와 별도 서브넷(`APP_SUBNET`/`FRONTEND_IP`/`FRONTEND_E2E_IP`)으로 돌려 개발 스택을 건드리지 않는다.
+
+## 3. 원칙
+
+- 실제 공공 API를 호출하지 않는다. 어댑터 fixture는 공식 문서 형태를 본뜬 합성 응답이다(실데이터 미검증).
+- RED 우선: 수정·기능은 실패하는 테스트로 시작했고, 핵심 테스트는 변이(코드를 일부러 되돌림)로 실패를 확인했다(`docs/19` §3, Final fix wave 보고서).
+- E2E의 MOCK 시드 시나리오(`public.spec.ts` "MOCK-seeded database")는 기본 실행에서 설계상 SKIP(수동 시드 필요).
+- 지도 E2E는 컨테이너의 소프트웨어 WebGL(SwiftShader)로 실제 렌더링 픽셀을 검사한다. 실제 GPU는 검증하지 않았다.
+
+## 4. 검증하지 않은 것
+
+실제 공공 API 키·응답, HTTPS/TLS 프록시 뒤 배포, 실제 GPU, 운영 DB로의 백업 복구, 다중 워커, 실제 사용자 규모 부하, 자동 접근성 검사(axe), 실제 Safari/모바일 기기.
