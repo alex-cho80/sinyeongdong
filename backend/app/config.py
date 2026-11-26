@@ -27,6 +27,18 @@ class Settings(BaseSettings):
             ]
             if missing:
                 raise ValueError(f"missing required settings: {', '.join(missing)}")
+            # .env.example ships "change-me..." placeholders: never run with them.
+            placeholders = [
+                n
+                for n in ("app_secret_key", "connection_enc_key")
+                if str(getattr(self, n)).lower().startswith("change-me")
+            ]
+            if placeholders:
+                raise ValueError(
+                    f"placeholder value left in settings: {', '.join(placeholders)}"
+                )
+            if self.app_env not in ("dev", "test") and len(self.app_secret_key or "") < 32:
+                raise ValueError("app_secret_key must be at least 32 characters")
         return self
 
 
