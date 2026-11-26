@@ -10,7 +10,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, false, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -211,7 +211,7 @@ def audit_logs(
         stmt = stmt.where(AuditLog.target.like(f"{escape_like(target)}%", escape="\\"))
     if actor:
         uid = user_id_by_email(db, actor)
-        stmt = stmt.where(AuditLog.actor_id == uid) if uid else stmt.where(func.false())
+        stmt = stmt.where(AuditLog.actor_id == uid) if uid else stmt.where(false())
     for c in date_range(AuditLog.at, date_from, date_to):
         stmt = stmt.where(c)
     rows, total = paginate(

@@ -25,6 +25,7 @@ from app.api import (
 from app.config import get_settings
 from app.db import get_session
 from app.errors import register_error_handlers
+from app.security.headers import SecurityHeaders
 from app.services.gis_service import MAX_BODY_BYTES
 from app.services.import_service import MAX_BYTES
 from app.upload_guard import UploadSizeLimit
@@ -54,6 +55,7 @@ for _gis_path in ("/api/admin/gis/boundary", "/api/admin/gis/parcels-geojson"):
     app.add_middleware(
         UploadSizeLimit, path=_gis_path, max_body=MAX_BODY_BYTES + 64 * 1024,
         message="request body too large (max 10 MB)")
+app.add_middleware(SecurityHeaders)  # added last = outermost: covers 413s and errors too
 app.include_router(auth.router)
 app.include_router(super_users.router)
 app.include_router(admin_assets.router)
