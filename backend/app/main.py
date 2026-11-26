@@ -1,10 +1,20 @@
+from contextlib import asynccontextmanager
+
 from fastapi import Depends, FastAPI
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db import get_session
 
-app = FastAPI(title="Consent Management")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    get_settings()  # fail fast if required secrets are missing outside APP_ENV=test
+    yield
+
+
+app = FastAPI(title="Consent Management", lifespan=lifespan)
 
 
 @app.get("/api/health")
