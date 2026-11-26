@@ -84,6 +84,36 @@ def test_every_admin_route_rejects_anonymous(sclient):
     assert checked >= 2
 
 
+def _walk(routes, prefix="", visible=True):
+    for r in routes:
+        inner = getattr(r, "original_router", None)
+        if inner is not None:
+            ctx = r.include_context
+            yield from _walk(
+                inner.routes,
+                prefix + (ctx.prefix or ""),
+                visible and ctx.include_in_schema,
+            )
+        elif hasattr(r, "routes") and getattr(r, "path", None) is not None:  # Mount
+            yield from _walk(r.routes, prefix + r.path, visible)
+        elif hasattr(r, "path"):
+            yield prefix + r.path, visible and getattr(r, "include_in_schema", True), r
+
+
+def test_no_hidden_admin_or_super_routes():
+    from app.main import app
+
+    found = [
+        (path, vis) for path, vis, _ in _walk(app.routes)
+        if path.startswith("/api/admin") or path.startswith("/api/super")
+    ]
+    assert len(found) >= 2
+    assert all(vis for _, vis in found), found
+    # walker and OpenAPI must agree on the protected path set
+    openapi = {p for p in app.openapi()["paths"] if p.startswith(("/api/admin", "/api/super"))}
+    assert {p for p, _ in found} == openapi
+
+
 def test_admin_cannot_call_super_routes(sclient, make_user, full_login):
     u = make_user("g@example.com", role="ADMIN")
     csrf = full_login(u)
@@ -212,3 +242,92 @@ def test_enrollment_flow(sclient, make_user, db_session):
 def test_mfa_secret_encrypted_at_rest(make_user):
     u = make_user("t@example.com")
     assert u.totp not in u.mfa_secret_encrypted
+
+
+def test_me_requires_full_session_and_returns_csrf(sclient, make_user, full_login):
+    u = make_user("me@example.com", role="READ_ONLY")
+    assert sclient.get("/api/auth/me").status_code == 401
+    r = _login(sclient, u.email)
+    assert sclient.get("/api/auth/me").status_code == 401  # pending
+    csrf = full_login(u)
+    me = sclient.get("/api/auth/me")
+    assert me.status_code == 200
+    assert me.json() == {"email": u.email, "role": "READ_ONLY", "csrf_token": csrf}
+
+
+def test_session_rotated_at_mfa_completion(sclient, make_user, db_session):
+    u = make_user("rot@example.com")
+    r = _login(sclient, u.email)
+    pending = sclient.cookies.get("sid")
+    csrf = r.json()["csrf_token"]
+    sclient.post("/api/auth/mfa/verify", json={"code": pyotp.TOTP(u.totp).now()}, headers={H: csrf})
+    full = sclient.cookies.get("sid")
+    assert full != pending
+    assert db_session.scalar(select(DbSession).where(DbSession.token_hash == hash_token(pending))) is None
+    # the old pending token (and its csrf) is dead
+    sclient.cookies.set("sid", pending)
+    assert sclient.get("/api/auth/me").status_code == 401
+
+
+NEW_PW = "another-long-password-9"
+
+
+def test_change_password_success_revokes_other_sessions(sclient, make_user, full_login, db_session):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from app.security.passwords import verify_password
+
+    u = make_user("cp@example.com")
+    csrf = full_login(u)
+    mine = sclient.cookies.get("sid")
+    other = create_session(db_session, u, mfa_verified=True)
+    other_client = TestClient(app, base_url="https://testserver")
+    other_client.cookies.set("sid", other)
+    assert other_client.get("/api/admin/assets/parcels").status_code == 200
+    r = sclient.post(
+        "/api/auth/change-password",
+        json={"current_password": "correct-horse-battery", "new_password": NEW_PW},
+        headers={H: csrf},
+    )
+    assert r.status_code == 200
+    db_session.refresh(u)
+    assert verify_password(NEW_PW, u.password_hash)
+    assert other_client.get("/api/admin/assets/parcels").status_code == 401  # old token
+    assert sclient.cookies.get("sid") == mine
+    assert sclient.get("/api/admin/assets/parcels").status_code == 200  # current kept
+    acts = [a for a in db_session.scalars(select(AuditLog)) if a.action == "password.change"]
+    assert len(acts) == 1
+    blob = str(acts[0].detail) + str(acts[0].target)
+    assert NEW_PW not in blob and "correct-horse" not in blob and "argon2" not in blob
+
+
+def test_change_password_wrong_current_generic_and_rate_limited(sclient, make_user, full_login):
+    u = make_user("cp2@example.com")
+    csrf = full_login(u)
+    body = {"current_password": "wrong-password-123", "new_password": NEW_PW}
+    for _ in range(5):
+        r = sclient.post("/api/auth/change-password", json=body, headers={H: csrf})
+        assert r.status_code == 401 and r.json() == {"detail": "invalid credentials"}
+    assert sclient.post("/api/auth/change-password", json=body, headers={H: csrf}).status_code == 429
+
+
+def test_change_password_policy_and_csrf(sclient, make_user, full_login):
+    u = make_user("cp3@example.com")
+    csrf = full_login(u)
+    url = "/api/auth/change-password"
+    cur = "correct-horse-battery"
+    assert sclient.post(url, json={"current_password": cur, "new_password": "short"}, headers={H: csrf}).status_code == 422
+    assert sclient.post(url, json={"current_password": cur, "new_password": cur}, headers={H: csrf}).status_code == 422
+    assert sclient.post(url, json={"current_password": cur, "new_password": NEW_PW}).status_code == 403
+
+
+def test_change_password_requires_full_session(sclient, make_user):
+    u = make_user("cp4@example.com")
+    csrf = _login(sclient, u.email).json()["csrf_token"]
+    r = sclient.post(
+        "/api/auth/change-password",
+        json={"current_password": "correct-horse-battery", "new_password": NEW_PW},
+        headers={H: csrf},
+    )
+    assert r.status_code == 401

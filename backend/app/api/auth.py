@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -10,7 +10,7 @@ from app.models import User
 from app.security import ratelimit
 from app.security.crypto import decrypt_mfa_secret, encrypt_mfa_secret
 from app.security.mfa import new_totp_secret, provisioning_uri, verify_totp
-from app.security.passwords import verify_dummy, verify_password
+from app.security.passwords import hash_password, verify_dummy, verify_password
 from app.security.sessions import (
     AuthContext,
     any_session,
@@ -36,6 +36,17 @@ class VerifyBody(BaseModel):
     code: str = Field(min_length=1, max_length=16)
 
 
+class ChangePasswordBody(BaseModel):
+    current_password: str = Field(min_length=1, max_length=1024)
+    new_password: str = Field(min_length=12, max_length=128)
+
+    @model_validator(mode="after")
+    def _differs(self) -> "ChangePasswordBody":
+        if self.new_password == self.current_password:
+            raise ValueError("new password must differ from the current one")
+        return self
+
+
 def _limit_key(email: str, request: Request) -> str:
     ip = request.client.host if request.client else "unknown"
     return f"login:{email}|{ip}"
@@ -53,9 +64,16 @@ def _too_many() -> HTTPException:
     )
 
 
-def _fail(db: Session, key: str, user: User | None, email: str, stage: str) -> HTTPException:
+def _fail(
+    db: Session,
+    key: str,
+    user: User | None,
+    email: str,
+    stage: str,
+    action: str = "login.failure",
+) -> HTTPException:
     ratelimit.login_limiter.hit(key, ratelimit.LOGIN_LIMIT, ratelimit.LOGIN_WINDOW_S)
-    write_audit(db, user.id if user else None, "login.failure", email, {"stage": stage})
+    write_audit(db, user.id if user else None, action, email, {"stage": stage})
     db.commit()
     return HTTPException(status_code=401, detail=INVALID)
 
@@ -149,6 +167,30 @@ def logout(
     write_audit(db, ctx.user.id, "logout", ctx.user.email, {})
     db.commit()
     clear_session_cookie(response)
+    return {"ok": True}
+
+
+@router.post("/change-password")
+def change_password(
+    body: ChangePasswordBody,
+    request: Request,
+    ctx: AuthContext = Depends(full_session),
+    db: Session = Depends(get_session),
+) -> dict:
+    user = ctx.user
+    key = _limit_key(user.email, request)
+    if _locked_out(key):
+        raise _too_many()
+    if not verify_password(body.current_password, user.password_hash):
+        raise _fail(db, key, user, user.email, "password_change", "password.change_failure")
+    user.password_hash = hash_password(body.new_password)
+    db.execute(
+        delete(DbSession).where(
+            DbSession.user_id == user.id, DbSession.id != ctx.session.id
+        )
+    )
+    write_audit(db, user.id, "password.change", user.email, {"other_sessions_revoked": True})
+    db.commit()
     return {"ok": True}
 
 
