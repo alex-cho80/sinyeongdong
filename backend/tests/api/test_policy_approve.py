@@ -45,7 +45,7 @@ def test_approve_draft_in_place(sclient, as_role, db_session):
     assert r.status_code == 200, r.text
     p = r.json()
     assert p["approved"] is True and p["approved_by_email"] == "super_admin@example.com"
-    assert p["target_ratio"] == "0.500000" and p["target_op"] == "GT"
+    assert p["target_ratio"] == "1/2" and p["target_op"] == "GT"  # I2: exact fraction text
     active = sclient.get(POL).json()["active"]
     assert active["version"] == v and active["provisional"] is False
     assert sclient.post(f"{POL}/{v}/approve", headers={H: csrf}).status_code == 409

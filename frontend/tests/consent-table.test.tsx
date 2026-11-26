@@ -30,7 +30,7 @@ function row(over: Row): Row {
     agreed_on: null,
     method: null,
     note: null,
-    joint_agree_ratio: null,
+    joint_agree_count: null, joint_total_count: null,
     updated_by: null,
     updated_at: null,
     version: 3,
@@ -627,5 +627,26 @@ describe("privacy", () => {
     await intentBox("소유자 A");
     expect(document.body.textContent).not.toMatch(/연락처|전화번호|010-/);
     expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe("co-owner consent counts (I2: exact, never a decimal)", () => {
+  const J = () => row({ voter_id: "v-j", owner_display_name: "공유자 갑 외 2", unit_reasons: ["CO_OWNERSHIP_MERGED"], version: 2 });
+
+  it("only multi-owner units get the editable '동의 인원/전체 인원' cell; a valid entry PUTs integer counts", async () => {
+    const { putCalls } = setup({ rows: () => [A(), J()], put: (_id, body) => okRow(J(), body, 3) });
+    const { user } = await renderView();
+    expect(screen.queryByRole("button", { name: "소유자 A 공유자 동의 (동의 인원/전체 인원) 편집" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "공유자 갑 외 2 공유자 동의 (동의 인원/전체 인원) 편집" }));
+    const input = await screen.findByRole("textbox", { name: "공유자 갑 외 2 공유자 동의 (동의 인원/전체 인원)" });
+    await user.type(input, "4/3{Enter}");
+    expect(toastMock.error).toHaveBeenCalled();
+    expect(putCalls()).toHaveLength(0);
+    await user.click(await screen.findByRole("button", { name: "공유자 갑 외 2 공유자 동의 (동의 인원/전체 인원) 편집" }));
+    const again = await screen.findByRole("textbox", { name: "공유자 갑 외 2 공유자 동의 (동의 인원/전체 인원)" });
+    await user.clear(again);
+    await user.type(again, "2/3{Enter}");
+    await waitFor(() => expect(putCalls()).toHaveLength(1));
+    expect(putCalls()[0]!.body).toEqual({ joint_agree_count: 2, joint_total_count: 3, version: 2 });
   });
 });

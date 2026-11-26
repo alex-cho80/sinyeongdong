@@ -1,3 +1,5 @@
+# FROZEN (2026-11-27): applied to deployed databases. Never edit this file; schema changes go
+# into a NEW revision (0003+). tests/integration/test_migration.py pins its SHA-256.
 """initial
 
 Revision ID: 0001

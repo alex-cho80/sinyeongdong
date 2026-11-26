@@ -89,9 +89,12 @@ def _vid(db, owner) -> str:
 
 
 def _approve_policy(db, version=1, target="0.75"):
+    from fractions import Fraction
+
+    t = Fraction(Decimal(target))
     db.add(ConsentPolicy(
-        version=version, approved=True, target_ratio=Decimal(target), target_op="GTE",
-        joint_rep_threshold=Decimal("0.75"), area_requirement_applies=False,
+        version=version, approved=True, target_num=t.numerator, target_den=t.denominator,
+        target_op="GTE", joint_num=3, joint_den=4, area_requirement_applies=False,
         law_refs=["도시정비법 시행령 제33조"],
     ))
     db.flush()
@@ -541,10 +544,11 @@ def test_data_entry_joint_ratio_edit_resets_verification(sclient, login_as, worl
     rebuild_voter_units(db)
     recalculate(db)
     vid = _vid(db, c)
-    r = _verified_agree(sclient, login_as("ADMIN"), vid, joint_agree_ratio="0.5")
-    assert r.json()["summary"]["official_agree"] == 0  # below 3/4
+    r = _verified_agree(sclient, login_as("ADMIN"), vid,
+                        joint_agree_count=1, joint_total_count=2)
+    assert r.json()["summary"]["official_agree"] == 0  # 1/2 below 3/4
     csrf = login_as("DATA_ENTRY")
-    r = _put(sclient, csrf, vid, joint_agree_ratio="0.8", version=2)
+    r = _put(sclient, csrf, vid, joint_agree_count=4, joint_total_count=5, version=2)
     assert r.status_code == 200, r.text
     assert r.json()["row"]["document_verified"] is False
     assert r.json()["summary"]["official_agree"] == 0

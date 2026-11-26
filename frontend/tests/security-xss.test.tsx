@@ -50,7 +50,7 @@ const consentRow = {
   voter_id: "v-x", jibun: X.script, building_name: X.img, housing_type: "MULTI_UNIT", dong: X.svg, ho: X.attr,
   owner_display_name: X.img, excluded: false, unit_reasons: [], active: true, intent: "UNKNOWN",
   document_submitted: false, document_verified: false, confirmed_on: null, agreed_on: null, method: X.iframe,
-  note: X.script, joint_agree_ratio: null, updated_by: X.svg, updated_at: null, version: 1,
+  note: X.script, joint_agree_count: null, joint_total_count: null, updated_by: X.svg, updated_at: null, version: 1,
 };
 
 describe("stored XSS payloads render as text, never as markup", () => {

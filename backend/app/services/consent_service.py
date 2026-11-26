@@ -70,7 +70,7 @@ class ConsentInvalid(Exception):
 
 
 # Fields whose change voids an existing document verification.
-_VERIFICATION_INPUTS = ("intent", "joint_agree_ratio", "document_submitted")
+_VERIFICATION_INPUTS = ("intent", "joint_agree_count", "joint_total_count", "document_submitted")
 
 
 class ConsentConflict(Exception):
@@ -113,9 +113,9 @@ def current_policy(db: Session) -> Policy:
     return Policy(
         version=row.version,
         approved=True,
-        target_ratio=None if row.target_ratio is None else Fraction(row.target_ratio),
+        target_ratio=row.target_fraction,
         target_op=row.target_op,  # type: ignore[arg-type]
-        joint_rep_threshold=Fraction(row.joint_rep_threshold),
+        joint_rep_threshold=row.joint_fraction,
         area_requirement_applies=row.area_requirement_applies,
     )
 
@@ -151,9 +151,8 @@ def record_state(rec: ConsentRecord) -> dict:
         "method": rec.method,
         "note": rec.note,
         "agreed_on": rec.agreed_on.isoformat() if rec.agreed_on else None,
-        "joint_agree_ratio": (
-            None if rec.joint_agree_ratio is None else str(rec.joint_agree_ratio)
-        ),
+        "joint_agree_count": rec.joint_agree_count,
+        "joint_total_count": rec.joint_total_count,
         "version": rec.version,
     }
 
@@ -268,9 +267,7 @@ def consent_input(rec: ConsentRecord) -> ConsentInput:
         agreed_on=rec.agreed_on,
         # The withdrawal rule was removed from scope; the column is unused.
         withdrawn=False,
-        joint_agree_ratio=(
-            None if rec.joint_agree_ratio is None else Fraction(rec.joint_agree_ratio)
-        ),
+        joint_agree_ratio=rec.joint_fraction,  # exact Fraction(count, total) or None
     )
 
 

@@ -12,7 +12,7 @@ test.describe.configure({ mode: "serial" });
 useSeededDatabase(test);
 const contextFor = sessions();
 
-const TEST_RATIO = "0.5";
+const TEST_RATIO = ["1", "2"] as const; // numerator / denominator typed by the test (I2: exact fractions)
 const PARCEL_PNU = "9999900000000000001";
 
 type Pub = { official_status: string; target_ratio: number | null; additional_needed: number | null };
@@ -71,13 +71,17 @@ test("policy: typed draft, explicit approval, public summary stays 잠정 until 
 
   await page.getByRole("button", { name: "새 정책 버전 작성" }).click();
   const form = page.getByRole("form", { name: "새 정책 버전" });
-  await expect(form.getByLabel("목표 동의율")).toHaveValue("");
+  for (const l of ["목표 동의율 분자", "목표 동의율 분모", "공동소유 대표 동의 기준 분자", "공동소유 대표 동의 기준 분모"]) {
+    await expect(form.getByLabel(l, { exact: true })).toHaveValue("");
+  }
   await expect(form.getByRole("radio", { name: "이상" })).not.toBeChecked();
   await expect(form.getByRole("radio", { name: "초과" })).not.toBeChecked();
-  await expect(form.getByLabel("공동소유 대표 동의 기준")).toHaveValue("");
-  await form.getByLabel("목표 동의율").fill(TEST_RATIO);
+  await form.getByLabel("목표 동의율 분자", { exact: true }).fill(TEST_RATIO[0]);
+  await form.getByLabel("목표 동의율 분모", { exact: true }).fill(TEST_RATIO[1]);
+  await expect(form.getByText("= 50.00%")).toBeVisible();
   await form.getByRole("radio", { name: "초과" }).check(); // chosen explicitly by the test
-  await form.getByLabel("공동소유 대표 동의 기준").fill("0.75");
+  await form.getByLabel("공동소유 대표 동의 기준 분자", { exact: true }).fill("3");
+  await form.getByLabel("공동소유 대표 동의 기준 분모", { exact: true }).fill("4");
   await form.getByLabel("법령명 1").fill("e2e 시험용 근거");
   await form.getByLabel("출처 URL 1").fill("https://example.org/e2e");
   await form.getByRole("button", { name: "초안으로 저장" }).click();
@@ -105,8 +109,26 @@ test("policy: typed draft, explicit approval, public summary stays 잠정 until 
   expect(prov!.target_ratio).toBeNull();
   expect(prov!.additional_needed).toBeNull();
 
-  // record a verified land ownership for the parcel -> no blocker left -> official
+  // C1: nothing is OFFICIAL without the official 편입 필지 list -> register the district and list the
+  // seeded parcel through the real import endpoints (district_parcels kind)
   const headers = await csrf(ctx);
+  const dres = await ctx.request.post("/api/admin/districts", { headers, data: { name: "e2e 시험 구역" } });
+  expect(dres.status()).toBe(201);
+  const districtId = ((await dres.json()) as { id: string }).id;
+  const up = await ctx.request.post("/api/admin/imports", {
+    headers,
+    multipart: {
+      kind: "district_parcels",
+      district_id: districtId,
+      file: { name: "편입필지.csv", mimeType: "text/csv", buffer: Buffer.from(`pnu\n${PARCEL_PNU}\n`) },
+    },
+  });
+  expect(up.status()).toBe(201);
+  const bid = ((await up.json()) as { id: string }).id;
+  expect((await ctx.request.post(`/api/admin/imports/${bid}/approve`, { headers, data: { skip_error_rows: false } })).status()).toBe(200);
+  expect((await snapshot(ctx)).provisional).toBe(true); // the parcel still has no land ownership
+
+  // record a verified land ownership for the parcel -> no blocker left -> official
   const parcels = await (await ctx.request.get(`/api/admin/assets/parcels?q=${PARCEL_PNU}`)).json();
   const owners = await (await ctx.request.get(`/api/admin/people/owners?q=${encodeURIComponent("소유자 A")}`)).json();
   const res = await ctx.request.post("/api/admin/people/ownerships", {

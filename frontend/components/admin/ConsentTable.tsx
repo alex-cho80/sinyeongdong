@@ -21,6 +21,8 @@ import {
   INTENT_LABEL,
   METHOD_MAX,
   NOTE_MAX,
+  jointText,
+  parseJointCounts,
   shortId,
   useAssetOptions,
   useConsentList,
@@ -330,6 +332,33 @@ export function ConsentTable({ caps, editor }: { caps: Capabilities; editor: Edi
               saving={editor.busy.has(`${r.voter_id}:note`)}
               className="max-w-[16rem]"
               onCommit={(v) => editor.submit(r, { note: v })}
+            />
+          );
+        },
+      }),
+      col.display({
+        id: "joint",
+        header: "공유자 동의",
+        cell: (c) => {
+          const r = c.row.original;
+          // only units merged from several co-owners need the "n of m co-owners agree" counts
+          if (!r.unit_reasons.includes("CO_OWNERSHIP_MERGED")) return <span className="text-muted-foreground">—</span>;
+          return (
+            <InlineEditCell
+              label={`${ownerOf(r)} 공유자 동의 (동의 인원/전체 인원)`}
+              value={jointText(r)}
+              maxLength={11}
+              disabled={!caps.data}
+              saving={editor.busy.has(`${r.voter_id}:joint_agree_count`)}
+              className="max-w-[7rem] tabular-nums"
+              onCommit={(v) => {
+                const p = parseJointCounts(v);
+                if (p === "invalid") {
+                  toast.error("공유자 동의는 '동의 인원/전체 인원' 형식(예: 2/3)으로 입력하세요. 동의 인원은 전체 인원 이하입니다.");
+                  return;
+                }
+                editor.submit(r, p);
+              }}
             />
           );
         },

@@ -73,3 +73,57 @@ def test_downgrade_is_clean(mig_db):
     command.downgrade(cfg, "base")
     leftover = _tables(mig_db) - {"alembic_version", "spatial_ref_sys"}
     assert leftover == set()
+
+
+# ---- frozen revisions (I7.4) ------------------------------------------------------------------
+FROZEN = {
+    "0001_initial.py": "4d5ecb7615ccfc287acf35498e6fdcbd4a9147265a713ca02b72bb65030b3587",
+    "0002_boundary_versions.py": "0c17cd0d2e70d6f64175aff9c495e98fd07b7caf5108e576d01db07ae1a77422",
+}
+
+
+def test_frozen_migrations_are_unchanged():
+    """0001/0002 run on deployed databases: edits must go into a NEW revision."""
+    import hashlib
+
+    for name, digest in FROZEN.items():
+        data = (BACKEND_DIR / "alembic" / "versions" / name).read_bytes()
+        assert hashlib.sha256(data).hexdigest() == digest, f"{name} was edited: add a new revision"
+
+
+# ---- 0003 data migration: decimals -> exact fractions (I2) ------------------------------------
+def test_0003_converts_decimal_ratios_to_fractions_and_back(mig_db):
+    cfg = _cfg(mig_db)
+    command.upgrade(cfg, "0002")
+    eng = create_engine(mig_db)
+    try:
+        with eng.begin() as c:
+            c.execute(text(
+                "INSERT INTO consent_policies (id, version, approved, target_ratio, target_op, "
+                "joint_rep_threshold, area_requirement_applies) VALUES "
+                "(gen_random_uuid(), 1, true, 0.666667, 'GTE', 0.75, false), "
+                "(gen_random_uuid(), 2, false, NULL, 'GT', 0.666667, false)"))
+            c.execute(text(
+                "INSERT INTO voter_unit_rows (id, voter_id, owner_ids, asset_ids, policy_version) "
+                "VALUES (gen_random_uuid(), 'V-1', '[]', '[]', 1), "
+                "(gen_random_uuid(), 'V-2', '[]', '[]', 1)"))
+            c.execute(text(
+                "INSERT INTO consent_records (id, voter_id, joint_agree_ratio) VALUES "
+                "(gen_random_uuid(), 'V-1', 0.666667), (gen_random_uuid(), 'V-2', NULL)"))
+        command.upgrade(cfg, "0003")
+        with eng.connect() as c:
+            pol = c.execute(text("SELECT version, target_num, target_den, joint_num, joint_den "
+                                 "FROM consent_policies ORDER BY version")).all()
+            assert [tuple(r) for r in pol] == [(1, 2, 3, 3, 4), (2, None, None, 2, 3)]
+            rec = c.execute(text("SELECT voter_id, joint_agree_count, joint_total_count "
+                                 "FROM consent_records ORDER BY voter_id")).all()
+            assert [tuple(r) for r in rec] == [("V-1", 2, 3), ("V-2", None, None)]
+        command.downgrade(cfg, "0002")
+        with eng.connect() as c:
+            pol = c.execute(text("SELECT target_ratio::text, joint_rep_threshold::text "
+                                 "FROM consent_policies ORDER BY version")).all()
+            assert [tuple(r) for r in pol] == [("0.666667", "0.750000"), (None, "0.666667")]
+            assert c.execute(text("SELECT joint_agree_ratio::text FROM consent_records "
+                                  "WHERE voter_id = 'V-1'")).scalar() == "0.666667"
+    finally:
+        eng.dispose()

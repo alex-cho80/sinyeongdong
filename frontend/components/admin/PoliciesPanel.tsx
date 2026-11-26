@@ -14,8 +14,9 @@ import {
   OP_LABEL,
   fracText,
   invalidateAfterPolicy,
+  fractionEcho,
+  fractionInput,
   isHttpUrl,
-  isRatio,
   ratioText,
   settingsErrorMessage,
   usePolicies,
@@ -98,6 +99,55 @@ function Effective({ active }: { active: ActivePolicy }) {
   );
 }
 
+/** Numerator / denominator inputs with a live "= xx.xx%" echo (display only). */
+function FractionField({
+  legend,
+  num,
+  den,
+  onNum,
+  onDen,
+  error,
+  hint,
+}: {
+  legend: string;
+  num: string;
+  den: string;
+  onNum: (v: string) => void;
+  onDen: (v: string) => void;
+  error?: string;
+  hint: string;
+}) {
+  const id = useId();
+  const echo = fractionEcho(num, den);
+  const desc = [`${id}-hint`, error ? `${id}-err` : null, echo ? `${id}-echo` : null].filter(Boolean).join(" ");
+  const cls = "h-9 w-24 rounded-md border border-input bg-background px-2 text-sm tabular-nums";
+  return (
+    <fieldset className="space-y-1" aria-describedby={desc}>
+      <legend className="text-sm font-medium">{legend}</legend>
+      <div className="flex items-center gap-2">
+        <label className="sr-only" htmlFor={`${id}-num`}>{`${legend} 분자`}</label>
+        <input id={`${id}-num`} value={num} onChange={(e) => onNum(e.target.value)} inputMode="numeric" autoComplete="off" maxLength={7}
+          aria-invalid={error ? true : undefined} aria-describedby={desc} className={cls} />
+        <span aria-hidden="true">/</span>
+        <label className="sr-only" htmlFor={`${id}-den`}>{`${legend} 분모`}</label>
+        <input id={`${id}-den`} value={den} onChange={(e) => onDen(e.target.value)} inputMode="numeric" autoComplete="off" maxLength={7}
+          aria-invalid={error ? true : undefined} aria-describedby={desc} className={cls} />
+        <span id={`${id}-echo`} aria-live="polite" className="text-sm tabular-nums text-muted-foreground">
+          {echo ?? ""}
+        </span>
+      </div>
+      <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+        {hint}
+      </p>
+      {error && (
+        <p id={`${id}-err`} role="alert" className="text-xs font-medium text-danger">
+          {error}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
 interface RefDraft {
   law: string;
   article: string;
@@ -109,9 +159,12 @@ const emptyRef = (): RefDraft => ({ law: "", article: "", note: "", url: "" });
 function PolicyForm({ onDone, onCancel }: { onDone: (msg: string) => void; onCancel: () => void }) {
   const qc = useQueryClient();
   const id = useId();
-  const [ratio, setRatio] = useState("");
+  // Exact fractions: numerator / denominator, EMPTY by default (never prefilled or suggested).
+  const [ratioNum, setRatioNum] = useState("");
+  const [ratioDen, setRatioDen] = useState("");
   const [op, setOp] = useState<"" | "GTE" | "GT">("");
-  const [joint, setJoint] = useState("");
+  const [jointNum, setJointNum] = useState("");
+  const [jointDen, setJointDen] = useState("");
   const [area, setArea] = useState(false);
   const [refs, setRefs] = useState<RefDraft[]>([emptyRef()]);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -129,9 +182,12 @@ function PolicyForm({ onDone, onCancel }: { onDone: (msg: string) => void; onCan
   function submit(e: React.FormEvent) {
     e.preventDefault();
     const next: Record<string, string> = {};
-    if (ratio.trim() && !isRatio(ratio)) next.ratio = "목표 동의율은 0보다 크고 1 이하인 소수로 입력하세요.";
+    const target = fractionInput(ratioNum, ratioDen);
+    if ("error" in target) next.ratio = `목표 동의율: ${target.error}`;
     if (!op) next.op = "목표 판정 방식(이상/초과)을 선택하세요.";
-    if (!isRatio(joint)) next.joint = "공동소유 대표 동의 기준을 0보다 크고 1 이하인 소수로 입력하세요.";
+    const jointR = fractionInput(jointNum, jointDen);
+    if ("error" in jointR) next.joint = `공동소유 대표 동의 기준: ${jointR.error}`;
+    else if (jointR.value === null) next.joint = "공동소유 대표 동의 기준의 분자와 분모를 입력하세요.";
     const used = refs.filter((r) => r.law.trim() || r.article.trim() || r.note.trim() || r.url.trim());
     refs.forEach((r, i) => {
       const touched = r.law.trim() || r.article.trim() || r.note.trim() || r.url.trim();
@@ -143,9 +199,9 @@ function PolicyForm({ onDone, onCancel }: { onDone: (msg: string) => void; onCan
     setFormError(null);
     if (Object.keys(next).length > 0) return;
     save.mutate({
-      target_ratio: ratio.trim() || null,
+      target_ratio: "value" in target ? target.value : null,
       target_op: op,
-      joint_rep_threshold: joint.trim(),
+      joint_rep_threshold: "value" in jointR ? jointR.value : null,
       area_requirement_applies: area,
       law_refs: used.map((r) => ({ law: r.law.trim(), article: r.article.trim() || null, note: r.note.trim() || null, url: r.url.trim() || null })),
       approved: false,
@@ -159,10 +215,15 @@ function PolicyForm({ onDone, onCancel }: { onDone: (msg: string) => void; onCan
       <h2 className="text-base font-semibold">새 정책 버전 작성</h2>
       <p className="text-sm text-muted-foreground">저장하면 승인되지 않은 새 버전(초안)이 만들어집니다. 기존 버전은 바뀌지 않습니다.</p>
       <div className="grid gap-4 md:grid-cols-2">
-        <div className="space-y-1">
-          <TextField label="목표 동의율" value={ratio} onChange={setRatio} error={errors.ratio} hint="목표 동의율은 법령·행정기관 확인 후 입력하세요" inputMode="decimal" autoComplete="off" maxLength={8} />
-          <p className="text-xs text-muted-foreground">0보다 크고 1 이하인 소수로 입력합니다. 비워 두면 초안으로만 저장되고 승인할 수 없습니다.</p>
-        </div>
+        <FractionField
+          legend="목표 동의율"
+          num={ratioNum}
+          den={ratioDen}
+          onNum={setRatioNum}
+          onDen={setRatioDen}
+          error={errors.ratio}
+          hint="목표 동의율은 법령·행정기관 확인 후 분수(예: 분자 2, 분모 3)로 입력하세요. 비워 두면 초안으로만 저장되고 승인할 수 없습니다."
+        />
         <fieldset className="space-y-1" aria-describedby={errors.op ? `${id}-op-err` : undefined}>
           <legend className="text-sm font-medium">목표 판정 방식</legend>
           <div className="flex gap-4">
@@ -179,7 +240,15 @@ function PolicyForm({ onDone, onCancel }: { onDone: (msg: string) => void; onCan
             </p>
           )}
         </fieldset>
-        <TextField label="공동소유 대표 동의 기준" value={joint} onChange={setJoint} error={errors.joint} hint="공동소유 세대에서 대표 동의로 인정하는 지분 비율(0보다 크고 1 이하인 소수)" inputMode="decimal" autoComplete="off" maxLength={8} />
+        <FractionField
+          legend="공동소유 대표 동의 기준"
+          num={jointNum}
+          den={jointDen}
+          onNum={setJointNum}
+          onDen={setJointDen}
+          error={errors.joint}
+          hint="공동소유 세대에서 대표 동의로 인정하는 공유자 동의 비율을 분수로 입력하세요 (법령 확인 필요)."
+        />
         <div className="pt-6">
           <CheckField label="면적 요건 적용" checked={area} onChange={setArea} hint="토지면적 요건을 함께 판정할 때만 선택하세요." />
         </div>

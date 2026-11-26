@@ -25,6 +25,7 @@ import uuid
 import zipfile
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from fractions import Fraction
 from enum import Enum
 
 from pydantic import Field, ValidationError
@@ -1191,6 +1192,18 @@ def _rollback_district_parcels(db: Session, batch: ImportBatch) -> tuple[list[di
     return conflicts, removable_links, removable_stubs
 
 
+def _joint_before(b: dict) -> tuple[int | None, int | None]:
+    """Co-owner counts from a stored before-state. Batches approved before migration 0003
+    stored ``joint_agree_ratio`` (6-decimal string): converted like the migration did."""
+    if "joint_total_count" in b:
+        return b.get("joint_agree_count"), b.get("joint_total_count")
+    raw = b.get("joint_agree_ratio")
+    if raw is None:
+        return None, None
+    f = Fraction(Decimal(raw)).limit_denominator(1000)
+    return f.numerator, f.denominator
+
+
 def _restore_consents(db, batch, actor) -> tuple[int, list[dict]]:
     restored, conflicts = 0, []
     for entry in (batch.undo or {}).get("consents", []):
@@ -1210,8 +1223,7 @@ def _restore_consents(db, batch, actor) -> tuple[int, list[dict]]:
         rec.method = b["method"]
         rec.note = b["note"]
         rec.agreed_on = date.fromisoformat(b["agreed_on"]) if b["agreed_on"] else None
-        rec.joint_agree_ratio = (
-            Decimal(b["joint_agree_ratio"]) if b["joint_agree_ratio"] is not None else None)
+        rec.joint_agree_count, rec.joint_total_count = _joint_before(b)
         rec.updated_by = actor.id
         db.flush()
         svc._history(

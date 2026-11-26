@@ -23,8 +23,8 @@ afterEach(() => {
 
 const PROVISIONAL = { version: 0, approved: false, provisional: true, target_ratio: null, target_op: "GTE", joint_rep_threshold: { num: 3, den: 4 }, area_requirement_applies: false };
 const draft = (over: Record<string, unknown> = {}) => ({
-  id: "p1", version: 1, approved: false, approved_by_email: null, approved_at: null, target_ratio: "0.500000", target_op: "GT",
-  joint_rep_threshold: "0.750000", area_requirement_applies: false, created_at: "2026-11-26T00:00:00Z",
+  id: "p1", version: 1, approved: false, approved_by_email: null, approved_at: null, target_ratio: "1/2", target_op: "GT",
+  joint_rep_threshold: "3/4", area_requirement_applies: false, created_at: "2026-11-26T00:00:00Z",
   law_refs: [{ law: "사용자입력법", article: "제1조", note: null, url: "https://example.org/law" }], ...over,
 });
 
@@ -53,17 +53,18 @@ describe("policies", () => {
     renderWithClient(<SettingsView />);
     await user.click(await screen.findByRole("button", { name: "새 정책 버전 작성" }));
     const form = await screen.findByRole("form", { name: "새 정책 버전" });
-    expect(within(form).getByLabelText("목표 동의율")).toHaveValue("");
-    expect(within(form).getByLabelText("목표 동의율")).not.toHaveAttribute("placeholder");
-    expect(within(form).getByText("목표 동의율은 법령·행정기관 확인 후 입력하세요")).toBeInTheDocument();
+    for (const label of ["목표 동의율 분자", "목표 동의율 분모", "공동소유 대표 동의 기준 분자", "공동소유 대표 동의 기준 분모"]) {
+      expect(within(form).getByLabelText(label)).toHaveValue("");
+      expect(within(form).getByLabelText(label)).not.toHaveAttribute("placeholder");
+    }
+    expect(within(form).getByText(/목표 동의율은 법령·행정기관 확인 후 분수/)).toBeInTheDocument();
     expect(within(form).getByRole("radio", { name: "이상" })).not.toBeChecked();
     expect(within(form).getByRole("radio", { name: "초과" })).not.toBeChecked();
-    expect(within(form).getByLabelText("공동소유 대표 동의 기준")).toHaveValue("");
     expect(within(form).getByRole("checkbox", { name: /면적 요건/ })).not.toBeChecked();
-    expect(form.textContent).not.toMatch(/\b(50|60|75)\s*%/);
+    expect(form.textContent).not.toMatch(/\b(50|60|66|75)(\.\d+)?\s*%/);
   });
 
-  it("validates op, threshold and law ref URL; saves a NEW unapproved version with the typed values", async () => {
+  it("validates op, threshold and law ref URL; saves a NEW unapproved version with exact fractions", async () => {
     const user = userEvent.setup();
     const api = stubFetch("SUPER_ADMIN", (c) => {
       if (c.path === "/api/admin/policies" && c.method === "PUT") return json(draft({ version: 2 }), 201);
@@ -72,39 +73,54 @@ describe("policies", () => {
     renderWithClient(<SettingsView />);
     await user.click(await screen.findByRole("button", { name: "새 정책 버전 작성" }));
     const form = await screen.findByRole("form", { name: "새 정책 버전" });
-    await user.type(within(form).getByLabelText("목표 동의율"), "0.42");
+    await user.type(within(form).getByLabelText("목표 동의율 분자"), "2");
+    await user.type(within(form).getByLabelText("목표 동의율 분모"), "3");
+    expect(within(form).getByText("= 66.67%")).toBeInTheDocument(); // live echo, display only
     await user.type(within(form).getByLabelText("법령명 1"), "사용자입력법");
     await user.type(within(form).getByLabelText("출처 URL 1"), "javascript:alert(1)");
     await user.click(within(form).getByRole("button", { name: "초안으로 저장" }));
     expect(await within(form).findByText("목표 판정 방식(이상/초과)을 선택하세요.")).toBeInTheDocument();
-    expect(within(form).getByText("공동소유 대표 동의 기준을 0보다 크고 1 이하인 소수로 입력하세요.")).toBeInTheDocument();
+    expect(within(form).getByText("공동소유 대표 동의 기준의 분자와 분모를 입력하세요.")).toBeInTheDocument();
     expect(within(form).getByText("http:// 또는 https:// 로 시작하는 주소만 입력할 수 있습니다.")).toBeInTheDocument();
     expect(api.of("PUT", /policies$/)).toHaveLength(0);
 
     await user.click(within(form).getByRole("radio", { name: "초과" }));
-    await user.type(within(form).getByLabelText("공동소유 대표 동의 기준"), "0.8");
+    await user.type(within(form).getByLabelText("공동소유 대표 동의 기준 분자"), "5");
+    await user.type(within(form).getByLabelText("공동소유 대표 동의 기준 분모"), "4");
     await user.clear(within(form).getByLabelText("출처 URL 1"));
     await user.type(within(form).getByLabelText("출처 URL 1"), "https://example.org/x");
     await user.click(within(form).getByRole("button", { name: "초안으로 저장" }));
+    expect(await within(form).findByText(/분자 ≤ 분모/)).toBeInTheDocument();
+    expect(api.of("PUT", /policies$/)).toHaveLength(0);
+    await user.clear(within(form).getByLabelText("공동소유 대표 동의 기준 분자"));
+    await user.type(within(form).getByLabelText("공동소유 대표 동의 기준 분자"), "3");
+    await user.click(within(form).getByRole("button", { name: "초안으로 저장" }));
     await waitFor(() => expect(api.of("PUT", /policies$/)).toHaveLength(1));
     expect(api.of("PUT", /policies$/)[0]!.body).toEqual({
-      target_ratio: "0.42", target_op: "GT", joint_rep_threshold: "0.8", area_requirement_applies: false, approved: false,
+      target_ratio: "2/3", target_op: "GT", joint_rep_threshold: "3/4", area_requirement_applies: false, approved: false,
       law_refs: [{ law: "사용자입력법", article: null, note: null, url: "https://example.org/x" }],
     });
   });
 
-  it("an empty ratio is saved as null (draft only)", async () => {
+  it("an empty ratio is saved as null (draft only); a half-filled one is refused", async () => {
     const user = userEvent.setup();
     const api = stubFetch("SUPER_ADMIN", (c) => (c.method === "PUT" ? json(draft({ target_ratio: null }), 201) : policyApi()(c)));
     renderWithClient(<SettingsView />);
     await user.click(await screen.findByRole("button", { name: "새 정책 버전 작성" }));
     const form = await screen.findByRole("form", { name: "새 정책 버전" });
     await user.click(within(form).getByRole("radio", { name: "이상" }));
-    await user.type(within(form).getByLabelText("공동소유 대표 동의 기준"), "1");
+    await user.type(within(form).getByLabelText("공동소유 대표 동의 기준 분자"), "1");
+    await user.type(within(form).getByLabelText("공동소유 대표 동의 기준 분모"), "1");
     await user.type(within(form).getByLabelText("법령명 1"), "x");
+    await user.type(within(form).getByLabelText("목표 동의율 분자"), "2");
+    await user.click(within(form).getByRole("button", { name: "초안으로 저장" }));
+    expect(await within(form).findByText(/목표 동의율: 분자와 분모를/)).toBeInTheDocument();
+    expect(api.of("PUT", /policies$/)).toHaveLength(0);
+    await user.clear(within(form).getByLabelText("목표 동의율 분자"));
     await user.click(within(form).getByRole("button", { name: "초안으로 저장" }));
     await waitFor(() => expect(api.of("PUT", /policies$/)).toHaveLength(1));
     expect(api.of("PUT", /policies$/)[0]!.body!.target_ratio).toBeNull();
+    expect(api.of("PUT", /policies$/)[0]!.body!.joint_rep_threshold).toBe("1/1");
   });
 
   it("shows the provisional default panel when nothing is approved", async () => {

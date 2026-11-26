@@ -51,7 +51,7 @@ function rowOf(u: VoterUnit, d: ParcelDetail): ConsentRow {
     agreed_on: null,
     method: null,
     note: null,
-    joint_agree_ratio: null,
+    joint_agree_count: null, joint_total_count: null,
     updated_by: null,
     updated_at: null,
     version: u.version,

@@ -32,6 +32,7 @@ export interface PolicyRow {
   approved: boolean;
   approved_by_email: string | null;
   approved_at: string | null;
+  /** exact "num/den" (null in a draft without a target) */
   target_ratio: string | null;
   target_op: "GTE" | "GT";
   joint_rep_threshold: string;
@@ -68,6 +69,32 @@ export function isRatio(v: string): boolean {
   return RATIO_RE.test(t) && Number(t) > 0 && Number(t) <= 1;
 }
 
+const INT_RE = /^\d{1,7}$/;
+
+/**
+ * Exact ratio typed as numerator / denominator (thirds cannot be written as decimals).
+ * Returns the API string "num/den", `null` when both inputs are empty, or an error message.
+ */
+export function fractionInput(num: string, den: string): { value: string | null } | { error: string } {
+  const n = num.trim();
+  const d = den.trim();
+  if (!n && !d) return { value: null };
+  if (!INT_RE.test(n) || !INT_RE.test(d)) return { error: "분자와 분모를 0 이상의 정수로 모두 입력하세요." };
+  const a = Number(n);
+  const b = Number(d);
+  if (b <= 0) return { error: "분모는 1 이상이어야 합니다." };
+  if (a <= 0 || a > b) return { error: "0보다 크고 1 이하인 비율이 되도록 입력하세요 (분자 ≤ 분모)." };
+  return { value: `${a}/${b}` };
+}
+
+/** Live echo for a fraction input: "= 66.67%" (display only; the stored value stays exact). */
+export function fractionEcho(num: string, den: string): string | null {
+  const r = fractionInput(num, den);
+  if (!("value" in r) || r.value === null) return null;
+  const [a, b] = r.value.split("/").map(Number) as [number, number];
+  return `= ${((a / b) * 100).toFixed(2)}%`;
+}
+
 export function isHttpUrl(v: string): boolean {
   try {
     const u = new URL(v.trim());
@@ -78,13 +105,13 @@ export function isHttpUrl(v: string): boolean {
 }
 
 export const fracText = (f: Frac | null | undefined) => (f ? `${f.num}/${f.den}` : "—");
-/** "0.500000" -> "0.5 (50%)"; the value is whatever the user typed when creating the version. */
+/** "2/3" -> "2/3 (66.67%)" (exact fraction from the API; percentage for reading only). */
 export function ratioText(v: string | null): string {
   if (v == null) return "미정";
-  const n = Number(v);
+  const m = /^(\d+)\/(\d+)$/.exec(v);
+  const n = m ? Number(m[1]) / Number(m[2]) : Number(v);
   if (!Number.isFinite(n)) return v;
-  const pct = Math.round(n * 1e6) / 1e4;
-  return `${String(n)} (${pct}%)`;
+  return `${v} (${(n * 100).toFixed(2)}%)`;
 }
 
 export function invalidateAfterPolicy(qc: QueryClient) {

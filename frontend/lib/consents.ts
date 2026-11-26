@@ -47,7 +47,9 @@ export interface ConsentRow {
   agreed_on: string | null;
   method: string | null;
   note: string | null;
-  joint_agree_ratio: string | null;
+  /** co-owner consent of a multi-owner unit as exact counts ("2 of 3"); both null = not recorded */
+  joint_agree_count: number | null;
+  joint_total_count: number | null;
   updated_by: string | null;
   updated_at: string | null;
   version: number;
@@ -67,6 +69,9 @@ export interface ConsentPatch {
   confirmed_on?: string | null;
   method?: string | null;
   note?: string | null;
+  /** always sent together (both null clears) */
+  joint_agree_count?: number | null;
+  joint_total_count?: number | null;
 }
 
 export const METHOD_MAX = 30;
@@ -111,7 +116,9 @@ export function applyPatch(row: ConsentRow, patch: ConsentPatch): ConsentRow {
   const next: ConsentRow = { ...row, ...patch } as ConsentRow;
   const voids =
     (patch.intent !== undefined && patch.intent !== row.intent) ||
-    (patch.document_submitted !== undefined && patch.document_submitted !== row.document_submitted);
+    (patch.document_submitted !== undefined && patch.document_submitted !== row.document_submitted) ||
+    (patch.joint_agree_count !== undefined && patch.joint_agree_count !== row.joint_agree_count) ||
+    (patch.joint_total_count !== undefined && patch.joint_total_count !== row.joint_total_count);
   if (voids && row.document_verified && patch.document_verified !== true) next.document_verified = false;
   return next;
 }
@@ -407,7 +414,7 @@ export function useSetConsent(options: SetConsentOptions = {}) {
     const keys = new Set<string>();
     for (const t of dropped) {
       for (const k of Object.keys(t.patch)) keys.add(k);
-      if ("intent" in t.patch || "document_submitted" in t.patch) keys.add("document_verified");
+      if ("intent" in t.patch || "document_submitted" in t.patch || "joint_agree_count" in t.patch) keys.add("document_verified");
     }
     const confirmed = q.confirmed;
     writeRow(qc, task.id, (r) => {
@@ -507,3 +514,17 @@ export function useSetConsent(options: SetConsentOptions = {}) {
 
   return { submit, busy, notices, pendingDeltas, announcement, isPending: put.isPending };
 }
+
+/** "2/3" (co-owners agreeing / co-owners) -> counts; null for empty; "invalid" otherwise. */
+export function parseJointCounts(v: string | null): { joint_agree_count: number | null; joint_total_count: number | null } | "invalid" {
+  if (v === null || v.trim() === "") return { joint_agree_count: null, joint_total_count: null };
+  const m = /^\s*(\d{1,5})\s*\/\s*(\d{1,5})\s*$/.exec(v);
+  if (!m) return "invalid";
+  const a = Number(m[1]);
+  const t = Number(m[2]);
+  if (t < 1 || a > t) return "invalid";
+  return { joint_agree_count: a, joint_total_count: t };
+}
+
+export const jointText = (r: Pick<ConsentRow, "joint_agree_count" | "joint_total_count">) =>
+  r.joint_agree_count === null || r.joint_total_count === null ? null : `${r.joint_agree_count}/${r.joint_total_count}`;

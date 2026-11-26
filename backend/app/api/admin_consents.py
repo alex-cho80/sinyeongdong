@@ -121,7 +121,8 @@ def _row(desc: dict, unit: VoterUnitRow, rec: ConsentRecord) -> dict:
         "agreed_on": rec.agreed_on,
         "method": rec.method,
         "note": rec.note,
-        "joint_agree_ratio": None if rec.joint_agree_ratio is None else str(rec.joint_agree_ratio),
+        "joint_agree_count": rec.joint_agree_count,
+        "joint_total_count": rec.joint_total_count,
         "updated_by": rec.updated_by,
         "updated_at": rec.updated_at,
         "version": rec.version,
@@ -259,6 +260,10 @@ def put_consent(
 
 
 # ---- policies ---------------------------------------------------------------
+def _frac_text(f) -> str | None:
+    return None if f is None else f"{f.numerator}/{f.denominator}"
+
+
 def _policy_out(p: ConsentPolicy, approver_email: str | None = None) -> dict:
     return {
         "id": p.id,
@@ -268,9 +273,14 @@ def _policy_out(p: ConsentPolicy, approver_email: str | None = None) -> dict:
         "approved_by": p.approved_by,
         "approved_by_email": approver_email,
         "approved_at": p.approved_at,
-        "target_ratio": None if p.target_ratio is None else str(p.target_ratio),
+        # exact "num/den" strings plus the integer parts (never a rounded decimal)
+        "target_ratio": _frac_text(p.target_fraction),
+        "target_num": p.target_num,
+        "target_den": p.target_den,
         "target_op": p.target_op,
-        "joint_rep_threshold": str(p.joint_rep_threshold),
+        "joint_rep_threshold": _frac_text(p.joint_fraction),
+        "joint_num": p.joint_num,
+        "joint_den": p.joint_den,
         "area_requirement_applies": p.area_requirement_applies,
         "law_refs": p.law_refs,
         "created_at": p.created_at,
@@ -310,9 +320,11 @@ def put_policy(
             approved=body.approved,
             approved_by=actor.id if body.approved else None,
             approved_at=datetime.now(UTC) if body.approved else None,
-            target_ratio=body.target_ratio,
+            target_num=None if body.target_ratio is None else body.target_ratio.numerator,
+            target_den=None if body.target_ratio is None else body.target_ratio.denominator,
             target_op=body.target_op,
-            joint_rep_threshold=body.joint_rep_threshold,
+            joint_num=body.joint_rep_threshold.numerator,
+            joint_den=body.joint_rep_threshold.denominator,
             area_requirement_applies=body.area_requirement_applies,
             law_refs=[r.model_dump() if isinstance(r, LawRef) else r for r in body.law_refs],
         )
@@ -349,7 +361,7 @@ def approve_policy(
             raise HTTPException(status_code=404, detail="policy not found")
         if p.approved:
             raise HTTPException(status_code=409, detail="policy already approved")
-        if p.target_ratio is None:
+        if p.target_fraction is None:
             raise HTTPException(status_code=422, detail="an approved policy requires target_ratio")
         newer = svc.latest_approved_policy_row(db)
         if newer is not None and newer.version > p.version:

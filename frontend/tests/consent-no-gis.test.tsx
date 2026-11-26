@@ -10,7 +10,7 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), message: v
 const ROW = {
   voter_id: "v-1", jibun: null, building_name: null, housing_type: null, dong: null, ho: null, owner_display_name: "A",
   excluded: false, unit_reasons: [], active: true, intent: "UNKNOWN", document_submitted: false, document_verified: false,
-  confirmed_on: null, agreed_on: null, method: null, note: null, joint_agree_ratio: null, updated_by: null, updated_at: null, version: 1,
+  confirmed_on: null, agreed_on: null, method: null, note: null, joint_agree_count: null, joint_total_count: null, updated_by: null, updated_at: null, version: 1,
 } as ConsentRow;
 
 function Harness() {

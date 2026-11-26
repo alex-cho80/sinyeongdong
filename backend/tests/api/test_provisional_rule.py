@@ -84,9 +84,12 @@ def _unit(db, b, ho):
 
 
 def _approve(db, target="0.5"):
+    from fractions import Fraction
+
+    t = Fraction(Decimal(target))
     db.add(ConsentPolicy(
-        version=1, approved=True, target_ratio=Decimal(target), target_op="GTE",
-        joint_rep_threshold=Decimal("0.75"), area_requirement_applies=False,
+        version=1, approved=True, target_num=t.numerator, target_den=t.denominator,
+        target_op="GTE", joint_num=3, joint_den=4, area_requirement_applies=False,
         law_refs=["test"],
     ))
     db.flush()

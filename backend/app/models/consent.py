@@ -1,6 +1,6 @@
 import uuid
 from datetime import date, datetime
-from decimal import Decimal
+from fractions import Fraction
 
 from sqlalchemy import (
     Boolean,
@@ -9,7 +9,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
-    Numeric,
+
     String,
     Text,
     UniqueConstraint,
@@ -27,7 +27,23 @@ class ConsentPolicy(IdTimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("version"),
         CheckConstraint("target_op IN ('GTE', 'GT')", name="target_op"),
+        CheckConstraint(
+            "(target_num IS NULL AND target_den IS NULL) OR "
+            "(target_den > 0 AND target_num > 0 AND target_num <= target_den)",
+            name="target_fraction"),
+        CheckConstraint(
+            "joint_den > 0 AND joint_num > 0 AND joint_num <= joint_den", name="joint_fraction"),
     )
+
+    @property
+    def target_fraction(self) -> Fraction | None:
+        if self.target_num is None or self.target_den is None:
+            return None
+        return Fraction(self.target_num, self.target_den)
+
+    @property
+    def joint_fraction(self) -> Fraction:
+        return Fraction(self.joint_num, self.joint_den)
 
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     rule_set: Mapped[str] = mapped_column(
@@ -43,11 +59,15 @@ class ConsentPolicy(IdTimestampMixin, Base):
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
     )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    target_ratio: Mapped[Decimal | None] = mapped_column(Numeric(8, 6))
+    # Exact fractions (thirds are not representable as decimals). Target may be absent
+    # in a draft (never prefilled); an approved policy always has one.
+    target_num: Mapped[int | None] = mapped_column(Integer)
+    target_den: Mapped[int | None] = mapped_column(Integer)
     target_op: Mapped[str] = mapped_column(
         String(3), default="GTE", server_default="GTE", nullable=False
     )
-    joint_rep_threshold: Mapped[Decimal] = mapped_column(Numeric(8, 6), nullable=False)
+    joint_num: Mapped[int] = mapped_column(Integer, nullable=False)
+    joint_den: Mapped[int] = mapped_column(Integer, nullable=False)
     area_requirement_applies: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false", nullable=False
     )
@@ -77,6 +97,11 @@ class ConsentRecord(IdTimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("voter_id"),
         enum_check("intent", Intent),
+        CheckConstraint(
+            "(joint_agree_count IS NULL AND joint_total_count IS NULL) OR "
+            "(joint_total_count > 0 AND joint_agree_count >= 0 "
+            "AND joint_agree_count <= joint_total_count)",
+            name="joint_counts"),
     )
 
     voter_id: Mapped[str] = mapped_column(
@@ -101,7 +126,16 @@ class ConsentRecord(IdTimestampMixin, Base):
     withdrawn: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false", nullable=False
     )
-    joint_agree_ratio: Mapped[Decimal | None] = mapped_column(Numeric(8, 6))
+    # Co-owner consent of a multi-owner unit as exact counts (e.g. 2 of 3 agree);
+    # both NULL = not recorded. Compared exactly with the policy's joint fraction.
+    joint_agree_count: Mapped[int | None] = mapped_column(Integer)
+    joint_total_count: Mapped[int | None] = mapped_column(Integer)
+
+    @property
+    def joint_fraction(self) -> Fraction | None:
+        if self.joint_agree_count is None or not self.joint_total_count:
+            return None
+        return Fraction(self.joint_agree_count, self.joint_total_count)
     # Optimistic locking counter.
     version: Mapped[int] = mapped_column(
         Integer, default=1, server_default="1", nullable=False
