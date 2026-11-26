@@ -186,6 +186,9 @@ def upgrade() -> None:
     sa.Column('filename', sa.String(length=300), nullable=True),
     sa.Column('status', sa.Enum('PREVIEW', 'APPROVED', 'ROLLED_BACK', name='batchstatus', native_enum=False), server_default='PREVIEW', nullable=False),
     sa.Column('summary', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+    sa.Column('parsed_rows', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+    sa.Column('undo', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+    sa.Column('approved_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('created_by', sa.UUID(), nullable=True),
     sa.Column('id', sa.UUID(), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
@@ -258,6 +261,7 @@ def upgrade() -> None:
     sa.Column('whereabouts_unknown', sa.Boolean(), server_default='false', nullable=False),
     sa.Column('whereabouts_note', sa.Text(), nullable=True),
     sa.Column('contact_encrypted', sa.Text(), nullable=True),
+    sa.Column('external_key', sa.String(length=100), nullable=True),
     sa.Column('id', sa.UUID(), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
@@ -266,7 +270,8 @@ def upgrade() -> None:
     sa.CheckConstraint("kind IN ('PRIVATE', 'PUBLIC')", name=op.f('ck_owners_kind')),
     sa.CheckConstraint("source IN ('MOCK', 'IMPORT', 'MANUAL', 'API')", name=op.f('ck_owners_source')),
     sa.ForeignKeyConstraint(['import_batch_id'], ['import_batches.id'], name=op.f('fk_owners_import_batch_id_import_batches')),
-    sa.PrimaryKeyConstraint('id', name=op.f('pk_owners'))
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_owners')),
+    sa.UniqueConstraint('external_key', name=op.f('uq_owners_external_key'))
     )
     op.create_geospatial_table('parcels',
     sa.Column('pnu', sa.String(length=19), nullable=False),

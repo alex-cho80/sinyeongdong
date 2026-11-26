@@ -9,7 +9,9 @@ from app.api import (
     admin_connections,
     admin_consents,
     admin_dashboard,
+    admin_exports,
     admin_housing,
+    admin_imports,
     admin_people,
     auth,
     public,
@@ -18,6 +20,8 @@ from app.api import (
 from app.config import get_settings
 from app.db import get_session
 from app.errors import register_error_handlers
+from app.services.import_service import MAX_BYTES
+from app.upload_guard import UploadSizeLimit
 
 
 @asynccontextmanager
@@ -28,6 +32,8 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="Consent Management", lifespan=lifespan)
 register_error_handlers(app)
+# 64 KB of headroom for multipart framing; the handler enforces the exact 5 MB.
+app.add_middleware(UploadSizeLimit, path="/api/admin/imports", max_body=MAX_BYTES + 64 * 1024)
 app.include_router(auth.router)
 app.include_router(super_users.router)
 app.include_router(admin_assets.router)
@@ -36,6 +42,8 @@ app.include_router(admin_people.router)
 app.include_router(admin_consents.router)
 app.include_router(admin_housing.router)
 app.include_router(admin_dashboard.router)
+app.include_router(admin_imports.router)
+app.include_router(admin_exports.router)
 app.include_router(public.router)
 
 

@@ -1,0 +1,1036 @@
+"""Spreadsheet import: parse + validate (preview), approve, rollback.
+
+Design notes
+- Preview parses and validates the whole file and stores the validated rows on
+  ``ImportBatch.parsed_rows`` (JSONB). Owner contact is encrypted before it is
+  stored there and is never part of any response, error report or audit row.
+  Rows with errors / duplicates keep no cell data. After approve/rollback the
+  column is reduced to ``[{row, errors}]`` so no personal data is retained.
+- parcels/buildings/owners/ownerships are create-only (existing keys are
+  reported as duplicates and skipped). consents update existing records through
+  ``set_consent`` and can never set ``document_verified`` / ``withdrawn``.
+- approve runs in ONE transaction: all rows, the batch status, the audit row and
+  a single ``rebuild_voter_units`` + ``recalculate``. Any failure rolls
+  everything back and the batch stays PREVIEW.
+- Validation messages never echo cell values.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import re
+import uuid
+import zipfile
+from datetime import date, datetime
+from decimal import Decimal
+from enum import Enum
+
+from pydantic import ValidationError
+from sqlalchemy import delete, func, inspect, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.audit import write_audit
+from app.domain.housing import apply_suggestion, suggest_for_building
+from app.engine.types import Intent
+from app.models import (
+    AssetType,
+    Building,
+    BuildingParcel,
+    BuildingUnit,
+    ConsentHistory,
+    ConsentRecord,
+    DistrictParcel,
+    ImportBatch,
+    Owner,
+    Ownership,
+    OwnershipHistory,
+    Parcel,
+    Source,
+    User,
+    VoterUnitRow,
+)
+from app.models.system import BatchStatus
+from app.schemas.admin import BuildingCreate, OwnerCreate, OwnershipCreate, ParcelCreate
+from app.schemas.consent import ConsentPatch
+from app.security import crypto
+from app.services import consent_service as svc
+from app.services.consent_service import rebuild_voter_units, recalculate
+
+MAX_BYTES = 5 * 1024 * 1024
+MAX_ROWS = 50_000
+MAX_COLS = 100
+MAX_ZIP_ENTRIES = 200
+MAX_UNCOMPRESSED = 50 * 1024 * 1024
+MAX_ENTRY_RATIO = 100
+MAX_NAME = 100
+ERROR_CAP = 200
+LOOKUP_CHUNK = 5000
+KINDS = ("parcels", "buildings", "owners", "ownerships", "consents")
+
+SPEC: dict[str, dict[str, set[str]]] = {
+    "parcels": {"required": {"pnu"}, "optional": {"address", "jimok", "area_m2"}},
+    "buildings": {
+        "required": {"register_id"},
+        "optional": {
+            "mgmt_bld_no", "name", "main_use_name", "etc_use_text", "floors",
+            "total_floor_area_m2", "household_count", "dwelling_count", "name_hint_villa",
+        },
+    },
+    "owners": {
+        "required": {"owner_key", "kind", "display_name"},
+        "optional": {
+            "agency_id", "rrn_absent_in_register", "address_mismatch",
+            "whereabouts_unknown", "whereabouts_note", "contact",
+        },
+    },
+    "ownerships": {
+        "required": {"owner_key", "asset_type", "verified"},
+        "optional": {"pnu", "register_id", "dong", "ho", "share_num", "share_den"},
+    },
+    "consents": {
+        "required": {"voter_id"},
+        "optional": {"intent", "document_submitted", "confirmed_on", "method", "note"},
+    },
+}
+# Columns that are rejected (row error) whatever the file says.
+FORBIDDEN = {
+    "housing_type", "housing_type_suggested", "housing_type_basis", "housing_type_warnings",
+    "housing_type_confirmed_by", "housing_type_confirmed_at", "document_verified", "withdrawn",
+}
+CONTACT = "contact"
+_BOOL_WORDS = {"예": "true", "아니오": "false", "아니요": "false", "o": "true", "x": "false"}
+_BOOL_FIELDS = {
+    "rrn_absent_in_register", "address_mismatch", "whereabouts_unknown", "name_hint_villa",
+    "verified", "document_submitted",
+}
+_UPPER_FIELDS = {"kind", "asset_type", "intent"}
+_CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+
+
+class ImportRejected(Exception):
+    """Upload refused (fixed message, never contains file content)."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+class ImportNotFound(Exception):
+    pass
+
+
+class ImportConflict(Exception):
+    def __init__(self, message: str, extra: dict | None = None):
+        super().__init__(message)
+        self.message = message
+        self.extra = extra or {}
+
+
+# ---- text helpers -----------------------------------------------------------------
+def clean_text(s: str) -> str:
+    return _CTRL.sub(" ", s).strip()
+
+
+def display_filename(name: str | None) -> str:
+    base = (name or "").replace("\\", "/").split("/")[-1]
+    base = clean_text(base)[:MAX_NAME]
+    return base or "upload"
+
+
+def _norm_cell(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, datetime):
+        return v.date().isoformat() if v.time() == datetime.min.time() else v.isoformat()
+    if isinstance(v, date):
+        return v.isoformat()
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return clean_text(str(v))
+
+
+# ---- file parsing -------------------------------------------------------------------
+def _check_xlsx_container(data: bytes) -> None:
+    if not data.startswith(b"PK\x03\x04"):
+        raise ImportRejected(422, "not a valid .xlsx file")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise ImportRejected(422, "not a valid .xlsx file") from None
+    with zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_ZIP_ENTRIES:
+            raise ImportRejected(422, "workbook archive has too many entries")
+        names = {i.filename for i in infos}
+        if "[Content_Types].xml" not in names or "xl/workbook.xml" not in names:
+            raise ImportRejected(422, "not a valid .xlsx file")
+        total = 0
+        for i in infos:
+            total += i.file_size
+            if i.filename.startswith("/") or ".." in i.filename.split("/"):
+                raise ImportRejected(422, "not a valid .xlsx file")
+            if i.file_size > 1024 * 1024 and i.file_size > i.compress_size * MAX_ENTRY_RATIO:
+                raise ImportRejected(422, "workbook archive is too large when unpacked")
+        if total > MAX_UNCOMPRESSED:
+            raise ImportRejected(422, "workbook archive is too large when unpacked")
+        # Reject DTD / entity declarations (entity-expansion attacks); spreadsheets
+        # never need them. openpyxl additionally uses defusedxml when installed.
+        for i in infos:
+            if i.filename.endswith((".xml", ".rels")):
+                with zf.open(i) as f:
+                    head = f.read(65536).lower()
+                if b"<!doctype" in head or b"<!entity" in head:
+                    raise ImportRejected(422, "workbook contains a DTD declaration")
+
+
+def _parse_xlsx(data: bytes) -> list[list[str]]:
+    from openpyxl import load_workbook
+
+    _check_xlsx_container(data)
+    try:
+        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception:
+        raise ImportRejected(422, "workbook could not be read") from None
+    out: list[list[str]] = []
+    try:
+        ws = wb.worksheets[0]
+        for raw in ws.iter_rows(values_only=True):
+            cells = [_norm_cell(c) for c in raw]
+            while cells and cells[-1] == "":
+                cells.pop()
+            if len(cells) > MAX_COLS:
+                raise ImportRejected(422, f"too many columns (max {MAX_COLS})")
+            out.append(cells)
+            if len(out) > MAX_ROWS + 1:
+                raise ImportRejected(422, f"too many rows (max {MAX_ROWS})")
+    except ImportRejected:
+        raise
+    except Exception:
+        raise ImportRejected(422, "workbook could not be read") from None
+    finally:
+        wb.close()
+    return out
+
+
+def _parse_csv(data: bytes) -> list[list[str]]:
+    if b"\x00" in data or data.startswith(b"PK\x03\x04"):
+        raise ImportRejected(422, "file is not a text CSV")
+    text = None
+    for enc in ("utf-8-sig", "cp949"):
+        try:
+            text = data.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if text is None:
+        raise ImportRejected(422, "unsupported text encoding (use UTF-8 or CP949)")
+    out: list[list[str]] = []
+    try:
+        for raw in csv.reader(io.StringIO(text, newline="")):
+            cells = [_norm_cell(c) for c in raw]
+            while cells and cells[-1] == "":
+                cells.pop()
+            if len(cells) > MAX_COLS:
+                raise ImportRejected(422, f"too many columns (max {MAX_COLS})")
+            out.append(cells)
+            if len(out) > MAX_ROWS + 1:
+                raise ImportRejected(422, f"too many rows (max {MAX_ROWS})")
+    except csv.Error:
+        raise ImportRejected(422, "malformed CSV") from None
+    return out
+
+
+def parse_upload(filename: str, data: bytes) -> list[list[str]]:
+    """Validated ``[header, *rows]`` (row i of the list is spreadsheet row i+1)."""
+    if len(data) > MAX_BYTES:
+        raise ImportRejected(413, "file too large (max 5 MB)")
+    if not data:
+        raise ImportRejected(422, "empty file")
+    lower = (filename or "").lower()
+    if lower.endswith(".xlsx"):
+        return _parse_xlsx(data)
+    if lower.endswith(".csv"):
+        return _parse_csv(data)
+    raise ImportRejected(422, "only .xlsx and .csv files are accepted")
+
+
+# ---- column mapping -------------------------------------------------------------------
+def _norm_header(h: str) -> str:
+    return re.sub(r"[\s\-]+", "_", clean_text(h).lower())
+
+
+def _known(kind: str) -> set[str]:
+    s = SPEC[kind]
+    return s["required"] | s["optional"] | FORBIDDEN | {CONTACT}
+
+
+def map_columns(kind: str, headers: list[str], column_map: dict[str, str] | None):
+    """-> ([(index, canonical)], ignored header names)."""
+    known = _known(kind)
+    cmap = {clean_text(k): v for k, v in (column_map or {}).items()}
+    for v in cmap.values():
+        if v not in known:
+            raise ImportRejected(422, "column_map refers to an unknown column")
+    used: dict[str, int] = {}
+    cols: list[tuple[int, str]] = []
+    ignored: list[str] = []
+    for i, h in enumerate(headers):
+        h = clean_text(h)
+        if not h:
+            continue
+        target = cmap.get(h) or (_norm_header(h) if _norm_header(h) in known else None)
+        if target is None:
+            ignored.append(h[:60])
+            continue
+        if target in used:
+            raise ImportRejected(422, f"column '{target}' is given more than once")
+        used[target] = i
+        cols.append((i, target))
+    missing = sorted(SPEC[kind]["required"] - set(used))
+    if missing:
+        raise ImportRejected(422, "missing required column(s): " + ", ".join(missing))
+    return cols, ignored
+
+
+# ---- row validation ---------------------------------------------------------------------
+def _pyd_errors(exc: ValidationError) -> list[list[str]]:
+    out = []
+    for e in exc.errors():
+        loc = e.get("loc") or ()
+        field = str(loc[0]) if loc else "row"
+        msg = e["msg"].removeprefix("Value error, ")
+        out.append([field, msg])
+    return out
+
+
+def _prep(rec: dict) -> dict:
+    out = {}
+    for k, v in rec.items():
+        if k in _BOOL_FIELDS:
+            v = _BOOL_WORDS.get(v.lower(), v)
+        elif k in _UPPER_FIELDS:
+            v = v.upper()
+        elif k == "confirmed_on":
+            v = v.replace(".", "-").replace("/", "-")
+        out[k] = v
+    return out
+
+
+def _validate_parcel(rec):
+    m = ParcelCreate.model_validate(rec)
+    return m.model_dump(mode="json", exclude_none=True), None
+
+
+def _validate_building(rec):
+    m = BuildingCreate.model_validate(rec)
+    return m.model_dump(mode="json", exclude={"parcel_ids"}, exclude_none=True), None
+
+
+def _validate_owner(rec):
+    key = rec.get("owner_key", "")
+    errs: list[list[str]] = []
+    if not key or len(key) > 100:
+        errs.append(["owner_key", "owner_key is required (max 100 characters)"])
+    rest = {k: v for k, v in rec.items() if k != "owner_key"}
+    try:
+        m = OwnerCreate.model_validate(rest)
+    except ValidationError as e:
+        errs += _pyd_errors(e)
+        raise _Errors(errs) from None
+    if errs:
+        raise _Errors(errs)
+    data = m.model_dump(mode="json", exclude={"contact"}, exclude_none=True)
+    data["owner_key"] = key
+    # Encrypt immediately: plaintext contact is never stored in parsed_rows.
+    return data, (crypto.encrypt(m.contact) if m.contact else None)
+
+
+_DUMMY = uuid.UUID(int=1)
+
+
+def _validate_ownership(rec):
+    errs: list[list[str]] = []
+    key = rec.get("owner_key", "")
+    if not key or len(key) > 100:
+        errs.append(["owner_key", "owner_key is required (max 100 characters)"])
+    body = {
+        "owner_id": _DUMMY, "asset_id": _DUMMY,
+        **{k: rec[k] for k in ("asset_type", "share_num", "share_den", "verified") if k in rec},
+    }
+    m = None
+    try:
+        m = OwnershipCreate.model_validate(body)
+    except ValidationError as e:
+        errs += _pyd_errors(e)
+    at = rec.get("asset_type")
+    if at == "LAND":
+        if not re.fullmatch(r"\d{19}", rec.get("pnu", "")):
+            errs.append(["pnu", "pnu must be 19 digits for LAND ownerships"])
+    elif at == "BUILDING":
+        if not rec.get("register_id"):
+            errs.append(["register_id", "register_id is required for BUILDING ownerships"])
+    elif at == "UNIT":
+        for f in ("register_id", "ho"):
+            if not rec.get(f):
+                errs.append([f, f"{f} is required for UNIT ownerships"])
+    if errs or m is None:
+        raise _Errors(errs)
+    data = {
+        "owner_key": key, "asset_type": m.asset_type.value, "verified": m.verified,
+        "share_num": 1 if m.share_num is None else m.share_num,
+        "share_den": 1 if m.share_den is None else m.share_den,
+    }
+    for f in {"LAND": ("pnu",), "BUILDING": ("register_id",),
+              "UNIT": ("register_id", "dong", "ho")}[at]:
+        if rec.get(f):
+            data[f] = rec[f]
+    return data, None
+
+
+def _validate_consent(rec):
+    vid = rec.get("voter_id", "")
+    if not vid or len(vid) > 64:
+        raise _Errors([["voter_id", "voter_id is required (max 64 characters)"]])
+    fields = {k: v for k, v in rec.items() if k != "voter_id"}
+    try:
+        p = ConsentPatch.model_validate({**fields, "version": 1})
+    except ValidationError as e:
+        raise _Errors(_pyd_errors(e)) from None
+    data = p.model_dump(mode="json", exclude_unset=True, exclude={"version"})
+    data["voter_id"] = vid
+    return data, None
+
+
+class _Errors(Exception):
+    def __init__(self, errs: list[list[str]]):
+        self.errs = errs
+
+
+_VALIDATORS = {
+    "parcels": _validate_parcel,
+    "buildings": _validate_building,
+    "owners": _validate_owner,
+    "ownerships": _validate_ownership,
+    "consents": _validate_consent,
+}
+
+
+def _chunked(seq, n=LOOKUP_CHUNK):
+    seq = list(seq)
+    for i in range(0, len(seq), n):
+        yield seq[i:i + n]
+
+
+def _row_key(kind: str, data: dict):
+    if kind == "parcels":
+        return data["pnu"]
+    if kind == "buildings":
+        return data["register_id"]
+    if kind == "owners":
+        return data["owner_key"]
+    if kind == "consents":
+        return data["voter_id"]
+    return (data["owner_key"], data["asset_type"], data.get("pnu"), data.get("register_id"),
+            data.get("dong"), data.get("ho"))
+
+
+def _existing(db: Session, col, keys) -> set[str]:
+    found: set[str] = set()
+    for chunk in _chunked(keys):
+        found.update(db.scalars(select(col).where(col.in_(chunk))))
+    return found
+
+
+# ---- ownership reference resolution (preview + approve) -----------------------------------
+def resolve_ownerships(db: Session, entries: list[dict]) -> dict[int, tuple | str]:
+    """row number -> (owner_id, asset_type, asset_id) or an error message."""
+    keys = {e["data"]["owner_key"] for e in entries}
+    owners: dict[str, uuid.UUID] = {}
+    for chunk in _chunked(keys):
+        owners.update(
+            {k: i for k, i in db.execute(
+                select(Owner.external_key, Owner.id).where(Owner.external_key.in_(chunk)))}
+        )
+    pnus = {e["data"]["pnu"] for e in entries if e["data"]["asset_type"] == "LAND"}
+    regs = {e["data"]["register_id"] for e in entries if e["data"]["asset_type"] != "LAND"}
+    parcels: dict[str, uuid.UUID] = {}
+    for chunk in _chunked(pnus):
+        parcels.update({p: i for p, i in db.execute(
+            select(Parcel.pnu, Parcel.id).where(Parcel.pnu.in_(chunk)))})
+    buildings: dict[str, uuid.UUID] = {}
+    units: dict[tuple, list[uuid.UUID]] = {}
+    for chunk in _chunked(regs):
+        buildings.update({r: i for r, i in db.execute(
+            select(Building.register_id, Building.id).where(Building.register_id.in_(chunk)))})
+        for r, dong, ho, uid in db.execute(
+            select(Building.register_id, BuildingUnit.dong, BuildingUnit.ho, BuildingUnit.id)
+            .join(BuildingUnit, BuildingUnit.building_id == Building.id)
+            .where(Building.register_id.in_(chunk))
+        ):
+            units.setdefault((r, dong or "", ho or ""), []).append(uid)
+    out: dict[int, tuple | str] = {}
+    for e in entries:
+        d = e["data"]
+        owner_id = owners.get(d["owner_key"])
+        if owner_id is None:
+            out[e["row"]] = "unknown owner_key"
+            continue
+        at = d["asset_type"]
+        if at == "LAND":
+            aid = parcels.get(d["pnu"])
+            msg = "parcel not found"
+        elif at == "BUILDING":
+            aid = buildings.get(d["register_id"])
+            msg = "building not found"
+        else:
+            cand = units.get((d["register_id"], d.get("dong", ""), d["ho"]), [])
+            aid = cand[0] if len(cand) == 1 else None
+            msg = "unit not found" if not cand else "unit is ambiguous"
+        out[e["row"]] = (owner_id, AssetType(at), aid) if aid is not None else msg
+    return out
+
+
+def _existing_ownership_keys(db: Session, owner_ids) -> set[tuple]:
+    out: set[tuple] = set()
+    for chunk in _chunked(set(owner_ids)):
+        out.update(
+            (o, AssetType(t), a) for o, t, a in db.execute(
+                select(Ownership.owner_id, Ownership.asset_type, Ownership.asset_id)
+                .where(Ownership.owner_id.in_(chunk)))
+        )
+    return out
+
+
+# ---- preview -----------------------------------------------------------------------------
+def build_preview(
+    db: Session, kind: str, table: list[list[str]], column_map: dict | None, can_contact: bool
+) -> tuple[list[dict], dict]:
+    headers = table[0] if table else []
+    cols, ignored = map_columns(kind, headers, column_map)
+    data_rows = [(i + 1, r) for i, r in enumerate(table[1:], start=1) if any(c for c in r)]
+    if not data_rows:
+        raise ImportRejected(422, "file has no data rows")
+
+    forbidden_cols = [c for _, c in cols if c in FORBIDDEN]
+    if not (kind == "owners" and can_contact):
+        if any(c == CONTACT for _, c in cols):
+            forbidden_cols.append(CONTACT)
+    contact_msg = "column requires ADMIN or SUPER_ADMIN role"
+
+    entries: list[dict] = []
+    for rownum, cells in data_rows:
+        rec = {c: cells[i] for i, c in cols if i < len(cells) and cells[i] != ""
+               and c not in forbidden_cols}
+        errs: list[list[str]] = []
+        for f in forbidden_cols:
+            errs.append([f, contact_msg if f == CONTACT else "column is not importable"])
+        data, contact_enc = None, None
+        try:
+            data, contact_enc = _VALIDATORS[kind](_prep(rec))
+        except ValidationError as e:
+            errs += _pyd_errors(e)
+        except _Errors as e:
+            errs += e.errs
+        entries.append({
+            "row": rownum, "data": data, "contact_enc": contact_enc,
+            "errors": errs, "dup": False, "conflict": False,
+        })
+
+    _check_against_db(db, kind, entries)
+
+    errors_flat = []
+    for e in entries:
+        for f, m in e["errors"]:
+            errors_flat.append({"row": e["row"], "field": f, "message": m})
+        if e["errors"] or e["dup"]:
+            e["data"], e["contact_enc"] = None, None  # keep no cell data for skipped rows
+    error_rows = sum(1 for e in entries if e["errors"])
+    dups = sum(1 for e in entries if e["dup"])
+    summary = {
+        "rows": len(entries),
+        "valid": len(entries) - error_rows - dups,
+        "errors": errors_flat[:ERROR_CAP],
+        "error_rows": error_rows,
+        "errors_truncated": len(errors_flat) > ERROR_CAP,
+        "duplicates": dups,
+        "conflicts": sum(1 for e in entries if e["conflict"]),
+        "ignored_columns": ignored,
+        "columns": [c for _, c in cols if c not in forbidden_cols],
+    }
+    return entries, summary
+
+
+def _check_against_db(db: Session, kind: str, entries: list[dict]) -> None:
+    live = [e for e in entries if not e["errors"]]
+    if kind in ("parcels", "buildings", "owners"):
+        col = {"parcels": Parcel.pnu, "buildings": Building.register_id,
+               "owners": Owner.external_key}[kind]
+        existing = _existing(db, col, {_row_key(kind, e["data"]) for e in live})
+        seen: set = set()
+        for e in live:
+            k = _row_key(kind, e["data"])
+            if k in existing or k in seen:
+                e["dup"] = True
+            seen.add(k)
+    elif kind == "ownerships":
+        resolved = resolve_ownerships(db, live)
+        existing = _existing_ownership_keys(
+            db, [r[0] for r in resolved.values() if isinstance(r, tuple)])
+        seen = set()
+        for e in live:
+            r = resolved[e["row"]]
+            if isinstance(r, str):
+                e["errors"].append(
+                    ["owner_key" if r.startswith("unknown owner") else "asset", r])
+            elif r in existing or r in seen:
+                e["dup"] = True
+                seen.add(r)
+            else:
+                seen.add(r)
+    else:  # consents
+        active: dict[str, bool] = {}
+        for chunk in _chunked({e["data"]["voter_id"] for e in live}):
+            active.update({v: a for v, a in db.execute(
+                select(ConsentRecord.voter_id, VoterUnitRow.active)
+                .join(VoterUnitRow, VoterUnitRow.voter_id == ConsentRecord.voter_id)
+                .where(ConsentRecord.voter_id.in_(chunk)))})
+        seen = set()
+        for e in live:
+            vid = e["data"]["voter_id"]
+            if vid not in active:
+                e["errors"].append(["voter_id", "unknown voter_id"])
+            elif not active[vid]:
+                e["errors"].append(["voter_id", "voter unit is no longer active"])
+                e["conflict"] = True
+            elif vid in seen:
+                e["errors"].append(["voter_id", "voter_id appears more than once in the file"])
+                e["conflict"] = True
+            seen.add(vid)
+
+
+def create_preview(
+    db: Session, actor: User, kind: str, filename: str | None, data: bytes,
+    column_map: dict | None, can_contact: bool,
+) -> ImportBatch:
+    name = display_filename(filename)
+    table = parse_upload(filename or "", data)
+    entries, summary = build_preview(db, kind, table, column_map, can_contact)
+    batch = ImportBatch(
+        kind=kind, filename=name, status=BatchStatus.PREVIEW, summary=summary,
+        parsed_rows=entries, created_by=actor.id,
+    )
+    db.add(batch)
+    db.flush()
+    write_audit(
+        db, actor.id, "import.preview", f"import:{batch.id}",
+        {"kind": kind, "filename": name, "rows": summary["rows"], "valid": summary["valid"],
+         "error_rows": summary["error_rows"], "duplicates": summary["duplicates"]},
+    )
+    return batch
+
+
+# ---- fingerprints --------------------------------------------------------------------------
+_MODELS = {"parcels": Parcel, "buildings": Building, "owners": Owner, "ownerships": Ownership}
+_FP_SKIP = {"id", "created_at", "updated_at", "geom"}
+
+
+def _fp_norm(v):
+    if isinstance(v, Decimal):
+        return format(v.normalize(), "f")
+    if isinstance(v, Enum):
+        return v.value
+    if isinstance(v, (datetime, date)):
+        return v.isoformat()
+    return v
+
+
+def fingerprint(obj) -> str:
+    vals = {
+        a.key: _fp_norm(getattr(obj, a.key))
+        for a in inspect(type(obj)).column_attrs if a.key not in _FP_SKIP
+    }
+    raw = json.dumps(vals, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
+def _created_rows(db: Session, kind: str, batch_id: uuid.UUID) -> list:
+    model = _MODELS[kind]
+    return list(db.scalars(
+        select(model).where(model.import_batch_id == batch_id)
+        .execution_options(populate_existing=True)
+    ))
+
+
+# ---- approve --------------------------------------------------------------------------------
+def _own_snapshot(o: Ownership) -> dict:
+    return {
+        "owner_id": str(o.owner_id), "asset_type": AssetType(o.asset_type).value,
+        "asset_id": str(o.asset_id), "share_num": o.share_num, "share_den": o.share_den,
+        "verified": o.verified,
+    }
+
+
+def _apply_parcels(db, batch, actor, rows):
+    existing = _existing(db, Parcel.pnu, {r["data"]["pnu"] for r in rows})
+    new, seen = [], set()
+    for r in rows:
+        pnu = r["data"]["pnu"]
+        if pnu in existing or pnu in seen:
+            continue
+        seen.add(pnu)
+        new.append(Parcel(
+            **ParcelCreate.model_validate(r["data"]).model_dump(),
+            source=Source.IMPORT, import_batch_id=batch.id))
+    db.add_all(new)
+    db.flush()
+    return {"applied": len(new), "skipped_duplicates": len(rows) - len(new)}
+
+
+def _apply_buildings(db, batch, actor, rows):
+    existing = _existing(db, Building.register_id, {r["data"]["register_id"] for r in rows})
+    n, seen = 0, set()
+    for r in rows:
+        rid = r["data"]["register_id"]
+        if rid in existing or rid in seen:
+            continue
+        seen.add(rid)
+        b = Building(
+            **BuildingCreate.model_validate(r["data"]).model_dump(exclude={"parcel_ids"}),
+            source=Source.IMPORT, import_batch_id=batch.id)
+        # Suggestion only: housing_type / housing_type_confirmed_* stay untouched.
+        apply_suggestion(b, *suggest_for_building(b))
+        db.add(b)
+        n += 1
+    db.flush()
+    return {"applied": n, "skipped_duplicates": len(rows) - n}
+
+
+def _apply_owners(db, batch, actor, rows):
+    existing = _existing(db, Owner.external_key, {r["data"]["owner_key"] for r in rows})
+    n, seen = 0, set()
+    for r in rows:
+        key = r["data"]["owner_key"]
+        if key in existing or key in seen:
+            continue
+        seen.add(key)
+        m = OwnerCreate.model_validate({k: v for k, v in r["data"].items() if k != "owner_key"})
+        db.add(Owner(
+            **m.model_dump(exclude={"contact"}), external_key=key,
+            contact_encrypted=r.get("contact_enc"),
+            source=Source.IMPORT, import_batch_id=batch.id))
+        n += 1
+    db.flush()
+    return {"applied": n, "skipped_duplicates": len(rows) - n}
+
+
+def _apply_ownerships(db, batch, actor, rows):
+    resolved = resolve_ownerships(db, rows)
+    existing = _existing_ownership_keys(
+        db, [r[0] for r in resolved.values() if isinstance(r, tuple)])
+    n = dup = unresolved = 0
+    for r in rows:
+        res = resolved[r["row"]]
+        if isinstance(res, str):
+            unresolved += 1
+            continue
+        if res in existing:
+            dup += 1
+            continue
+        existing.add(res)
+        d = r["data"]
+        o = Ownership(
+            owner_id=res[0], asset_type=res[1], asset_id=res[2],
+            share_num=d["share_num"], share_den=d["share_den"], verified=d["verified"],
+            source=Source.IMPORT, import_batch_id=batch.id)
+        db.add(o)
+        db.flush()
+        db.add(OwnershipHistory(
+            ownership_id=o.id, before=None, after=_own_snapshot(o), changed_by=actor.id))
+        n += 1
+    db.flush()
+    return {"applied": n, "skipped_duplicates": dup, "skipped_unresolved": unresolved}
+
+
+def _apply_consents(db, batch, actor, rows, undo: dict):
+    entries = []
+    applied = unchanged = skipped = 0
+    for r in rows:
+        data = dict(r["data"])
+        vid = data.pop("voter_id")
+        if not data:
+            unchanged += 1
+            continue
+        rec = svc._lock_record(db, vid)
+        if rec is None:
+            skipped += 1
+            continue
+        before = svc.record_state(rec)
+        try:
+            patch = ConsentPatch.model_validate({**data, "version": rec.version})
+            # Same rules as the interactive path (history, audit, verification reset),
+            # but the single recalculation happens once for the whole batch.
+            svc.set_consent(db, vid, patch, rec.version, actor.id, recalc=False)
+        except (svc.ConsentConflict, svc.ConsentInvalid, svc.StaleVersion):
+            skipped += 1
+            continue
+        entries.append({"voter_id": vid, "before": before, "after_version": rec.version})
+        applied += 1
+    undo["consents"] = entries
+    return {"applied": applied, "skipped_unresolved": skipped, "unchanged": unchanged}
+
+
+_APPLY = {
+    "parcels": _apply_parcels, "buildings": _apply_buildings,
+    "owners": _apply_owners, "ownerships": _apply_ownerships,
+}
+
+
+def _lock_batch(db: Session, batch_id: uuid.UUID) -> ImportBatch:
+    batch = db.scalars(
+        select(ImportBatch).where(ImportBatch.id == batch_id).with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
+    if batch is None:
+        raise ImportNotFound
+    return batch
+
+
+def _reduced(rows: list[dict] | None) -> list[dict]:
+    return [{"row": r["row"], "errors": r["errors"]} for r in (rows or []) if r["errors"]]
+
+
+def approve_batch(db: Session, batch_id: uuid.UUID, actor: User, skip_error_rows: bool):
+    try:
+        batch = _lock_batch(db, batch_id)
+        if batch.status != BatchStatus.PREVIEW:
+            raise ImportConflict("batch is not in PREVIEW state")
+        rows = batch.parsed_rows or []
+        error_rows = [r for r in rows if r["errors"]]
+        if error_rows and not skip_error_rows:
+            raise ImportConflict(
+                "batch has error rows; fix the file or approve with skip_error_rows=true",
+                {"error_rows": len(error_rows)})
+        valid = [r for r in rows if not r["errors"] and not r["dup"]]
+        kind = batch.kind
+        undo: dict = {}
+        if kind == "consents":
+            counts = _apply_consents(db, batch, actor, valid, undo)
+        else:
+            counts = _APPLY[kind](db, batch, actor, valid)
+            undo["fp"] = {
+                str(o.id): fingerprint(o) for o in _created_rows(db, kind, batch.id)}
+        counts["skipped_error_rows"] = len(error_rows)
+        counts["skipped_duplicates"] = counts.get("skipped_duplicates", 0) + sum(
+            1 for r in rows if r["dup"])
+        batch.approved_at = db.scalar(select(func.now()))
+        batch.undo = undo
+        batch.summary = {**(batch.summary or {}), "applied": counts}
+        batch.parsed_rows = _reduced(rows)
+        batch.status = BatchStatus.APPROVED
+        write_audit(
+            db, actor.id, "import.approve", f"import:{batch.id}",
+            {"kind": kind, "filename": batch.filename, "rows": len(rows), **counts},
+        )
+        db.flush()
+        rebuild_voter_units(db)
+        recalculate(db)
+        db.commit()
+        return batch
+    except IntegrityError:
+        db.rollback()
+        raise ImportConflict("data changed since preview; run the preview again") from None
+    except BaseException:
+        db.rollback()
+        raise
+
+
+# ---- rollback -----------------------------------------------------------------------------------
+def _human_consent_owner_ids(db: Session) -> set[str]:
+    rows = db.scalars(
+        select(VoterUnitRow.owner_ids)
+        .join(ConsentHistory, ConsentHistory.voter_id == VoterUnitRow.voter_id)
+        .where(ConsentHistory.changed_by.is_not(None))
+        .distinct()
+    )
+    return {str(o) for ids in rows for o in ids}
+
+
+def _referenced(db: Session, model_col, ids: list, extra=None) -> set:
+    found = set()
+    for chunk in _chunked(ids):
+        stmt = select(model_col).where(model_col.in_(chunk))
+        if extra is not None:
+            stmt = stmt.where(extra)
+        found.update(db.scalars(stmt))
+    return found
+
+
+def _conflicts_for(db: Session, batch: ImportBatch, rows: list) -> tuple[list[dict], list]:
+    kind = batch.kind
+    fps = (batch.undo or {}).get("fp", {})
+    approved_at = batch.approved_at
+    conflicts: list[dict] = []
+    removable: list = []
+
+    def edited(o) -> bool:
+        return (
+            fps.get(str(o.id)) != fingerprint(o)
+            or (approved_at is not None and o.updated_at > approved_at)
+        )
+
+    ids = [o.id for o in rows]
+    human = _human_consent_owner_ids(db) if kind in ("owners", "ownerships") else set()
+    if kind == "owners":
+        used = _referenced(db, Ownership.owner_id, ids)
+    elif kind == "parcels":
+        used = (
+            _referenced(db, Ownership.asset_id, ids, Ownership.asset_type == AssetType.LAND)
+            | _referenced(db, BuildingParcel.parcel_id, ids)
+            | _referenced(db, DistrictParcel.parcel_id, ids)
+        )
+    elif kind == "buildings":
+        used = (
+            _referenced(db, Ownership.asset_id, ids, Ownership.asset_type == AssetType.BUILDING)
+            | _referenced(db, BuildingParcel.building_id, ids)
+            | _referenced(db, BuildingUnit.building_id, ids)
+        )
+    else:
+        used = set()
+    for o in rows:
+        reason = None
+        if edited(o):
+            reason = "edited_since_import"
+        elif o.id in used:
+            reason = "referenced_by_other_rows"
+        elif kind == "owners" and str(o.id) in human:
+            reason = "has_consent_history"
+        elif kind == "ownerships" and str(o.owner_id) in human:
+            reason = "owner_has_consent_history"
+        if reason:
+            c = {"table": kind, "id": str(o.id), "reason": reason}
+            if kind == "parcels":
+                c["pnu"] = o.pnu
+            elif kind == "buildings":
+                c["register_id"] = o.register_id
+            conflicts.append(c)
+        else:
+            removable.append(o)
+    return conflicts, removable
+
+
+def _rollback_created(db, batch, actor, rows, removable) -> int:
+    kind = batch.kind
+    if not removable:
+        return 0
+    ids = [o.id for o in removable]
+    if kind == "ownerships":
+        for o in removable:
+            db.add(OwnershipHistory(
+                ownership_id=o.id, before=_own_snapshot(o), after=None, changed_by=actor.id))
+        db.flush()
+    model = _MODELS[kind]
+    for chunk in _chunked(ids):
+        db.execute(delete(model).where(model.id.in_(chunk)))
+    db.flush()
+    return len(ids)
+
+
+def _restore_consents(db, batch, actor) -> tuple[int, list[dict]]:
+    restored, conflicts = 0, []
+    for entry in (batch.undo or {}).get("consents", []):
+        vid = entry["voter_id"]
+        rec = svc._lock_record(db, vid)
+        if rec is None:
+            continue
+        if rec.version != entry["after_version"]:
+            conflicts.append({"table": "consents", "id": vid, "reason": "edited_since_import"})
+            continue
+        b = entry["before"]
+        now = svc.record_state(rec)
+        rec.intent = Intent(b["intent"])
+        rec.document_submitted = b["document_submitted"]
+        rec.document_verified = b["document_verified"]
+        rec.confirmed_on = date.fromisoformat(b["confirmed_on"]) if b["confirmed_on"] else None
+        rec.method = b["method"]
+        rec.note = b["note"]
+        rec.agreed_on = date.fromisoformat(b["agreed_on"]) if b["agreed_on"] else None
+        rec.joint_agree_ratio = (
+            Decimal(b["joint_agree_ratio"]) if b["joint_agree_ratio"] is not None else None)
+        rec.updated_by = actor.id
+        db.flush()
+        svc._history(
+            db, vid, now, {**svc.record_state(rec), "rollback_of_batch": str(batch.id)}, actor.id)
+        restored += 1
+    return restored, conflicts
+
+
+def rollback_batch(db: Session, batch_id: uuid.UUID, actor: User, force_partial: bool):
+    try:
+        batch = _lock_batch(db, batch_id)
+        if batch.status != BatchStatus.APPROVED:
+            raise ImportConflict("only an APPROVED batch can be rolled back")
+        if batch.kind == "consents":
+            # Conflicts are detected before anything is restored.
+            conflicts = [
+                {"table": "consents", "id": e["voter_id"], "reason": "edited_since_import"}
+                for e in (batch.undo or {}).get("consents", [])
+                if (rec := db.scalar(select(ConsentRecord.version).where(
+                    ConsentRecord.voter_id == e["voter_id"]))) is not None
+                and rec != e["after_version"]
+            ]
+            if conflicts and not force_partial:
+                raise ImportConflict("rollback conflicts", {"conflicts": conflicts[:ERROR_CAP],
+                                                            "conflict_count": len(conflicts)})
+            removed, _ = _restore_consents(db, batch, actor)
+        else:
+            rows = _created_rows(db, batch.kind, batch.id)
+            conflicts, removable = _conflicts_for(db, batch, rows)
+            if conflicts and not force_partial:
+                raise ImportConflict("rollback conflicts", {"conflicts": conflicts[:ERROR_CAP],
+                                                            "conflict_count": len(conflicts)})
+            removed = _rollback_created(db, batch, actor, rows, removable)
+        report = {
+            "removed": removed, "conflicts": conflicts[:ERROR_CAP],
+            "conflict_count": len(conflicts), "forced": bool(conflicts),
+        }
+        batch.status = BatchStatus.ROLLED_BACK
+        batch.summary = {**(batch.summary or {}), "rollback": report}
+        write_audit(
+            db, actor.id, "import.rollback", f"import:{batch.id}",
+            {"kind": batch.kind, "filename": batch.filename, "removed": removed,
+             "conflicts": len(conflicts), "forced": bool(conflicts)},
+        )
+        db.flush()
+        rebuild_voter_units(db)
+        recalculate(db)
+        db.commit()
+        return batch, report
+    except BaseException:
+        db.rollback()
+        raise
+
+
+# ---- reading -----------------------------------------------------------------------------------
+def batch_out(b: ImportBatch, *, brief: bool = False) -> dict:
+    summary = b.summary
+    if brief and summary:
+        summary = {k: v for k, v in summary.items() if k != "errors"}
+    return {
+        "id": str(b.id), "kind": b.kind, "filename": b.filename, "status": b.status.value,
+        "summary": summary,
+        "created_by": str(b.created_by) if b.created_by else None,
+        "created_at": b.created_at.isoformat() if b.created_at else None,
+        "approved_at": b.approved_at.isoformat() if b.approved_at else None,
+    }
+
+
+def error_rows_for_csv(b: ImportBatch):
+    for r in b.parsed_rows or []:
+        for f, m in r.get("errors", []):
+            yield [r["row"], f, m]

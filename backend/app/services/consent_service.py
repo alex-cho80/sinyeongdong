@@ -422,6 +422,7 @@ def set_consent(
     patch: ConsentPatch,
     expected_version: int,
     actor_id: uuid.UUID | None,
+    recalc: bool = True,
 ) -> ConsentRecord:
     """Apply ``patch`` atomically. Role checks are the caller's job.
 
@@ -472,7 +473,8 @@ def set_consent(
                  "intent_after": after["intent"], "version": rec.version,
                  "verification_reset": verification_reset},
             )
-            recalculate(db)
+            if recalc:  # bulk callers (imports) recalculate once at the end
+                recalculate(db)
     except StaleDataError:
         current = db.scalar(
             select(ConsentRecord.version).where(ConsentRecord.voter_id == voter_id)

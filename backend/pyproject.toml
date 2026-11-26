@@ -21,6 +21,7 @@ dependencies = [
   "pyotp",
   "cryptography",
   "openpyxl",
+  "defusedxml",
   "python-multipart",
   "httpx",
 ]

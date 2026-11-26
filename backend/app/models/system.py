@@ -77,6 +77,12 @@ class ImportBatch(IdTimestampMixin, Base):
         nullable=False,
     )
     summary = mapped_column(JSONB, nullable=True)
+    # Parsed + validated rows (contact stored encrypted only). Reduced to
+    # {row, errors} once the batch is approved/rolled back.
+    parsed_rows = mapped_column(JSONB, nullable=True)
+    # Rollback info: fingerprints of created rows, before-values of consents.
+    undo = mapped_column(JSONB, nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
     )

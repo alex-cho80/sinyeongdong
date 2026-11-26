@@ -50,6 +50,8 @@ class Owner(IdTimestampMixin, SourceMixin, Base):
     )
     whereabouts_note: Mapped[str | None] = mapped_column(Text)
     contact_encrypted: Mapped[str | None] = mapped_column(Text)
+    # Stable key from imports (free text); ownerships files reference owners by it.
+    external_key: Mapped[str | None] = mapped_column(String(100), unique=True)
 
 
 class Ownership(IdTimestampMixin, SourceMixin, Base):
