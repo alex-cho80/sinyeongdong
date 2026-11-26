@@ -1,7 +1,7 @@
-import { PlaceholderPage } from "@/components/PlaceholderPage";
+import { ReportsView } from "@/components/admin/ReportsView";
 
 export const metadata = { title: "통계 및 보고서" };
 
 export default function Page() {
-  return <PlaceholderPage title="통계 및 보고서" />;
+  return <ReportsView />;
 }
