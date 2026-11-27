@@ -27,38 +27,24 @@ from app.models.base import Source  # noqa: E402
 TYPES = [(HousingType.DETACHED, 12), (HousingType.MULTI_UNIT, 9), (HousingType.APARTMENT, 3)]
 
 
-def rate(population: str, denominator: int, agree: int, target: dict | None) -> dict:
-    rest = denominator - agree
-    counts = {"AGREE": agree, "DISAGREE": rest // 4, "PENDING": rest // 4}
-    counts["UNKNOWN"] = denominator - sum(counts.values())
-    return {
-        "population": population, "denominator": denominator, "voter_units": denominator,
-        "excluded_units": 0, "counts_by_result": counts,
-        "intent_agree": agree, "intent_rate_float": agree / denominator,
-        "official_agree": 0, "official_rate_float": None, "agree_unverified": agree,
-        "provisional": True, "reasons": [] if target else ["LAND_TARGET_NOT_SET"],
-        "target": target, "target_reached": None, "additional_needed": None,
-        "joint_units": 0, "joint_partial": 0,
-    }
-
-
 def result(day: int) -> dict:
-    """(0012) schema 2: a 건물 동의율 and a 토지 동의율, never a combined rate."""
+    agree = 20 + day * 2
     return {
-        "schema": 2,
         "as_of": date.today().isoformat(),
-        "policy_version": 9999,
         "provisional": True,
-        "reasons": ["LAND_TARGET_NOT_SET"],
-        "blockers": [],
-        # (M) a synthetic APPROVED building target (3/4 이상) so the provisional page shows 목표 동의율
-        # and its marker, but never a gap / 도달 verdict (the snapshot is provisional). The land
-        # target is deliberately NOT set (the land target is never seeded: "one target missing").
+        "reasons": [],
+        "denominator": 80,
+        "counts_by_intent": {"AGREE": agree, "DISAGREE": 15, "PENDING": 12, "UNKNOWN": 80 - agree - 27},
+        "intent_agree": agree,
+        "official_agree": 0,
+        "intent_rate_float": agree / 80,
+        "official_rate_float": None,
+        "target_reached": None,
+        "additional_needed": None,
+        # (M) a synthetic APPROVED target (3/4 이상) so the provisional page shows 목표 동의율 and its
+        # marker, but never a gap / 도달 verdict (the snapshot is provisional)
         "policy": {"version": 9999, "approved": True, "target_ratio": {"num": 3, "den": 4},
-                   "target_op": "GTE", "land_target_ratio": None, "land_target_op": None,
-                   "land_count_each_coowner": False},
-        "building_rate": rate("BUILDING", 80, 20 + day * 2, {"num": 3, "den": 4, "op": "GTE"}),
-        "land_rate": rate("LAND", 40, 8 + day, None),
+                   "target_op": "GTE"},
     }
 
 

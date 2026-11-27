@@ -6,8 +6,10 @@ import { useExplain } from "@/lib/consents";
 /** Backend reason codes (engine.rates.explain_unit) -> Korean sentences. Raw codes are never shown. */
 export const REASON_TEXT: Record<string, string> = {
   EXCLUDED_WHEREABOUTS_UNKNOWN: "소재불명 소유자가 포함되어 동의율 산정 대상(분모)에서 제외되었습니다.",
-  JOINT_BELOW_THRESHOLD: "공유자 일부가 동의했지만 동의한 공유자 비율이 공유자 기준에 아직 미치지 못해 동의로 산정되지 않았습니다.",
-  LEGACY_UNIT: "소유자별 입력 이전의 동의 대상입니다(읽기 전용). 소유자 각자의 동의를 다시 입력하세요.",
+  JOINT_BELOW_THRESHOLD: "공동소유자 중 동의한 비율이 기준에 미치지 못해 동의로 산정되지 않았습니다.",
+  JOINT_COUNTS_MISSING: "공유자 동의 수(동의 인원/전체 인원)가 입력되지 않아 동의로 산정되지 않았습니다(공유자 동의 확인 중).",
+  JOINT_COUNT_STALE:
+    "입력된 공유자 전체 인원이 현재 소유자 수와 달라(입력 오류 또는 소유자 변경) 동의로 산정되지 않았습니다. 공유자 동의 수를 다시 입력하세요.",
   DOCUMENT_NOT_VERIFIED: "동의서 검증이 끝나지 않아 공식(잠정) 동의율에는 포함되지 않습니다.",
   INTENT_ONLY: "동의 의사만 확인되어 의사 확인 기준 동의율에는 포함됩니다.",
   INCLUDED: "의사 확인 기준과 공식(잠정) 동의율 모두에 동의로 포함됩니다.",
@@ -31,11 +33,6 @@ export function ExplainDialog({ voterId, ownerName, onClose }: Props) {
           <DialogTitle>산정 근거 — {ownerName}</DialogTitle>
           <DialogDescription>이 동의 대상이 동의율에 어떻게 반영되는지 설명합니다.</DialogDescription>
         </DialogHeader>
-        {q.data?.threshold && (q.data.owner_count ?? 1) > 1 && (
-          <p className="text-sm">
-            공유 대상: {q.data.owner_count}명 중 {q.data.agree_count}명 동의(검증된 동의서 {q.data.verified_agree_count}명), 기준 {q.data.threshold} 이상이면 동의입니다.
-          </p>
-        )}
         {q.isLoading ? (
           <p>불러오는 중…</p>
         ) : q.isError ? (

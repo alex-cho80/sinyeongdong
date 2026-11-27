@@ -55,7 +55,7 @@ export interface Column {
   label: string;
 }
 
-type Shape = "parcel" | "building" | "unit" | "owner" | "ownership" | "same_name" | "batch" | "joint" | "district" | "co_owner" | "public_land" | "legacy_joint";
+type Shape = "parcel" | "building" | "unit" | "owner" | "ownership" | "same_name" | "batch" | "joint" | "district" | "co_owner" | "public_land";
 
 /** Why an AGREE multi-owner unit is in neither rate (backend engine.rates.joint_status). */
 export const JOINT_REASON_LABEL: Record<string, string> = {
@@ -79,8 +79,7 @@ const SHAPE: Record<string, Shape> = {
   parcels_outside_official_list: "parcel",
   official_parcels_not_fetched: "parcel",
   import_batches_preview_pending: "batch",
-  joint_partial: "joint",
-  legacy_joint_consents: "legacy_joint",
+  agree_incomplete_joint: "joint",
   official_list_unconfirmed: "district",
   co_owner_count_mismatch: "co_owner",
   public_land_private_owner: "public_land",
@@ -124,27 +123,18 @@ const COLUMNS: Record<Shape, Column[]> = {
     { key: "parcel_list_source", label: "목록 출처" },
     { key: "parcel_count", label: "필지 수" },
   ],
-  // (0012) 공유 units whose members' agreement is below the joint threshold (derived, per population)
   joint: [
-    { key: "population", label: "구분" },
-    { key: "owner_display_name", label: "공유자" },
-    { key: "agree_count", label: "동의한 공유자" },
-    { key: "owner_count", label: "공유자 수" },
-    { key: "result", label: "단위 결과" },
-  ],
-  // (0012) legacy unit records (before per-owner consent) to re-enter per owner
-  legacy_joint: [
     { key: "owner_display_name", label: "소유자" },
-    { key: "intent", label: "이전 동의 상태" },
-    { key: "joint_agree_count", label: "이전 동의 인원" },
-    { key: "joint_total_count", label: "이전 전체 인원" },
-    { key: "owner_count", label: "소유자 수" },
+    { key: "joint_agree_count", label: "동의 인원" },
+    { key: "joint_total_count", label: "입력된 전체 인원" },
+    { key: "owner_count", label: "현재 소유자 수" },
+    { key: "reason", label: "사유" },
   ],
   co_owner: [
     { key: "pnu", label: "PNU" },
     { key: "address", label: "주소" },
-    { key: "owner_count", label: "토지 동의 대상 소유자 수" },
-    { key: "parcel_owner_count", label: "필지 소유자 수" },
+    { key: "owner_count", label: "현재 소유자 수" },
+    { key: "joint_total_count", label: "입력된 전체 인원" },
     { key: "co_owner_count", label: "공유지연명 공유인 수(참고)" },
   ],
   public_land: [
@@ -180,7 +170,6 @@ export function linkFor(check: string): { href: string; label: string } {
     case "batch":
       return { href: "/admin/imports", label: "가져오기" };
     case "joint":
-    case "legacy_joint":
     case "co_owner":
       return { href: "/admin/consents", label: "동의 대상자 관리" };
     case "public_land":

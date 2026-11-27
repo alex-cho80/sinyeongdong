@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SOURCE_LABELS } from "@/lib/dashboard";
 import { OWNERSHIP_CLASS_LABEL } from "@/lib/assets";
-import { HOUSING_LABEL, INTENT_LABEL } from "@/lib/consents";
+import { HOUSING_LABEL } from "@/lib/consents";
 import { errorMessage } from "@/lib/errors";
 import { ASSET_TYPE_LABEL } from "@/lib/history";
 import { WARNING_LABELS } from "@/lib/housing";
@@ -42,8 +42,6 @@ function cell(key: string, v: unknown): string {
   if (key === "kind" && (v === "PRIVATE" || v === "PUBLIC")) return v === "PUBLIC" ? "공공" : "개인";
   if (key === "created_at") return formatDateTime(String(v));
   if (key === "reason") return JOINT_REASON_LABEL[String(v)] ?? String(v);
-  if (key === "population") return v === "LAND" ? "토지" : v === "BUILDING" ? "건물" : String(v);
-  if (key === "result" || key === "intent") return INTENT_LABEL[String(v) as keyof typeof INTENT_LABEL] ?? String(v);
   if (key === "ownership_class") return OWNERSHIP_CLASS_LABEL[String(v)] ?? String(v);
   if (key === "warnings") return Array.isArray(v) && v.length ? v.map((w) => WARNING_LABELS[String(w)] ?? String(w)).join(", ") : "—";
   return String(v);

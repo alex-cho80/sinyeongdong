@@ -76,12 +76,13 @@ describe("hint and warning logic", () => {
     expect(ownerKindHint(null, "PRIVATE")).toBeNull();
   });
 
-  it("co-owner mismatch: the unit's owner count differs; single owners and missing data never warn (0012: no joint totals)", () => {
-    expect(coOwnerMismatch({ parcel_co_owner_counts: [3], owner_count: 2 })).toBe(true);
-    expect(coOwnerMismatch({ parcel_co_owner_counts: [3], owner_count: 3 })).toBe(false);
-    expect(coOwnerMismatch({ parcel_co_owner_counts: [1], owner_count: 1 })).toBe(false);
-    expect(coOwnerMismatch({ parcel_co_owner_counts: [], owner_count: 3 })).toBe(false);
-    expect(coOwnerMismatch({ owner_count: 3 })).toBe(false);
+  it("co-owner mismatch: owner count or entered total differs; single owners and missing data never warn", () => {
+    expect(coOwnerMismatch({ parcel_co_owner_counts: [3], owner_count: 2, joint_total_count: null })).toBe(true);
+    expect(coOwnerMismatch({ parcel_co_owner_counts: [3], owner_count: 3, joint_total_count: 2 })).toBe(true);
+    expect(coOwnerMismatch({ parcel_co_owner_counts: [3], owner_count: 3, joint_total_count: 3 })).toBe(false);
+    expect(coOwnerMismatch({ parcel_co_owner_counts: [1], owner_count: 1, joint_total_count: null })).toBe(false);
+    expect(coOwnerMismatch({ parcel_co_owner_counts: [], owner_count: 3, joint_total_count: 2 })).toBe(false);
+    expect(coOwnerMismatch({ owner_count: 3, joint_total_count: null })).toBe(false);
   });
 
   it("reference text", () => {
@@ -91,7 +92,7 @@ describe("hint and warning logic", () => {
   });
 
   it("validation lists have their own columns and fix links", () => {
-    expect(columnsFor("co_owner_count_mismatch").map((c) => c.key)).toEqual(["pnu", "address", "owner_count", "parcel_owner_count", "co_owner_count"]);
+    expect(columnsFor("co_owner_count_mismatch").map((c) => c.key)).toEqual(["pnu", "address", "owner_count", "joint_total_count", "co_owner_count"]);
     expect(columnsFor("public_land_private_owner").map((c) => c.key)).toContain("ownership_class");
     expect(linkFor("co_owner_count_mismatch").href).toBe("/admin/consents");
     expect(linkFor("public_land_private_owner").href).toBe("/admin/owners");

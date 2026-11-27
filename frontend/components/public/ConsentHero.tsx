@@ -6,10 +6,8 @@ import {
   formatTargetPercent,
   targetAriaText,
   isSuppressed,
-  POPULATION_BASIS,
-  POPULATION_TITLE,
   type PolicyTarget,
-  type PopulationSummary,
+  type PublicSummary,
 } from "@/lib/public";
 import { cn } from "@/lib/utils";
 
@@ -42,14 +40,14 @@ export function EmptyHint() {
 }
 
 /** One thick bar: the 달성 fill and (only with an approved target) the 목표 marker. */
-function AchievedBar({ rate, target, label }: { rate: number; target: PolicyTarget | null; label: string }) {
+function AchievedBar({ rate, target }: { rate: number; target: PolicyTarget | null }) {
   const pct = pctOf(rate);
   const tPct = target ? pctOf(target.num / target.den) : null;
   return (
     <div className={cn("relative", tPct !== null ? "mb-9 mt-6" : "mt-6")}>
       <div
         role="progressbar"
-        aria-label={label}
+        aria-label="달성 동의율"
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct}
@@ -77,15 +75,12 @@ function AchievedBar({ rate, target, label }: { rate: number; target: PolicyTarg
 }
 
 /**
- * (M, 0012) One rate card per population — 건물 동의율 / 토지 동의율, side by side, never combined: the
- * 달성 figure (the 의사 확인 기준 rate, labelled 잠정 while provisional; the 공식 rate only when the
- * result is OFFICIAL with a number) and this population's 목표 (only an approved target from the API).
+ * (M) The one hero: 달성 동의율 (the 의사 확인 기준 rate, labelled 잠정 while provisional; the 공식 rate only
+ * when the result is OFFICIAL with a number) and 목표 동의율 (only an approved policy target from the API).
  * A gap / 도달 line only for an OFFICIAL figure — a provisional number never gets a 달성/미달 verdict.
  */
-export function ConsentHero({ data, intentState, minCell = 5 }: { data: PopulationSummary; intentState: RateState; minCell?: number }) {
-  const status = data.status;
-  const title = POPULATION_TITLE[data.population];
-  const hid = `achieved-h-${data.population}`;
+export function ConsentHero({ data, intentState }: { data: PublicSummary; intentState: RateState }) {
+  const status = data.official_status;
   const unavailable = status === "UNAVAILABLE";
   const officialRate = status === "OFFICIAL" ? data.official_rate : null;
   const intentRate = unavailable ? null : data.intent_rate;
@@ -93,12 +88,11 @@ export function ConsentHero({ data, intentState, minCell = 5 }: { data: Populati
   const state: RateState = figure !== null ? "rate" : intentState === "rate" ? "unverified" : intentState;
   const target = data.target ?? null;
   const basis = officialRate !== null ? "공식 동의율" : status === "PROVISIONAL" ? "의사 확인 기준 · 잠정" : "의사 확인 기준";
-  // PROVISIONAL reasons, and the reason an outdated result is unavailable (재계산 전)
-  const reasons = status !== "OFFICIAL" ? (data.provisional_reasons ?? []) : [];
+  const reasons = status === "PROVISIONAL" ? (data.provisional_reasons ?? []) : [];
   const agreeVisible = !isSuppressed(data.counts.agree) && data.counts.agree > 0 ? data.counts.agree : null;
   const band = state === "withheld" ? (data.intent_rate_band ?? null) : null;
   const reason =
-    state === "withheld" ? withheldReason(minCell) : state === "unverified" ? (unavailable ? "대상 확정 전입니다." : "현재 산정할 수 없습니다.") : null;
+    state === "withheld" ? withheldReason(data.min_cell ?? 5) : state === "unverified" ? (unavailable ? "대상 확정 전입니다." : "현재 산정할 수 없습니다.") : null;
 
   let verdict: ReactNode = null;
   if (figure !== null && target) {
@@ -129,18 +123,17 @@ export function ConsentHero({ data, intentState, minCell = 5 }: { data: Populati
 
   return (
     <section
-      aria-labelledby={hid}
-      data-testid={`hero-${data.population}`}
-      className="rounded-2xl border border-pub-border border-t-4 border-t-pub-accent bg-pub-surface p-5 shadow-sm sm:p-6"
+      aria-labelledby="achieved-h"
+      data-testid="hero"
+      className="rounded-2xl border border-pub-border border-t-4 border-t-pub-accent bg-pub-surface p-5 shadow-sm sm:p-8"
     >
-      <div className={cn("grid gap-5", target && "sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end sm:gap-6")}>
-        <div className="min-w-0">
-          <h2 id={hid} className="text-lg font-bold text-pub-ink sm:text-xl">
-            {title}
+      <div className={cn("grid gap-6", target && "md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-10")}>
+        <div>
+          <h2 id="achieved-h" className="text-lg font-bold text-pub-ink sm:text-xl">
+            달성 동의율
           </h2>
-          <p className="text-sm text-pub-muted">{POPULATION_BASIS[data.population]} · 달성 동의율</p>
           {figure !== null ? (
-            <p data-testid={`hero-figure-${data.population}`} className="mt-3 text-5xl font-bold leading-none tracking-tight tabular-nums text-pub-navy sm:text-6xl">{formatPercent(figure)}</p>
+            <p className="mt-3 text-6xl font-bold leading-none tracking-tight tabular-nums text-pub-navy sm:text-7xl">{formatPercent(figure)}</p>
           ) : (
             <p data-testid="hero-headline" className="mt-3 text-4xl font-bold text-pub-muted">
               {HEADLINE[state as Exclude<RateState, "rate">]}
@@ -158,9 +151,9 @@ export function ConsentHero({ data, intentState, minCell = 5 }: { data: Populati
         </div>
 
         {target && (
-          <div data-testid={`target-block-${data.population}`} className="border-t border-pub-border pt-4 sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0 sm:text-right">
-            <h3 className="text-base font-bold text-pub-ink">목표</h3>
-            <p data-testid={`target-percent-${data.population}`} className="mt-2 text-4xl font-bold tabular-nums tracking-tight text-pub-ink">
+          <div data-testid="target-block" className="border-t border-pub-border pt-5 md:border-l md:border-t-0 md:pl-10 md:pt-0 md:text-right">
+            <h2 className="text-lg font-bold text-pub-ink sm:text-xl">목표 동의율</h2>
+            <p data-testid="target-percent" className="mt-3 text-5xl font-bold tabular-nums tracking-tight text-pub-ink sm:text-6xl">
               {formatTargetPercent(target)}
             </p>
             <p className="mt-2 text-base font-semibold text-pub-muted">승인된 정책 기준</p>
@@ -168,7 +161,7 @@ export function ConsentHero({ data, intentState, minCell = 5 }: { data: Populati
         )}
       </div>
 
-      {figure !== null && <AchievedBar rate={figure} target={target} label={title} />}
+      {figure !== null && <AchievedBar rate={figure} target={target} />}
 
       {(verdict || reason || (state === "withheld" && (agreeVisible !== null || band !== null))) && (
         <div className="mt-4 space-y-2">
@@ -213,9 +206,9 @@ export function ConsentHero({ data, intentState, minCell = 5 }: { data: Populati
       )}
 
       {!target && (
-        <p data-testid={`target-pending-${data.population}`} className="mt-5 flex items-center gap-1.5 border-t border-pub-border pt-4 text-base text-pub-muted">
+        <p data-testid="target-pending" className="mt-5 flex items-center gap-1.5 border-t border-pub-border pt-4 text-base text-pub-muted">
           <Info aria-hidden="true" className="h-4 w-4 shrink-0" />
-          {data.population === "LAND" ? "토지 목표 동의율은 정책에서 정해지면 표시됩니다" : TARGET_PENDING}
+          {TARGET_PENDING}
         </p>
       )}
     </section>

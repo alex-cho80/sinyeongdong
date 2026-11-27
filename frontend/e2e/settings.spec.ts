@@ -5,9 +5,7 @@ import { ADMIN_ROLE, SUPER, csrf, sessions, useSeededDatabase } from "./helpers"
 /**
  * Task 15C: 데이터 검증, 시스템 설정 (산정 정책 + 사용자 관리), 변경 이력.
  * Synthetic data from seed_consents.py (테스트빌라 + 소유자 A/B/C on units; the parcel has NO
- * land ownership, so the rates stay 잠정 until the test records one). Runs in order; no fixed sleeps.
- * (0012) two rates: the 건물 동의율 becomes OFFICIAL with the building target; the 토지 동의율 stays 잠정
- * (LAND_TARGET_NOT_SET) until the test types a land target through the guided dialog.
+ * land ownership, so the rate stays 잠정 until the test records one). Runs in order; no fixed sleeps.
  * The target ratio below is an arbitrary TEST value typed by the test; the product never suggests one.
  */
 test.describe.configure({ mode: "serial" });
@@ -17,8 +15,7 @@ const contextFor = sessions();
 const TEST_RATIO = ["1", "2"] as const; // numerator / denominator typed by the test (I2: exact fractions)
 const PARCEL_PNU = "9999900000000000001";
 
-type Block = { status: string; target_ratio: number | null; additional_needed: number | null };
-type Pub = { building: Block; land: Block };
+type Pub = { official_status: string; target_ratio: number | null; additional_needed: number | null };
 
 /** Public summary (the e2e profile sets PUBLIC_CACHE_SECONDS=2 and a high PUBLIC_RATE_LIMIT, so a
  *  429 is not expected any more; it is still tolerated and simply polled again). */
@@ -39,10 +36,7 @@ async function shoot(page: Page, name: string) {
 
 /** Admin view of the latest snapshot (not rate limited, not cached). */
 async function snapshot(ctx: BrowserContext) {
-  type Rate = { provisional: boolean; target_reached: boolean | null; reasons: string[] } | null;
-  const d = (await (await ctx.request.get("/api/admin/dashboard")).json()) as {
-    latest_snapshot: { provisional: boolean; policy_version: number; building_rate: Rate; land_rate: Rate };
-  };
+  const d = (await (await ctx.request.get("/api/admin/dashboard")).json()) as { latest_snapshot: { provisional: boolean; policy_version: number; target_reached: boolean | null } };
   return d.latest_snapshot;
 }
 
@@ -118,14 +112,13 @@ test("policy: typed draft, explicit approval, public summary stays 잠정 until 
   const snap = await snapshot(ctx);
   expect(snap.policy_version).toBe(1);
   expect(snap.provisional).toBe(true);
-  expect(snap.building_rate!.target_reached).toBeNull();
+  expect(snap.target_reached).toBeNull();
   let prov: Pub | null = null;
   await expect
-    .poll(async () => (prov = await publicSummary(ctx))?.building.status ?? "RATE_LIMITED", { timeout: 15_000, intervals: [500, 1_000] })
+    .poll(async () => (prov = await publicSummary(ctx))?.official_status ?? "RATE_LIMITED", { timeout: 15_000, intervals: [500, 1_000] })
     .toBe("PROVISIONAL");
-  expect(prov!.building.target_ratio).toBeNull();
-  expect(prov!.building.additional_needed).toBeNull();
-  expect(prov!.land.status).toBe("PROVISIONAL");
+  expect(prov!.target_ratio).toBeNull();
+  expect(prov!.additional_needed).toBeNull();
 
   // C1: nothing is OFFICIAL without the official 편입 필지 list -> register the district and list the
   // seeded parcel through the real import endpoints (district_parcels kind)
@@ -162,19 +155,12 @@ test("policy: typed draft, explicit approval, public summary stays 잠정 until 
     data: { note: "e2e: 구청 확인 공문" },
   });
   expect(conf.status()).toBe(200);
-  const after = await snapshot(ctx);
-  expect(after.building_rate!.provisional).toBe(false); // 건물 동의율: official
-  // 토지 동의율: version 1 has no land target -> still 잠정, so the snapshot as a whole is too
-  expect(after.land_rate!.provisional).toBe(true);
-  expect(after.land_rate!.reasons).toContain("LAND_TARGET_NOT_SET");
-  expect(after.provisional).toBe(true);
+  expect((await snapshot(ctx)).provisional).toBe(false);
   let official: Pub | null = null;
   await expect
-    .poll(async () => (official = await publicSummary(ctx))?.building.status ?? "RATE_LIMITED", { timeout: 15_000, intervals: [500, 1_000] })
+    .poll(async () => (official = await publicSummary(ctx))?.official_status ?? "RATE_LIMITED", { timeout: 15_000, intervals: [500, 1_000] })
     .toBe("OFFICIAL");
-  expect(official!.building.target_ratio).toBe(0.5);
-  expect(official!.land.status).toBe("PROVISIONAL");
-  expect(official!.land.target_ratio).toBeNull();
+  expect(official!.target_ratio).toBe(0.5);
 
   await page.goto("/admin/validation");
   await expect(page.getByTestId("count-parcels_without_ownership")).toHaveText("0");
@@ -206,13 +192,7 @@ test("목표 동의율 (N): edit through the guided dialog = a new version, appr
   await expect(dlg.getByText("= 75%").first()).toBeVisible(); // the joint threshold 3/4 typed earlier echoes too
   await dlg.getByRole("radio", { name: /^이상/ }).check();
   await expect(dlg.getByTestId("rule-example")).toContainText("80명 중 60명이면 달성");
-  // (0012) the 토지 동의율 target (a TEST value typed by the test; never seeded or suggested)
-  await expect(dlg.getByLabel("토지 목표 동의율 분자", { exact: true })).toHaveValue("");
-  await dlg.getByLabel("토지 목표 동의율 분자", { exact: true }).fill("3");
-  await dlg.getByLabel("토지 목표 동의율 분모", { exact: true }).fill("10");
-  await dlg.getByRole("radio", { name: "토지 동의율 이상" }).check();
-  await expect(dlg.getByRole("radio", { name: /토지 공유자는 1인으로/ })).toBeChecked(); // v1's own choice
-  await expect(dlg.getByTestId("target-diff")).toContainText("2개 항목 변경");
+  await expect(dlg.getByTestId("target-diff")).toContainText("1개 항목 변경");
   await dlg.getByLabel("변경 사유 (필수, 500자 이하)").fill("e2e: 목표 변경 시험");
   await dlg.evaluate((el) => el.scrollTo(0, 0));
   await shoot(page, "settings-target-dialog-top-1280");
@@ -226,22 +206,17 @@ test("목표 동의율 (N): edit through the guided dialog = a new version, appr
   await expect(card.getByTestId("target-value")).toHaveText("75% 이상 (3/4)");
   await expect(card).toContainText("승인됨 · 정책 버전 2");
   await expect(card).toContainText("e2e: 목표 변경 시험");
-  await expect(card.getByTestId("land-target-value")).toContainText("30% 이상 (3/10)");
   // version 1 is still listed unchanged (immutable history)
   const rows = page.getByRole("table", { name: "정책 버전 목록" });
   await expect(rows.getByRole("row").filter({ hasText: "1/2 (50.00%)" })).toHaveCount(1);
   await shoot(page, "settings-target-approved-1280");
 
-  const snap = await snapshot(ctx);
-  expect(snap.policy_version).toBe(2);
-  expect(snap.provisional).toBe(false); // both rates now have a target and no blocker
+  expect((await snapshot(ctx)).policy_version).toBe(2);
   let pub: Pub | null = null;
   await expect
-    .poll(async () => (pub = await publicSummary(ctx))?.building.target_ratio ?? null, { timeout: 15_000, intervals: [500, 1_000] })
+    .poll(async () => (pub = await publicSummary(ctx))?.target_ratio ?? null, { timeout: 15_000, intervals: [500, 1_000] })
     .toBe(0.75);
-  expect(pub!.building.status).toBe("OFFICIAL");
-  expect(pub!.land.status).toBe("OFFICIAL");
-  expect(pub!.land.target_ratio).toBe(0.3);
+  expect(pub!.official_status).toBe("OFFICIAL");
 
   // the admin 종합 대시보드 summary (and no horizontal scroll at 375)
   await page.goto("/admin");
@@ -259,12 +234,11 @@ test("목표 동의율 (N): edit through the guided dialog = a new version, appr
 
 test("history shows the consent change made in this spec, with the actor email", async ({ browser }) => {
   const admin = await contextFor(browser, ADMIN_ROLE);
-  // (0012) consent is entered per OWNER
-  const list = (await (await admin.request.get("/api/admin/consents?page_size=200&population=BUILDING")).json()) as {
-    items: { members: { owner_id: string; display_name: string; version: number }[] }[];
+  const list = (await (await admin.request.get("/api/admin/consents?page_size=200")).json()) as {
+    items: { voter_id: string; owner_display_name: string; version: number }[];
   };
-  const b = list.items.flatMap((u) => u.members).find((m) => m.display_name === "소유자 B")!;
-  const put = await admin.request.put(`/api/admin/consents/owners/${b.owner_id}`, { headers: await csrf(admin), data: { intent: "AGREE", version: b.version } });
+  const b = list.items.find((r) => r.owner_display_name === "소유자 B")!;
+  const put = await admin.request.put(`/api/admin/consents/${b.voter_id}`, { headers: await csrf(admin), data: { intent: "AGREE", version: b.version } });
   expect(put.status()).toBe(200);
   await admin.close();
 
@@ -274,7 +248,7 @@ test("history shows the consent change made in this spec, with the actor email",
   await page.getByRole("link", { name: "변경 이력 보기" }).click();
   await expect(page).toHaveURL(/\/admin\/reports\/history$/);
   const table = page.getByRole("table", { name: "동의 변경 이력" });
-  const row = table.getByRole("row").filter({ hasText: `소유자 ${b.owner_id.slice(0, 8)}` }).filter({ hasText: "의사: 미확인 → 동의" });
+  const row = table.getByRole("row").filter({ hasText: b.voter_id }).filter({ hasText: "의사: 미확인 → 동의" });
   await expect(row).toContainText(ADMIN_ROLE);
   await expect(row).not.toContainText("소유자 B"); // no owner names in consent history
 

@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { CircleAlert, CircleCheck, Inbox, TriangleAlert } from "lucide-react";
-import { Fragment } from "react";
 import { StatusBadge, type BadgeKind } from "@/components/admin/StatusBadge";
 import { TableFrame } from "@/components/admin/list-controls";
 import { TargetRateSummary } from "@/components/admin/TargetRateSummary";
@@ -20,13 +19,12 @@ import {
   type Coverage,
   type Dashboard,
   type DashConnection,
-  type DashRate,
   type DashSnapshot,
   type HouseholdMetrics,
   type RecentActivity,
 } from "@/lib/dashboard";
 import { errorMessage } from "@/lib/errors";
-import { formatDate, formatDateTime, formatNumber, formatPercent, formatTargetPercent, usePublicSummary, type OfficialStatus } from "@/lib/public";
+import { formatDate, formatDateTime, formatNumber, usePublicSummary, type OfficialStatus } from "@/lib/public";
 
 const CONN_BADGE: Record<DashConnection["status"], BadgeKind> = { CONNECTED: "CONNECTED", ERROR: "ERROR", NOT_CONFIGURED: "NONE" };
 
@@ -106,75 +104,53 @@ function Reasons({ snap, provisionalOwners }: { snap: DashSnapshot; provisionalO
   );
 }
 
-const RATE_TITLE = { BUILDING: "건물 동의율", LAND: "토지 동의율" } as const;
-
-/** (0012) one population's card: 의사 확인 기준 bar with its target marker (only when that target exists
- *  and the result is OFFICIAL), the 잠정/공식 chip, its own reasons and counts. */
-function RateCard({ rate, population }: { rate: DashRate | null; population: "BUILDING" | "LAND" }) {
-  const title = RATE_TITLE[population];
-  if (!rate)
-    return (
-      <RateBar label={title} basis={population === "BUILDING" ? "건물·호 소유자 기준" : "토지 소유자 수 기준"} rate={null} status="UNAVAILABLE"
-        reason="이전 버전의 결과라 표시하지 않습니다. 재계산하면 바뀝니다." />
-    );
-  const status: OfficialStatus = !rate.denominator ? "UNAVAILABLE" : rate.provisional ? "PROVISIONAL" : "OFFICIAL";
-  const official = status === "OFFICIAL";
-  const t = rate.target;
-  const c = rate.counts_by_result;
-  const own = (rate.reasons ?? []).filter((r) => r === "LAND_TARGET_NOT_SET");
-  return (
-    <RateBar
-      label={title}
-      basis={`${population === "BUILDING" ? "건물·호 소유자" : "토지 소유자 수"} 기준 · 의사 확인 기준(동의 의사 / 전체 대상)`}
-      rate={rate.intent_rate}
-      status={status}
-      // the marker only for an approved target of an OFFICIAL result (a provisional figure gets no verdict line)
-      target={official && t ? t.num / t.den : null}
-      reason={
-        rate.intent_rate === null
-          ? "현재 산정할 수 없습니다."
-          : official
-            ? `공식 동의율 ${rate.official_rate === null ? "—" : formatPercent(rate.official_rate)}${t ? (rate.target_reached ? " · 목표 달성" : ` · 목표까지 ${rate.additional_needed ?? "—"}명(단위) 더 필요`) : ""}`
-            : `잠정 값입니다. ${t ? `목표 ${formatTargetPercent({ ...t })} ${t.op === "GT" ? "초과" : "이상"} — 잠정이라 판정하지 않습니다.` : "목표가 정해지지 않았습니다."}`
-      }
-    >
-      {own.length > 0 && (
-        <p data-testid={`land-target-missing`} className="mb-2 text-sm text-consent-pending-text">
-          {BLOCKER_LABELS.LAND_TARGET_NOT_SET}
-        </p>
-      )}
-      {c && (
-        <ConsentComposition
-          shares={rate.intent_rate !== null}
-          counts={{ agree: c.AGREE ?? 0, disagree: c.DISAGREE ?? 0, pending: c.PENDING ?? 0, unknown: c.UNKNOWN ?? 0 }}
-        />
-      )}
-      {(rate.joint_partial ?? 0) > 0 && (
-        <p data-testid={`snapshot-joint-partial-${population}`} className="mt-2 text-sm text-muted-foreground">
-          공유 대상 중 기준 미달{" "}
-          <Link href="/admin/validation" className="text-primary underline-offset-4 hover:underline">
-            {formatNumber(rate.joint_partial!)}건
-          </Link>{" "}
-          (동의율 미반영)
-        </p>
-      )}
-    </RateBar>
-  );
-}
-
 function Snapshot({ snap, provisionalOwners }: { snap: DashSnapshot; provisionalOwners: number }) {
-  // null means "cannot be computed": never shown as 0%; the two rates are never combined
+  // null means "cannot be computed": never shown as 0%
+  const officialStatus: OfficialStatus = snap.official_rate === null ? "UNAVAILABLE" : snap.provisional ? "PROVISIONAL" : "OFFICIAL";
+  const c = snap.counts_by_intent;
+  const incomplete = typeof snap.agree_incomplete_joint === "number" ? snap.agree_incomplete_joint : 0;
   return (
     <div data-testid="snapshot" className="space-y-4">
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div data-testid="dash-rate-BUILDING">
-          <RateCard rate={snap.building_rate} population="BUILDING" />
-        </div>
-        <div data-testid="dash-rate-LAND">
-          <RateCard rate={snap.land_rate} population="LAND" />
-        </div>
+      <div className="grid gap-4 md:grid-cols-2">
+        <RateBar
+          label="의사 확인 기준 동의율"
+          basis="동의 의사를 밝힌 대상자 / 전체 동의 대상자"
+          rate={snap.intent_rate}
+          reason={snap.intent_rate === null ? "현재 산정할 수 없습니다." : undefined}
+        />
+        <RateBar
+          label="공식(잠정) 동의율"
+          basis="검증이 끝난 동의만 반영한 값"
+          rate={snap.official_rate}
+          status={officialStatus}
+          reason={
+            snap.official_rate === null
+              ? "검증이 끝나지 않아 아직 산정하지 않았습니다."
+              : snap.provisional
+                ? "검증이 끝나지 않은 잠정 값입니다. 확정 전에 달라질 수 있습니다."
+                : "승인된 정책 기준의 공식 값입니다."
+          }
+        />
       </div>
       <Reasons snap={snap} provisionalOwners={provisionalOwners} />
+      {c && (
+        <section aria-labelledby="dash-comp" className="rounded-2xl border border-pub-border bg-pub-surface p-5">
+          <h3 id="dash-comp" className="mb-3 text-base font-bold text-pub-ink">
+            동의 현황 구성 (관리자 원자료)
+          </h3>
+          <ConsentComposition
+            // 산정 불가 rate: counts only — a share would read as the rate that cannot be determined
+            shares={snap.intent_rate !== null}
+            counts={{
+              agree: Math.max(0, (c.AGREE ?? 0) - incomplete),
+              agree_incomplete_joint: incomplete,
+              disagree: c.DISAGREE ?? 0,
+              pending: c.PENDING ?? 0,
+              unknown: c.UNKNOWN ?? 0,
+            }}
+          />
+        </section>
+      )}
       <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
         <div className="flex gap-2">
           <dt>산정 기준일</dt>
@@ -184,6 +160,16 @@ function Snapshot({ snap, provisionalOwners }: { snap: DashSnapshot; provisional
           <dt>마지막 갱신</dt>
           <dd className="font-medium text-foreground">{formatDateTime(snap.created_at)}</dd>
         </div>
+        {incomplete > 0 && (
+          <div data-testid="snapshot-incomplete-joint" className="flex gap-2">
+            <dt>공유자 동의 확인 중 (동의율 미반영)</dt>
+            <dd className="font-medium text-foreground">
+              <Link href="/admin/validation" className="text-primary underline-offset-4 hover:underline">
+                {formatNumber(incomplete)}건
+              </Link>
+            </dd>
+          </div>
+        )}
         {snap.unverified_asset_count !== null && snap.unverified_asset_count > 0 && (
           <div className="flex gap-2">
             <dt>미검증 자산</dt>
@@ -443,14 +429,12 @@ function PublicPreview() {
         <p className="mt-2 text-sm text-muted-foreground">주민 화면 요약을 불러오지 못했습니다.</p>
       ) : (
         <dl className="mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
-          {([["건물", d.building], ["토지", d.land]] as const).map(([w, r]) => (
-            <Fragment key={w}>
-              <dt className="text-muted-foreground">{w} 동의율 (의사 확인 기준)</dt>
-              <dd className="font-medium">
-                {r.status === "UNAVAILABLE" ? "산정 불가" : `${rate(r.intent_rate)}${r.status === "PROVISIONAL" ? " (잠정)" : ""}`}
-              </dd>
-            </Fragment>
-          ))}
+          <dt className="text-muted-foreground">의사 확인 기준 동의율</dt>
+          <dd className="font-medium">{rate(d.intent_rate)}</dd>
+          <dt className="text-muted-foreground">공식(잠정) 동의율</dt>
+          <dd className="font-medium">
+            {d.official_status === "UNAVAILABLE" ? "산정 불가" : `${rate(d.official_rate)}${d.official_status === "PROVISIONAL" ? " (잠정)" : ""}`}
+          </dd>
           <dt className="text-muted-foreground">데이터 구분</dt>
           <dd className="font-medium">{d.data_source === "MOCK" || d.data_source === "MIXED" ? "시험 데이터 포함" : d.data_source === "NONE" ? "집계 대상 없음" : "실제 데이터"}</dd>
           <dt className="text-muted-foreground">산정 기준일</dt>

@@ -1,9 +1,7 @@
 """Seed / clear SYNTHETIC consent-entry data in the throwaway e2e database (backend image).
 
-seed:  one building (테스트빌라) on one parcel with three units owned by 소유자 A / B / C (one 건물
-       unit each, all intent UNKNOWN); the parcel has no land ownership
-seed-land: (0012) gives each of A / B / C the 대지권 (LAND share) of the parcel, as the app does when
-       a 호 owner is assigned, so the 토지 population has ONE 공유 unit of A, B and C plus three throwaway users sharing the e2e password / TOTP
+seed:  one building (테스트빌라) on one parcel with three units owned by 소유자 A / B / C (one voter
+       unit each, all intent UNKNOWN) plus three throwaway users sharing the e2e password / TOTP
        secret: DATA_ENTRY, CONSENT_REVIEWER, READ_ONLY, ADMIN (the SUPER_ADMIN comes from seed_e2e.py).
 clear: removes everything seeded and every other data row (all tables except users/sessions and the
        e2e SUPER_ADMIN), so the database is empty again for the public empty-state test.
@@ -108,30 +106,6 @@ def seed() -> None:
                     owner_id=owner.id, asset_type=AssetType.UNIT, asset_id=unit.id,
                     share_num=1, share_den=1, verified=True,
                 ))
-
-        db.flush()
-        rebuild_voter_units(db)
-        recalculate(db)
-        db.commit()
-
-
-def seed_land() -> None:
-    """(0012) the 대지권 of 소유자 A / B / C on the seeded parcel (run after seed())."""
-    _guard()
-    from app.db import get_engine
-    from app.models import AssetType, Owner, Ownership, Parcel
-    from app.services.consent_service import rebuild_voter_units, recalculate
-
-    with sessionmaker(bind=get_engine())() as db:
-        parcel = db.scalar(select(Parcel).where(Parcel.pnu == "9999900000000000001"))
-        for letter, _ho in OWNERS:
-            owner = db.scalar(select(Owner).where(Owner.external_key == f"E2E-OWNER-{letter}"))
-            if not db.scalar(select(Ownership).where(
-                Ownership.owner_id == owner.id, Ownership.asset_type == AssetType.LAND,
-                Ownership.asset_id == parcel.id,
-            )):
-                db.add(Ownership(owner_id=owner.id, asset_type=AssetType.LAND, asset_id=parcel.id,
-                                 share_num=1, share_den=3, verified=True))
         db.flush()
         rebuild_voter_units(db)
         recalculate(db)
@@ -159,10 +133,12 @@ def seed_gis() -> None:
         AssetType,
         Building,
         BuildingParcel,
+        ConsentRecord,
         District,
         Owner,
         Ownership,
         Parcel,
+        VoterUnitRow,
     )
     from app.services.consent_service import rebuild_voter_units, recalculate
 
@@ -206,11 +182,10 @@ def seed_gis() -> None:
         db.flush()
         rebuild_voter_units(db)
         db.flush()
-        # (0012) consent is per OWNER: set each owner's own record (created by the rebuild)
-        from app.models import OwnerConsent
-
         for owner, intent in wanted:
-            rec = db.scalars(select(OwnerConsent).where(OwnerConsent.owner_id == owner.id)).one()
+            vid = next(v for v, ids in db.execute(select(VoterUnitRow.voter_id, VoterUnitRow.owner_ids))
+                       if str(owner.id) in ids)
+            rec = db.scalars(select(ConsentRecord).where(ConsentRecord.voter_id == vid)).one()
             rec.intent = intent
         db.flush()
         recalculate(db)
@@ -239,5 +214,5 @@ def clear() -> None:
 
 if __name__ == "__main__":
     action = sys.argv[1] if len(sys.argv) > 1 else "seed"
-    {"seed": seed, "seed-land": seed_land, "seed-gis": seed_gis, "clear": clear}[action]()
+    {"seed": seed, "seed-gis": seed_gis, "clear": clear}[action]()
     print(f"consent e2e {action} done")

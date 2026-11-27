@@ -10,19 +10,19 @@ import { unitPlaceLabel } from "@/lib/units";
 import { X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { MemberConsent } from "@/components/admin/MemberConsent";
+import { IntentSelect } from "@/components/admin/IntentSelect";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api";
 import {
   HOUSING_LABEL,
-  POPULATION_LABEL,
   capabilitiesFor,
   shortId,
   useSetConsent,
+  type ConsentRow,
   type Intent,
 } from "@/lib/consents";
 import { mapColors } from "@/lib/theme";
-import { MIXED_SWATCH_CSS, isKnownStatus, PARTIAL_LABEL, STATUS_COLOR, scheduleGisRefresh, statusLabel, useParcelDetail, type ParcelDetail, type ParcelStatus } from "@/lib/gis";
+import { MIXED_SWATCH_CSS, isKnownStatus, PARTIAL_LABEL, STATUS_COLOR, scheduleGisRefresh, statusLabel, useParcelDetail, type ParcelDetail, type ParcelStatus, type VoterUnit } from "@/lib/gis";
 import { useSession } from "@/lib/session";
 
 interface Props {
@@ -30,6 +30,34 @@ interface Props {
   onClose: () => void;
   /** the server-confirmed status of a parcel changed (after a save): recolour it on the map */
   onStatus: (pnu: string, status: ParcelStatus) => void;
+}
+
+/** The consent row the shared queue needs; only what the PUT and the optimistic rules read. */
+function rowOf(u: VoterUnit, d: ParcelDetail): ConsentRow {
+  return {
+    voter_id: u.voter_id,
+    jibun: d.address,
+    building_name: null,
+    housing_type: null,
+    dong: null,
+    ho: null,
+    owner_display_name: u.owners.join(", ") || null,
+    excluded: u.excluded,
+    unit_reasons: [],
+    active: true,
+    intent: u.intent,
+    document_submitted: u.document_submitted,
+    document_verified: u.document_verified,
+    confirmed_on: null,
+    agreed_on: null,
+    method: null,
+    note: null,
+    joint_agree_count: null, joint_total_count: null,
+    owner_count: u.owners.length, // display only here: the map panel never edits co-owner counts
+    updated_by: null,
+    updated_at: null,
+    version: u.version,
+  };
 }
 
 const fmtCount = (n: number | null) => (n === null || n === undefined ? "미확인" : String(n));
@@ -202,30 +230,34 @@ export function ParcelPanel({ pnu, onClose, onStatus }: Props) {
               <ul className="mt-2 space-y-3">
                 {d.voter_units.map((u) => {
                   const name = u.owners.length > 0 ? u.owners.join(", ") : shortId(u.voter_id);
-                  // (0012) consent is per OWNER; a 공유 unit shows each owner and the derived result
-                  const chosen = Object.fromEntries(
-                    u.members.filter((m) => pending[m.owner_id]).map((m) => [m.owner_id, { intent: pending[m.owner_id]!, version: Number.MAX_SAFE_INTEGER }]),
-                  );
-                  const locked = u.members.some((m) => refreshing.has(m.owner_id));
+                  const shown = pending[u.voter_id] ?? u.intent;
+                  const busy = editor.busy.has(`${u.voter_id}:intent`);
                   return (
                     <li key={u.voter_id} className="rounded-md border border-border p-2.5">
                       <div className="flex items-baseline justify-between gap-2">
-                        <span className="font-medium">
-                          <span className="mr-1 rounded bg-muted px-1.5 py-0.5 text-xs">{POPULATION_LABEL[u.population]}</span>
-                          {name}
-                        </span>
+                        <span className="font-medium">{name}</span>
                         <span className="font-mono text-xs text-muted-foreground" title="동의 대상 ID(일부)">
                           {shortId(u.voter_id)}
                         </span>
                       </div>
-                      <div className="mt-1.5">
-                        <MemberConsent unit={u} editor={editor} caps={locked ? { ...caps, data: false } : caps} label={name} chosen={chosen}
-                          onChosen={(ownerId, intent) => setPending((p) => ({ ...p, [ownerId]: intent }))} />
-                      </div>
+                      <IntentSelect
+                        className="mt-1.5"
+                        aria-label={`${name} 동의 상태`}
+                        value={shown}
+                        busy={busy}
+                        disabled={!caps.data || refreshing.has(u.voter_id)}
+                        onChange={(intent) => {
+                          if (editor.submit(rowOf(u, d), { intent })) setPending((p) => ({ ...p, [u.voter_id]: intent }));
+                        }}
+                      />
+                      {busy && <p className="mt-1 text-xs text-muted-foreground">저장 중</p>}
                       <p className="mt-1.5 text-xs text-muted-foreground">
-                        {u.members.map((m) => `${m.display_name ?? "소유자"}: 동의서 ${m.document_submitted ? "제출" : "미제출"} · ${m.document_verified ? "검증됨" : "미검증"}`).join(" / ")}
+                        동의서 {u.document_submitted ? "제출" : "미제출"} · {u.document_verified ? "검증됨" : "미검증"}
                         {u.excluded ? " · 산정 제외 대상" : ""}
                       </p>
+                      {editor.notices.has(u.voter_id) && (
+                        <p className="mt-1 text-xs font-medium text-consent-pending-text">검증이 해제되었습니다. 다시 검증해야 공식 동의율에 반영됩니다.</p>
+                      )}
                     </li>
                   );
                 })}

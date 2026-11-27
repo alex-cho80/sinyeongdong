@@ -4,7 +4,7 @@ import { BookOpen, ChevronDown, Link2, Lock, TriangleAlert } from "lucide-react"
 import { useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
-import { POPULATION_TITLE, formatDate, formatDateTime, isSuppressed, usePublicSummary, type PopulationSummary, type PublicSummary } from "@/lib/public";
+import { formatDate, formatDateTime, isSuppressed, usePublicSummary, type PublicSummary } from "@/lib/public";
 import { ConsentComposition } from "./ConsentComposition";
 import { ConsentHero, type RateState } from "./ConsentHero";
 import { KpiCards } from "./KpiCards";
@@ -88,12 +88,10 @@ function Loading() {
 }
 
 /** No consent target exists yet (e.g. no owner register): a designed state, never a 0% rate. */
-const isEmpty = (d: PopulationSummary, source: PublicSummary["data_source"]) =>
-  d.voter_units === 0 || (d.voter_units === null && source === "NONE");
+const isEmpty = (d: PublicSummary) => d.voter_units === 0 || (d.voter_units === null && d.data_source === "NONE");
 
 function ReadingGuide({ basisNote, band, minCell }: { basisNote: string; band: boolean; minCell: number }) {
   const points: [string, string][] = [
-    ["건물 동의율과 토지 동의율", "건물 동의율은 건물·호 소유자, 토지 동의율은 토지 소유자 수로 따로 계산합니다(합치지 않음). 한 사람의 동의는 한 번 확인되면 그 사람이 속한 두 동의율에 모두 반영됩니다. 여러 사람이 함께 소유한 경우 공유자 기준을 채워야 동의로 셉니다."],
     ["달성 동의율", "동의 의사가 확인된 대상의 비율(의사 확인 기준)입니다. 추진 상황을 보여 주는 지표이며, 검증 전에는 ‘잠정’으로 표시되고 법적 동의율이 아닙니다."],
     ["공식 동의율", "승인된 기준과 검증된 동의서로만 계산합니다. 확정되면 달성 동의율 자리에 ‘공식 동의율’로 표시됩니다."],
     ["목표 동의율", "동의 정책이 승인되어 목표가 정해졌을 때만 표시됩니다. 정책에 따라 그 비율 '이상' 또는 '초과'이면 목표에 도달한 것으로 봅니다. 목표까지 남은 차이는 공식 동의율일 때만 표시합니다."],
@@ -131,10 +129,10 @@ function ReadingGuide({ basisNote, band, minCell }: { basisNote: string; band: b
   );
 }
 
-export function rateStates(data: PopulationSummary, source: PublicSummary["data_source"]): { intent: RateState; official: RateState } {
-  const suppressed = Object.values(data.counts).some((c) => c !== undefined && isSuppressed(c));
-  const empty = isEmpty(data, source);
-  const officialRate = data.status === "UNAVAILABLE" ? null : data.official_rate;
+export function rateStates(data: PublicSummary): { intent: RateState; official: RateState } {
+  const suppressed = Object.values(data.counts).some(isSuppressed);
+  const empty = isEmpty(data);
+  const officialRate = data.official_status === "UNAVAILABLE" ? null : data.official_rate;
   return {
     intent: data.intent_rate !== null ? "rate" : empty ? "empty" : suppressed ? "withheld" : "unverified",
     official:
@@ -142,15 +140,14 @@ export function rateStates(data: PopulationSummary, source: PublicSummary["data_
         ? "rate"
         : empty
           ? "empty"
-          : suppressed || data.status === "OFFICIAL" // OFFICIAL without a number = withheld by the small-cell rule
+          : suppressed || data.official_status === "OFFICIAL" // OFFICIAL without a number = withheld by the small-cell rule
             ? "withheld"
             : "unverified",
   };
 }
 
 /** (M) the "n% 이상" band is only ever shown while the rate is withheld by the small-cell rule */
-const showsBand = (data: PublicSummary) =>
-  [data.building, data.land].some((r) => rateStates(r, data.data_source).intent === "withheld" && (r.intent_rate_band ?? null) !== null);
+const showsBand = (data: PublicSummary) => rateStates(data).intent === "withheld" && (data.intent_rate_band ?? null) !== null;
 
 function initiallyOpen(): boolean {
   try {
@@ -177,7 +174,7 @@ function Details({ data }: { data: PublicSummary }) {
       <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-xl border border-pub-border bg-pub-surface px-5 py-3 text-pub-ink transition-colors duration-200 hover:bg-pub-bg motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
         <span className="min-w-0">
           <span className="block text-base font-bold sm:text-lg">자세한 현황 보기</span>
-          <span className="block text-sm text-pub-muted">건물·토지 동의 현황 · 대상 규모 · 추이 · 건축물 유형 · 읽는 법</span>
+          <span className="block text-sm text-pub-muted">동의 현황 · 대상 규모 · 추이 · 건축물 유형 · 읽는 법</span>
         </span>
         <ChevronDown
           aria-hidden="true"
@@ -185,28 +182,23 @@ function Details({ data }: { data: PublicSummary }) {
         />
       </summary>
       <div className="mt-5 space-y-5">
-        <div className="grid gap-5 lg:grid-cols-2">
-          {([data.building, data.land] as const).map((r) => (
-            <section key={r.population} aria-labelledby={`comp-h-${r.population}`} className="rounded-2xl border border-pub-border bg-pub-surface p-5 shadow-sm sm:p-6">
-              <h2 id={`comp-h-${r.population}`} className="text-lg font-bold text-pub-ink">
-                {POPULATION_TITLE[r.population]} 동의 현황
-              </h2>
-              <p className="mt-1 text-base text-pub-muted">미확인은 비동의가 아니며, 보류와도 다릅니다.</p>
-              <div className="mt-4">
-                <ConsentComposition counts={r.counts} />
-              </div>
-            </section>
-          ))}
-        </div>
+        <section aria-labelledby="comp-h" className="rounded-2xl border border-pub-border bg-pub-surface p-5 shadow-sm sm:p-6">
+          <h2 id="comp-h" className="text-lg font-bold text-pub-ink">
+            동의 현황
+          </h2>
+          <p className="mt-1 text-base text-pub-muted">미확인은 비동의가 아니며, 보류와도 다릅니다.</p>
+          <div className="mt-4">
+            <ConsentComposition counts={data.counts} wide />
+          </div>
+        </section>
 
         <h2 className="sr-only">대상 규모</h2>
         <KpiCards data={data} />
 
         <div className="grid gap-5 lg:grid-cols-2">
-          <TrendChart trend={data.building.trend} population="BUILDING" />
-          <TrendChart trend={data.land.trend} population="LAND" />
+          <TrendChart trend={data.trend} />
+          <TypeBreakdown buckets={data.by_housing_type} />
         </div>
-        <TypeBreakdown buckets={data.by_housing_type} />
 
         <ReadingGuide basisNote={data.basis_note} band={showsBand(data)} minCell={data.min_cell ?? 5} />
       </div>
@@ -215,13 +207,11 @@ function Details({ data }: { data: PublicSummary }) {
 }
 
 function Content({ data }: { data: PublicSummary }) {
+  const st = rateStates(data);
   return (
     <div className="space-y-5">
-      {/* (0012) two rates side by side, never combined */}
-      <div aria-live="polite" className="grid gap-5 lg:grid-cols-2">
-        {([data.building, data.land] as const).map((r) => (
-          <ConsentHero key={r.population} data={r} intentState={rateStates(r, data.data_source).intent} minCell={data.min_cell ?? 5} />
-        ))}
+      <div aria-live="polite">
+        <ConsentHero data={data} intentState={st.intent} />
       </div>
       <Details data={data} />
     </div>

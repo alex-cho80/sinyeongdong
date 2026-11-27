@@ -2,7 +2,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { apiFetch } from "./api";
 import { ASSET_KEYS, listQuery, type IntentFilter, type ListParams, type OwnerState, type UnitOwner } from "./assets";
-import type { UnitRow } from "./consents";
+import type { ConsentRow } from "./consents";
 
 export interface StandaloneBuilding {
   id: string;
@@ -14,9 +14,7 @@ export interface StandaloneBuilding {
   dwelling_count: number | null;
   housing_type: string;
   owners: UnitOwner[];
-  consent: UnitRow | null;
-  /** (0012) the 토지 units of its lots (the same owners' consents, derived per land unit) */
-  land_consents?: UnitRow[];
+  consent: ConsentRow | null;
   /** owners of its lots, offered as "필지 소유자와 같은 소유자" while the building has none */
   lot_owners: { owner_id: string; display_name: string }[];
 }
@@ -29,7 +27,7 @@ export interface LandOnlyParcel {
   area_m2: string | null;
   parcel_ownership_class: string | null;
   owners: UnitOwner[];
-  consent: UnitRow | null;
+  consent: ConsentRow | null;
 }
 
 export interface StandalonePage<T> {
@@ -74,7 +72,7 @@ export interface Created {
   owner_id: string;
   display_name: string;
   lots_added?: number;
-  consent: UnitRow | null;
+  consent: ConsentRow | null;
 }
 
 export const createProvisional = (kind: "buildings" | "parcels", id: string) =>
@@ -84,7 +82,7 @@ export const createBuildingProvisionals = (ids: string[]) =>
   apiFetch<{ created: number; skipped: number }>("/api/admin/assets/buildings/provisional-owners", { method: "POST", body: { building_ids: ids } });
 
 export const replaceProvisional = (kind: "buildings" | "parcels", id: string, ownerId: string, verified: boolean) =>
-  apiFetch<{ old_owner_id: string | null; consent_reentry_required: boolean; consent: UnitRow | null }>(
+  apiFetch<{ old_voter_id: string | null; consent_reentry_required: boolean; consent: ConsentRow | null }>(
     `/api/admin/assets/${kind}/${id}/replace-provisional-owner`,
     { method: "POST", body: { owner_id: ownerId, verified } },
   );

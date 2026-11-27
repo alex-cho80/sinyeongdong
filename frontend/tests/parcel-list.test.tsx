@@ -167,14 +167,11 @@ describe("unconfirmed list on the dashboard, public page and validation screen",
   it("public page lists the provisional reason in words, never a 0%", async () => {
     const body = {
       as_of: "2026-11-27", updated_at: "2026-11-27T03:04:00Z", parcels: 151, buildings: 80, households: null,
-      households_unknown_buildings: 3, dwellings: null, dwellings_unknown_buildings: 3,
-      // (0012) the reason is on the 건물 block; the 토지 block has no consent target yet
-      building: { population: "BUILDING", voter_units: 90, counts: { agree: 40, disagree: 20, pending: 15, unknown: 15 },
-        intent_rate: 0.444, official_rate: null, status: "PROVISIONAL", target_ratio: null, target: null, additional_needed: null,
-        trend: [], provisional_reasons: ["편입 필지 목록 미확인 (잠정)"] },
-      land: { population: "LAND", voter_units: 0, counts: { agree: 0, disagree: 0, pending: 0, unknown: 0 }, intent_rate: null,
-        official_rate: null, status: "UNAVAILABLE", target_ratio: null, target: null, additional_needed: null, trend: [], provisional_reasons: [] },
-      by_housing_type: [], data_source: "REAL", basis_note: "기준",
+      households_unknown_buildings: 3, dwellings: null, dwellings_unknown_buildings: 3, voter_units: 90,
+      counts: { agree: 40, agree_incomplete_joint: 0, disagree: 20, pending: 15, unknown: 15 },
+      intent_rate: 0.444, official_rate: null, official_status: "PROVISIONAL", target_ratio: null, additional_needed: null,
+      trend: [], by_housing_type: [], data_source: "REAL", basis_note: "기준",
+      provisional_reasons: ["편입 필지 목록 미확인 (잠정)"],
     };
     vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(json(body))));
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

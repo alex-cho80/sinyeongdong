@@ -16,47 +16,36 @@ import { useSession } from "@/lib/session";
 const rate = (v: number | null | undefined) => (typeof v === "number" ? formatPercent(v) : "산정 불가");
 
 function Snapshot({ snap }: { snap: DashSnapshot }) {
-  // (0012) 건물 / 토지 rates on their own rows; never combined
-  const rows = [
-    ["BUILDING", "건물 동의율", snap.building_rate],
-    ["LAND", "토지 동의율", snap.land_rate],
-  ] as const;
+  const unknown = typeof snap.denominator !== "number";
   return (
     <section aria-labelledby="snap-h" data-testid="snapshot" className="rounded-lg border border-border bg-surface p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="snap-h" className="text-base font-semibold">
           최근 산정 결과{snap.as_of ? ` (기준일 ${snap.as_of})` : ""}
         </h2>
+        <span className="rounded-full bg-consent-pending-soft px-2.5 py-0.5 text-xs font-semibold text-consent-pending-text">{snap.provisional === false ? "공식" : "잠정"}</span>
       </div>
-      {rows.map(([pop, title, r]) => (
-        <div key={pop} className="mt-3">
-          <h3 className="flex items-center gap-2 text-sm font-semibold">
-            {title}
-            <span className="rounded-full bg-consent-pending-soft px-2.5 py-0.5 text-xs font-semibold text-consent-pending-text">{r?.provisional === false ? "공식" : "잠정"}</span>
-          </h3>
-          <dl className="mt-1 grid gap-3 sm:grid-cols-3">
-            <div>
-              <dt className="text-xs text-muted-foreground">산정 분모(동의 대상)</dt>
-              <dd data-testid={`snap-denominator-${pop}`} className="text-xl font-bold tabular-nums">
-                {typeof r?.denominator === "number" ? r.denominator.toLocaleString("ko-KR") : "산정 불가"}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">의사 확인 기준 동의율</dt>
-              <dd data-testid={`snap-intent-${pop}`} className="text-xl font-bold tabular-nums">
-                {rate(r?.intent_rate)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">공식(잠정) 동의율</dt>
-              <dd data-testid={`snap-official-${pop}`} className="text-xl font-bold tabular-nums">
-                {rate(r?.official_rate)}
-              </dd>
-            </div>
-          </dl>
+      <dl className="mt-3 grid gap-3 sm:grid-cols-3">
+        <div>
+          <dt className="text-xs text-muted-foreground">산정 분모(동의 대상)</dt>
+          <dd data-testid="snap-denominator" className="text-xl font-bold tabular-nums">
+            {unknown ? "산정 불가" : (snap.denominator as number).toLocaleString("ko-KR")}
+          </dd>
         </div>
-      ))}
-      <p className="mt-2 text-xs text-muted-foreground">기준 확정 전에는 잠정 집계이며, 목표 충족 여부를 판정하지 않습니다. 두 동의율은 합치지 않습니다.</p>
+        <div>
+          <dt className="text-xs text-muted-foreground">의사 확인 기준 동의율</dt>
+          <dd data-testid="snap-intent" className="text-xl font-bold tabular-nums">
+            {rate(snap.intent_rate)}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted-foreground">공식(잠정) 동의율</dt>
+          <dd data-testid="snap-official" className="text-xl font-bold tabular-nums">
+            {rate(snap.official_rate)}
+          </dd>
+        </div>
+      </dl>
+      <p className="mt-2 text-xs text-muted-foreground">기준 확정 전에는 잠정 집계이며, 목표 충족 여부를 판정하지 않습니다.</p>
     </section>
   );
 }

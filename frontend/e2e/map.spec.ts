@@ -212,7 +212,7 @@ test.describe("with an imported boundary", () => {
     await expect(panel.getByTestId("panel-status")).toContainText("전체 미확인");
     expect(await page.evaluate((v) => window.__gisTest?.status(v), pnu(5))).toBe("ALL_UNKNOWN");
 
-    const put = page.waitForResponse((r) => /\/api\/admin\/consents\/owners\/[^/]+$/.test(new URL(r.url()).pathname) && r.request().method() === "PUT");
+    const put = page.waitForResponse((r) => /\/api\/admin\/consents\/[^/]+$/.test(new URL(r.url()).pathname) && r.request().method() === "PUT");
     await panel.getByRole("combobox", { name: "지도소유자 5-0 동의 상태" }).click();
     await page.getByRole("option", { name: "동의", exact: true }).click();
     const res = await put;
@@ -270,7 +270,7 @@ test.describe("with an imported boundary", () => {
     await searchBox(page).press("Enter");
     const panel = page.getByRole("complementary", { name: "필지 상세" });
     await expect(panel.getByText(addr(6), { exact: true })).toBeVisible();
-    const put = page.waitForResponse((r) => /\/api\/admin\/consents\/owners\/[^/]+$/.test(new URL(r.url()).pathname) && r.request().method() === "PUT");
+    const put = page.waitForResponse((r) => /\/api\/admin\/consents\/[^/]+$/.test(new URL(r.url()).pathname) && r.request().method() === "PUT");
     await panel.getByRole("combobox", { name: "지도소유자 S 동의 상태" }).click();
     await page.getByRole("option", { name: "동의", exact: true }).click();
     expect((await put).status()).toBe(200);
@@ -306,7 +306,7 @@ test.describe("with an imported boundary", () => {
     const ctx = await contextFor(browser, SUPER);
     const page = await mapPage(ctx);
     // simulate a slow save so the panel is certainly gone before the PUT answers (latency, not an assertion wait)
-    await page.route(/\/api\/admin\/consents\/owners\/[^/]+$/, async (route) => {
+    await page.route(/\/api\/admin\/consents\/[^/]+$/, async (route) => {
       if (route.request().method() === "PUT") await new Promise((r) => setTimeout(r, 1200));
       await route.continue();
     });
@@ -316,7 +316,7 @@ test.describe("with an imported boundary", () => {
     await searchBox(page).press("Enter");
     const panel = page.getByRole("complementary", { name: "필지 상세" });
     await expect(panel.getByText(addr(6), { exact: true })).toBeVisible();
-    const put = page.waitForResponse((r) => /\/api\/admin\/consents\/owners\/[^/]+$/.test(new URL(r.url()).pathname) && r.request().method() === "PUT");
+    const put = page.waitForResponse((r) => /\/api\/admin\/consents\/[^/]+$/.test(new URL(r.url()).pathname) && r.request().method() === "PUT");
     await panel.getByRole("combobox", { name: "지도소유자 S 동의 상태" }).click();
     await page.getByRole("option", { name: "미확인", exact: true }).click();
     // immediately open another parcel: the first panel (and its hook instance) unmounts mid-save

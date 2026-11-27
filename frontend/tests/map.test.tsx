@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MapView } from "@/components/admin/MapView";
 import { setCsrfToken } from "@/lib/api";
 import { consentColors } from "@/lib/theme";
-import { memberOf, unitOf } from "./consent-fixture";
 
 const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), message: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }));
@@ -227,8 +226,7 @@ const detailOf = (units: Unit[], status: string, pnu = P2) => ({
       ],
     },
   ],
-  // (0012) each flat test unit is a single-owner unit whose member's owner_id is the test voter_id
-  voter_units: units.map((u) => ({ ...unitOf({ ...u, owner_display_name: u.owners[0] ?? null }, u.voter_id), owners: u.owners })),
+  voter_units: units,
 });
 
 const json = (body: unknown, status = 200) =>
@@ -257,7 +255,7 @@ function setup(o: Opts = {}) {
     if (path === "/api/admin/gis/parcels.geojson") return (o.parcels ?? (() => json(PARCELS())))();
     const m = /^\/api\/admin\/gis\/parcels\/(\d{19})$/.exec(path);
     if (m) return (o.detail ?? (() => json({ detail: "none" }, 404)))(m[1]!);
-    if (/^\/api\/admin\/consents\/owners\/[^/]+$/.test(path) && method === "PUT")
+    if (/^\/api\/admin\/consents\/[^/]+$/.test(path) && method === "PUT")
       return (o.put ?? (() => json({ detail: "no put" }, 500)))(decodeURIComponent(path.split("/").pop()!), body!);
     return json({ detail: "unhandled" }, 404);
   });
@@ -518,7 +516,7 @@ describe("panel", () => {
         saved = true;
         units = units.map((u) => (u.voter_id === id ? { ...u, intent: String(body.intent), version: u.version + 1, document_verified: false } : u));
         const u = units.find((x) => x.voter_id === id)!;
-        return json({ consent: memberOf({ ...u }, u.voter_id, u.owners[0] ?? null), units: [], summary: null });
+        return json({ row: { ...u, jibun: null, active: true }, summary: null });
       },
     });
     const { user } = await renderMap();
@@ -530,7 +528,7 @@ describe("panel", () => {
     await user.click(await screen.findByRole("option", { name: "비동의" }));
 
     await waitFor(() => expect(s.putCalls()).toHaveLength(1));
-    expect(s.putCalls()[0]!.url).toBe("/api/admin/consents/owners/voter-bbbbbbbb-2");
+    expect(s.putCalls()[0]!.url).toBe("/api/admin/consents/voter-bbbbbbbb-2");
     expect(s.putCalls()[0]!.body).toEqual({ intent: "DISAGREE", version: 5 });
     // the unit was verified: the panel says the verification was cleared
     expect((await screen.findAllByText(/다시 검증해야 공식 동의율에 반영됩니다/)).length).toBe(1);
@@ -697,7 +695,7 @@ describe("review fixes", () => {
       detail: (pnu) => json(detailOf(units(), "ALL_AGREE", pnu)),
       put: (id) => {
         saved = true;
-        return json({ consent: memberOf({ ...units()[0]!, intent: "DISAGREE", version: 4 }, units()[0]!.voter_id, "소유자 A"), units: [], summary: null });
+        return json({ row: { ...units()[0]!, intent: "DISAGREE", version: 4, jibun: null, active: true }, summary: null });
       },
     });
     const { user } = await renderMap();
@@ -807,7 +805,7 @@ describe("invalidation survives the panel unmounting mid-save", () => {
     const gate = new Promise<void>((r) => (release = r));
     const { s, m } = await startSave(async () => {
       await gate;
-      return json({ consent: memberOf({ ...oneUnit()[0]!, intent: "DISAGREE", version: 4 }, oneUnit()[0]!.voter_id, "소유자 A"), units: [], summary: null });
+      return json({ row: { ...oneUnit()[0]!, intent: "DISAGREE", version: 4, jibun: null, active: true }, summary: null });
     });
     expect(geoCalls(s)).toHaveLength(1);
     release();

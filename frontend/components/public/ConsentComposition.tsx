@@ -1,6 +1,6 @@
 import { CircleCheck, CircleDashed, CircleHelp, CircleX, Clock, type LucideIcon } from "lucide-react";
 import type { CSSProperties } from "react";
-import { formatPercent, isSuppressed, type Count, type PopulationSummary } from "@/lib/public";
+import { formatPercent, isSuppressed, type Count, type PublicSummary } from "@/lib/public";
 import { publicConsent } from "@/lib/theme";
 import { CountValue } from "./KpiCards";
 
@@ -35,7 +35,7 @@ interface Item {
   note?: string;
 }
 
-function items(counts: PopulationSummary["counts"]): Item[] {
+function items(counts: PublicSummary["counts"]): Item[] {
   return [
     { key: "agree", label: "동의", value: counts.agree, Icon: CircleCheck },
     // 동의 의사는 있으나 공유자 동의가 아직 확인되지 않은 공유 대상: 동의율에도 '동의' 칸에도 넣지 않는다
@@ -58,7 +58,7 @@ export function ConsentComposition({
   shares = true,
   wide = false,
 }: {
-  counts: PopulationSummary["counts"];
+  counts: PublicSummary["counts"];
   shares?: boolean;
   /** full-width placement: one row on large screens */
   wide?: boolean;

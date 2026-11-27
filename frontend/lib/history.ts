@@ -18,14 +18,7 @@ export interface ConsentState {
 
 export interface ConsentHistoryRow {
   id: string;
-  /** legacy (before 0012) unit rows; null on per-owner rows */
-  voter_id: string | null;
-  /** (0012) per-owner consent rows */
-  owner_id?: string | null;
-  /** the 0012 migration copy: the legacy unit the value came from */
-  migrated_from?: string | null;
-  /** the owner's consent record was closed (provisional owner replaced) */
-  removed?: boolean;
+  voter_id: string;
   changed_at: string;
   /** actor email; null = automatic (system) change */
   changed_by: string | null;
@@ -105,11 +98,6 @@ export function consentDiff(row: ConsentHistoryRow): string[] {
     return lines;
   }
   if (row.reactivated) lines.push("동의 대상 단위가 다시 활성화됨");
-  if (row.removed) lines.push("임시 소유자 교체로 동의 기록 종료 (실제 소유자는 따로 입력)");
-  if (row.migrated_from) {
-    lines.push(`이전 방식 기록에서 옮김 (소유자별 입력 전환): 의사 ${a ? intentText(a.intent) : "—"}`);
-    return lines;
-  }
   if (!a) return lines;
   if (!b) {
     lines.push(`의사: ${intentText(a.intent)}`);

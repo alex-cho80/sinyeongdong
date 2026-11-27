@@ -19,7 +19,7 @@ test("create a parcel, a building and an owner through the UI, add a 1/1 verifie
 
   // baseline of the consent summary (seeded: 3 units, all 미확인)
   await page.goto("/admin/consents");
-  const unknown = page.getByTestId("summary-LAND-UNKNOWN");
+  const unknown = page.getByTestId("summary-UNKNOWN");
   await expect(unknown).toHaveText(/^\d+$/);
   const before = Number(await unknown.innerText());
 
@@ -78,7 +78,7 @@ test("create a parcel, a building and an owner through the UI, add a 1/1 verifie
 
   // an owner alone is not a consent target: the denominator and the 미확인 count are unchanged
   await page.getByRole("link", { name: "동의 대상자 관리" }).click();
-  await expect(page.getByTestId("summary-LAND-UNKNOWN")).toHaveText(String(before));
+  await expect(page.getByTestId("summary-UNKNOWN")).toHaveText(String(before));
   await expect(page.getByRole("row", { name: /소유자 D/ })).toHaveCount(0);
   await page.getByRole("link", { name: "소유자 관리" }).click();
 
@@ -118,7 +118,7 @@ test("create a parcel, a building and an owner through the UI, add a 1/1 verifie
 
   // the server recalculated: the consent screen (client-side navigation) shows the new voter unit and count
   await page.getByRole("link", { name: "동의 대상자 관리" }).click();
-  await expect(page.getByTestId("summary-LAND-UNKNOWN")).toHaveText(String(before + 1));
+  await expect(page.getByTestId("summary-UNKNOWN")).toHaveText(String(before + 1));
   const dRow = page.getByRole("row", { name: /소유자 D/ });
   await expect(dRow).toBeVisible();
   await expect(dRow).toContainText(FORMULA_ADDRESS);
@@ -136,7 +136,7 @@ test("create a parcel, a building and an owner through the UI, add a 1/1 verifie
   await page.keyboard.press("Escape");
   await page.getByRole("link", { name: "동의 대상자 관리" }).click();
   // the last ownership is gone: the unit is deactivated, count back to the baseline, list refreshed
-  await expect(page.getByTestId("summary-LAND-UNKNOWN")).toHaveText(String(before));
+  await expect(page.getByTestId("summary-UNKNOWN")).toHaveText(String(before));
   await expect(page.getByRole("table").getByText(FORMULA_ADDRESS)).toHaveCount(0); // (the parcel filter still lists it)
   await expect(page.getByRole("row", { name: /소유자 D/ })).toHaveCount(0);
   await ctx.close();

@@ -16,35 +16,6 @@ export interface PolicyTarget {
   op: "GTE" | "GT";
 }
 
-export type Population = "BUILDING" | "LAND";
-
-/**
- * (0012) ONE population's public block: 건물 동의율 or 토지 동의율 (never combined). Each block has its own
- * cells (derived unit results), rates, status, approved target and small-cell hiding.
- */
-export interface PopulationSummary {
-  population: Population;
-  voter_units: number | null;
-  /** `agree` is the rate numerator; the four cells sum to the denominator. (`agree_incomplete_joint`
-   *  existed before 0012 and is never sent now: a partly agreed 공유 unit is 미확인/보류/비동의.) */
-  counts: { agree: Count; agree_incomplete_joint?: Count; disagree: Count; pending: Count; unknown: Count };
-  intent_rate: number | null;
-  official_rate: number | null;
-  status: OfficialStatus;
-  /** this population's target as a float, OFFICIAL results only */
-  target_ratio: number | null;
-  /** this population's approved target whatever the status; null without one */
-  target: PolicyTarget | null;
-  additional_needed: number | null;
-  /** PUBLIC_RATE_BAND_ENABLED only: "n% 이상" lower bound while the rate is withheld */
-  intent_rate_band?: number | null;
-  trend: { date: string; intent_rate: number | null }[];
-  /** why a PROVISIONAL result is not official, in words */
-  provisional_reasons: string[];
-  /** a small cell hid something in this block */
-  suppressed?: boolean;
-}
-
 export interface PublicSummary {
   as_of: string | null;
   updated_at: string | null;
@@ -60,22 +31,34 @@ export interface PublicSummary {
   /** (I) imported 전유 호 in scope (may include non-residential 호); null = none imported */
   exclusive_units?: number | null;
   exclusive_units_buildings?: number;
-  /** (0012) 건물 동의율 */
-  building: PopulationSummary;
-  /** (0012) 토지 동의율 (토지 소유자 수 기준) */
-  land: PopulationSummary;
+  voter_units: number | null;
+  /**
+   * `agree` is the rate numerator. `agree_incomplete_joint` = units marked 동의 whose co-owner consent is
+   * not established yet (공유자 동의 확인 중): in neither rate and never part of `agree`.
+   */
+  counts: { agree: Count; agree_incomplete_joint: Count; disagree: Count; pending: Count; unknown: Count };
+  intent_rate: number | null;
+  official_rate: number | null;
+  official_status: OfficialStatus;
+  /** policy target as a float, OFFICIAL results only */
+  target_ratio: number | null;
+  /** (M) the approved policy target whatever the status; null/absent without an approved target */
+  target?: PolicyTarget | null;
+  additional_needed: number | null;
+  /**
+   * (M) PUBLIC_RATE_BAND_ENABLED only: while the rate is withheld by the small-cell rule, a lower bound
+   * of the 의사 확인 기준 rate in whole percent (a multiple of 5), shown as "n% 이상" — never an exact rate.
+   */
+  intent_rate_band?: number | null;
+  trend: { date: string; intent_rate: number | null }[];
   by_housing_type: { type: string; count: Count }[];
   data_source: DataSource;
   basis_note: string;
   /** the small-cell threshold in force (PUBLIC_MIN_CELL); 1 = no hiding (an operator decision); older backends omit */
   min_cell?: number;
+  /** why a PROVISIONAL result is not official, in words (e.g. "편입 필지 목록 미확인 (잠정)") */
+  provisional_reasons?: string[];
 }
-
-export const POPULATION_TITLE: Record<Population, string> = { BUILDING: "건물 동의율", LAND: "토지 동의율" };
-export const POPULATION_BASIS: Record<Population, string> = {
-  BUILDING: "건물·호 소유자 기준",
-  LAND: "토지 소유자 수 기준",
-};
 
 export const PRIVACY_NOTE = "일부 집계는 개인 식별 방지를 위해 표시하지 않습니다";
 

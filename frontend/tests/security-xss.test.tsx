@@ -11,7 +11,6 @@ import { setCsrfToken } from "@/lib/api";
 import { isHttpUrl } from "@/lib/settings";
 import { json, stubFetch } from "./admin-mock";
 import { renderWithClient } from "./render";
-import { unitOf } from "./consent-fixture";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), message: vi.fn() }, Toaster: () => null }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
@@ -57,8 +56,7 @@ const consentRow = {
 describe("stored XSS payloads render as text, never as markup", () => {
   it("consent table (owner, building, address, unit, note)", async () => {
     stubFetch("ADMIN", (c) => {
-      // (0012) the payloads sit on the unit row and on its one member (the owner's own consent)
-      if (c.path === "/api/admin/consents") return json({ items: [unitOf(consentRow, "o-x")], total: 1 });
+      if (c.path === "/api/admin/consents") return json({ items: [consentRow], total: 1 });
       if (c.path === "/api/admin/consents/superseded") return json({ items: [], total: 0 });
       if (c.path === "/api/admin/dashboard") return json({ latest_snapshot: null });
       if (c.path.startsWith("/api/admin/assets/")) return json({ items: [], total: 0 });

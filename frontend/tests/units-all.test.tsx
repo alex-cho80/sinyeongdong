@@ -8,7 +8,6 @@ import { setCsrfToken } from "@/lib/api";
 import { maskName } from "@/lib/assets";
 import { json, stubFetch, type Call } from "./admin-mock";
 import { renderWithClient } from "./render";
-import { putOk, unitOf } from "./consent-fixture";
 
 const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), message: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }));
@@ -19,14 +18,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const consentFlat = (over: Record<string, unknown> = {}) => ({
+const consent = (over: Record<string, unknown> = {}) => ({
   voter_id: "V-1", jibun: "신영동 214-39", building_name: "가빌라", housing_type: "MULTI_UNIT", dong: "가", ho: "101",
   owner_display_name: "김소유", excluded: false, unit_reasons: [], active: true, intent: "UNKNOWN",
   document_submitted: false, document_verified: false, confirmed_on: null, agreed_on: null, method: null, note: null,
   joint_agree_count: null, joint_total_count: null, owner_count: 1, updated_by: null, updated_at: null, version: 1, ...over,
 });
-// (0012) a single-owner unit whose member is the owner o1 (consent is per owner)
-const consent = (over: Record<string, unknown> = {}) => unitOf(consentFlat(over), "o1");
 const unit = (over: Record<string, unknown> = {}) => ({
   id: "u1", building_id: "b1", dong: "가", ho: "101", register_unit_id: null, source: "API",
   created_at: "2026-11-27T00:00:00Z", updated_at: "2026-11-27T00:00:00Z", owners: [], consent: null,
