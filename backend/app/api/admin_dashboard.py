@@ -121,6 +121,8 @@ _RATE_FIELDS = (
     "additional_needed", "joint_units", "joint_partial", "land_basis",
     # (Item S) owner-unknown assets and the lower bound over units + those assets
     "unassigned_assets", "denominator_all", "rate_all_float",
+    # (0014) 재산관리청 units left out by the policy
+    "excluded_public_units",
 )
 
 

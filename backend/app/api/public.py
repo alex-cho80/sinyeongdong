@@ -381,6 +381,8 @@ def build_summary(db: Session) -> dict:
         data_source=_data_source(db),
         basis_note=note,
         min_cell=min_cell,
+        # (0014) the snapshot's policy left 국·공유지 소유자 out (only a reading-guide note uses it)
+        public_agency_excluded=bool((res.get("policy") or {}).get("exclude_public_owners")),
     ).model_dump(mode="json")
 
 

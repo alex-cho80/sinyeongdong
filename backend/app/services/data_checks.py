@@ -29,6 +29,7 @@ from decimal import Decimal
 from sqlalchemy import String, case, cast, exists, func, literal, select, union_all
 from sqlalchemy.orm import Session
 
+from app.engine.types import OwnerKind
 from app.models import (
     AssetType,
     BatchStatus,
@@ -92,6 +93,14 @@ def land_ownership_on_building_lot():
         BuildingParcel.parcel_id == Ownership.asset_id)
 
 
+def public_owners_excluded(db: Session) -> bool:
+    """(0014) The current policy's ``exclude_public_owners``: PUBLIC owners create no unit, so their
+    ownership facts (unverified rows) are no calculation input and never keep a rate 잠정."""
+    from app.services.consent_service import current_policy
+
+    return current_policy(db).exclude_public_owners
+
+
 def land_counts_building_lots(db: Session) -> bool:
     """(0013) The current policy's ``land_include_building_lots``. False (default): the lots under
     buildings are not an input of any rate (the 토지 동의율 is over parcels WITHOUT a building and
@@ -107,9 +116,15 @@ def orphan_parcels_where(include_building_lots: bool = True):
     return cond if include_building_lots else cond & ~parcel_has_building()
 
 
-def unverified_ownerships_where(include_building_lots: bool = True):
+def unverified_ownerships_where(include_building_lots: bool = True, exclude_public: bool = False):
     cond = Ownership.verified.is_(False)
-    return cond if include_building_lots else cond & ~land_ownership_on_building_lot()
+    if not include_building_lots:
+        cond = cond & ~land_ownership_on_building_lot()
+    if exclude_public:  # (0014) an excluded 재산관리청's own rows are no calculation input
+        public = (select(Owner.id).where(Owner.id == Ownership.owner_id, Owner.kind == OwnerKind.PUBLIC)
+                  .correlate(Ownership))  # only the ownership is outer: the owner is always this subquery's
+        cond = cond & ~exists(public)
+    return cond
 
 
 def buildings_without_ownership_where():
@@ -167,7 +182,7 @@ def unverified_breakdown(db: Session, s: ScopeSql | None = None,
     lots = land_counts_building_lots(db) if include_building_lots is None else include_building_lots
     return {
         "unverified_ownerships": _count(
-            db, Ownership, unverified_ownerships_where(lots), s.ownership()),
+            db, Ownership, unverified_ownerships_where(lots, public_owners_excluded(db)), s.ownership()),
         "parcels_without_ownership": _count(db, Parcel, orphan_parcels_where(lots), s.parcel()),
         "buildings_without_ownership": _count(
             db, Building, buildings_without_ownership_where(), s.building()),
@@ -416,7 +431,7 @@ def _owner_rows(_db, rows) -> list[dict]:
 
 
 def _q_unverified(db):
-    return _q_ownerships(unverified_ownerships_where(land_counts_building_lots(db)),
+    return _q_ownerships(unverified_ownerships_where(land_counts_building_lots(db), public_owners_excluded(db)),
                          scope_sql(db).ownership())
 
 

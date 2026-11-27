@@ -416,6 +416,8 @@ def _policy_out(
         "land_count_each_coowner": p.land_count_each_coowner,
         # (0013) False = 토지 동의율 counts only parcels without a building (default)
         "land_include_building_lots": p.land_include_building_lots,
+        # (0014) True = 국·공유지 소유자 (kind PUBLIC) excluded from both rates (user decision)
+        "exclude_public_owners": p.exclude_public_owners,
         "law_refs": p.law_refs,
         "created_at": p.created_at,
         # from the policy.create audit row (no extra column): who made the version and why
@@ -473,6 +475,7 @@ def _land(body: PolicyIn) -> dict:
         "land_target_op": None if f is None else body.land_target_op,
         "land_count_each_coowner": body.land_count_each_coowner,
         "land_include_building_lots": body.land_include_building_lots,
+        "exclude_public_owners": body.exclude_public_owners,
     }
 
 

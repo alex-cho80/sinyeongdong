@@ -137,6 +137,8 @@ class UnitOwnerOut(BaseModel):
     owner_id: uuid.UUID
     display_name: str
     is_provisional: bool = False
+    # (0014) PRIVATE | PUBLIC — the UI marks a PUBLIC owner '산정 제외(공공)' when the policy excludes them
+    kind: str = "PRIVATE"
 
 
 class UnitListOut(UnitOut):

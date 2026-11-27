@@ -65,6 +65,7 @@ PROVISIONAL_POLICY = Policy(
     land_target_op="GTE",
     land_count_each_coowner=False,
     land_include_building_lots=False,
+    exclude_public_owners=False,
 )
 
 _LOCK_KEY = 2026_1126_07
@@ -138,6 +139,7 @@ def current_policy(db: Session) -> Policy:
         land_target_op=(row.land_target_op or "GTE"),  # type: ignore[arg-type]
         land_count_each_coowner=row.land_count_each_coowner,
         land_include_building_lots=row.land_include_building_lots,
+        exclude_public_owners=row.exclude_public_owners,
     )
 
 
@@ -163,6 +165,9 @@ def policy_json(p: Policy) -> dict:
         "land_target_op": p.land_target_op if p.land_target_ratio is not None else None,
         "land_count_each_coowner": p.land_count_each_coowner,
         "land_include_building_lots": p.land_include_building_lots,
+        # (0014) only when ON: with the flag off the policy block (and so the input hash and the
+        # stored snapshot) stays byte-identical to before 0014
+        **({"exclude_public_owners": True} if p.exclude_public_owners else {}),
     }
 
 
@@ -252,6 +257,11 @@ def rebuild_voter_units(db: Session) -> list[VoterUnitRow]:
          for x in ownerships],
         policy,
     )
+    if policy.exclude_public_owners:
+        # (0014) user decision: 재산관리청 (kind PUBLIC) units are not created in either population.
+        # PUBLIC never merges with PRIVATE, so every PRIVATE unit (and its reasons, e.g.
+        # PUBLIC_PRIVATE_SHARED_ASSET) stays exactly as with the flag off.
+        pops = {p: [u for u in us if u.kind is not OwnerKind.PUBLIC] for p, us in pops.items()}
     units = [u for p in Population for u in pops[p]]
     existing = {r.voter_id: r for r in db.scalars(select(VoterUnitRow))}
     unit_ids = {u.voter_id for u in units}
@@ -412,6 +422,27 @@ def with_unassigned(rate: dict, unassigned: int) -> dict:
             "rate_all": frac_json(f), "rate_all_float": frac_float(f)}
 
 
+def public_units_excluded(db: Session, scope, policy: Policy) -> dict[str, int]:
+    """(0014) How many 재산관리청 units the policy left out, per population (PUBLIC owners are one
+    unit per agency); 0 while ``exclude_public_owners`` is off."""
+    if not policy.exclude_public_owners:
+        return {p.value: 0 for p in Population}
+    base = (select(func.count(func.distinct(Owner.agency_id)))
+            .select_from(Ownership).join(Owner, Owner.id == Ownership.owner_id)
+            .where(Owner.kind == OwnerKind.PUBLIC, scope.ownership(), land_population_filter(policy)))
+    return {
+        "BUILDING": int(db.scalar(base.where(Ownership.asset_type.in_(
+            [AssetType.BUILDING, AssetType.UNIT]))) or 0),
+        "LAND": int(db.scalar(base.where(Ownership.asset_type == AssetType.LAND)) or 0),
+    }
+
+
+def _public_out(policy: Policy, n: int) -> dict:
+    """(0014) ``excluded_public_units`` only when the policy excludes PUBLIC owners (byte-identical
+    snapshots otherwise)."""
+    return {"excluded_public_units": n} if policy.exclude_public_owners else {}
+
+
 def land_basis(policy: Policy) -> str:
     """(0013) What the 토지 population is, stored with the land rate so every reader (dashboard,
     public page, exports) describes the snapshot it shows, not today's policy."""
@@ -463,6 +494,7 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
     for res in rates.values():
         _store_unit_results(by_vid, list(res.unit_results))
     unassigned = data_checks.unassigned_assets(db, scope, policy.land_include_building_lots)
+    public_out = public_units_excluded(db, scope, policy)
 
     by_source = {
         s.value: n
@@ -487,9 +519,10 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
         "reasons": reasons,
         # data-level reasons forcing 잠정 (OFFICIAL_LIST_MISSING, ...) — apply to BOTH rates
         "blockers": list(blockers),
-        "building_rate": with_unassigned(rate_json(rates[Population.BUILDING]), unassigned["BUILDING"]),
+        "building_rate": {**with_unassigned(rate_json(rates[Population.BUILDING]), unassigned["BUILDING"]),
+                          **_public_out(policy, public_out["BUILDING"])},
         "land_rate": {**with_unassigned(rate_json(rates[Population.LAND]), unassigned["LAND"]),
-                      "land_basis": land_basis(policy)},
+                      "land_basis": land_basis(policy), **_public_out(policy, public_out["LAND"])},
         # what keeps the rates 잠정 (provisional rule v0): counts per gap kind
         "unverified_breakdown": breakdown,
         "data_source": {

@@ -105,6 +105,9 @@ class PolicyIn(Strict):
     # (0013) False (default) = 토지 동의율 over parcels WITHOUT a building only; True = also the
     # owners of the lots under buildings (choose only after the legal reading is confirmed)
     land_include_building_lots: bool = False
+    # (0014) True = owners of kind PUBLIC (재산관리청) are excluded from both rates — a user decision
+    # against the default reading of 시행령 제33조 (needs 구청 확인). Never preselected.
+    exclude_public_owners: bool = False
     # Plain strings are kept for older clients; the settings screen sends LawRef objects.
     law_refs: list[LawRef | Annotated[str, Field(min_length=1, max_length=500)]] = Field(
         min_length=1, max_length=50

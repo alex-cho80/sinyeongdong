@@ -92,13 +92,15 @@ def _intent(asset_type: AssetType, col, intent: str):
 def _owners_of(db: Session, asset_type: AssetType, ids: list[uuid.UUID]) -> dict[uuid.UUID, list[dict]]:
     out: dict[uuid.UUID, list[dict]] = {i: [] for i in ids}
     if ids:
-        for aid, oid, name, prov in db.execute(
-            select(Ownership.asset_id, Owner.id, Owner.display_name, Owner.is_provisional)
+        for aid, oid, name, prov, kind in db.execute(
+            select(Ownership.asset_id, Owner.id, Owner.display_name, Owner.is_provisional, Owner.kind)
             .join(Owner, Owner.id == Ownership.owner_id)
             .where(Ownership.asset_type == asset_type, Ownership.asset_id.in_(ids))
             .order_by(Owner.display_name, Owner.id)
         ):
-            out[aid].append({"owner_id": str(oid), "display_name": name, "is_provisional": prov})
+            # (0014) kind: the UI marks a PUBLIC owner '산정 제외(공공)' when the policy excludes them
+            out[aid].append({"owner_id": str(oid), "display_name": name, "is_provisional": prov,
+                             "kind": getattr(kind, "value", kind)})
     return out
 
 
