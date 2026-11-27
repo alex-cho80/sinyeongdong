@@ -380,3 +380,11 @@ Alembic(스크래치 DB): `upgrade head` → `alembic check` "No new upgrade ope
 건축물을 고르지 않아도 `/admin/units`가 모든 호를 보여 준다(`GET /api/admin/assets/units`: 건물·동·호·소유자 상태·동의 상태, 필터·정렬·페이지, 요약 "호 N · 소유자 미지정 N · 동의 N", 이름 가림, 768px 미만 카드). 건축물을 고르면 예전 건축물별 화면. 동의 대상자 관리의 빈 상태는 눈에 띄는 이동 버튼. 전유면적 칸은 모델에 저장값이 없어 넣지 않았다.
 
 게이트(`pmf`): `scripts/security-checks.sh all` → `GATE_EXIT=0` — 백엔드 `1189 passed, 1 warning in 170.56s`, Vitest `Test Files 29 passed (29)`·`Tests 394 passed (394)`, tsc 통과, 빌드 점검 `73 PASS / 0 FAIL`. Playwright: `Running 46 tests` → `39 passed, 1 failed, 1 skipped, 5 did not run`. 실패는 `map.spec.ts` "one unit differing makes the parcel MIXED" 의 캔버스 픽셀(빗금) 검사로, **이번 변경 전 커밋 `ff88458`에서도 같은 단계에서 실패**한다(별도 프로젝트 `pmf2`, 같은 결과) — 이번 라운드의 회귀가 아니다(원인 미조사). 그 테스트 때문에 돌지 않은 지도 테스트 5개는 이 테스트를 뺀 실행에서 `9 passed`. 새 e2e "(F) without picking a building …" 통과.
+
+### 12.2 지도 e2e "MIXED" 실패 — 원인과 수정 (테스트만, 앱 코드 변경 없음)
+
+- 증상: `map.spec.ts` "one unit differing makes the parcel MIXED"의 픽셀(빗금) 검사가 실패(이번 라운드 이전 커밋 `ff88458`에서도 같음).
+- 증거: 실패한 실행의 스크린숏에서 빗금은 정상으로 그려져 있었다. 페이지가 424px 스크롤되어 필지 4의 중심(y=20)이 고정 상단 헤더(흰색) 밑에 있었고, 표본 169픽셀이 모두 `255,255,255`. 스크롤 이벤트 기록: 실패한 실행에서만 170ms에 `scrollY 424`, 그때 포커스는 Select의 `option` — 선택 목록이 위치를 잡기 전에 옵션에 포커스가 가면 브라우저가 페이지를 스크롤한다(약 3회 중 1회). 지도 아래 영역((E)의 "필지 모양 가져오기")으로 페이지가 뷰포트보다 길어져 스크롤이 가능해졌다.
+- 두 번째 원인(가드로 드러남): "shared building …" 테스트는 지도가 필지 6에 맞춰진 상태에서 필지 3의 중심(y=595.2)을 표본했는데 캔버스 아래 끝(592) 밖이었다 — 지도가 아닌 화면 내용을 읽고 있었다.
+- 수정(단언은 그대로): `at()`이 캔버스를 화면 가운데로 즉시 스크롤하고, 카메라 이동(검색 시 `flyTo`)이 멈출 때까지(두 프레임 사이 투영 동일) 기다린 뒤, 점이 캔버스 안·헤더 아래에 있는지 **단언**한다. 필지 3은 검색으로 지도를 맞춘 뒤 표본한다. 음성 대조: 실패 때의 스크롤(424px)을 강제해도 통과.
+- 결과(`pmf`): MIXED 묶음 5회 연속 `5 passed`, 지도 spec 전체 3회 연속 `10 passed`, 전체 e2e `45 passed, 1 skipped`(`E2E_EXIT=0`).

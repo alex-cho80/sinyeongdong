@@ -60,10 +60,36 @@ async function mapPage(ctx: BrowserContext): Promise<Page> {
   return page;
 }
 
-/** Projected screen position of a parcel centre (client coordinates), from the E2E-only hook. */
+/**
+ * Projected screen position of a parcel centre (client coordinates), from the E2E-only hook.
+ *
+ * The page may have scrolled (opening a Select focuses an option, and the browser scrolls it into
+ * view when that happens before the popup is positioned — seen in ~1 of 3 runs), which can put the
+ * point under the sticky app header: a screenshot then samples the header, not the map. So the
+ * canvas is first brought fully into view (instantly), the camera must have stopped moving (a search
+ * flies to the parcel), and the point must be visible on the canvas below the header before anyone
+ * reads pixels there (a point outside the canvas would sample unrelated page content).
+ */
 async function at(page: Page, k: number) {
-  const p = await page.evaluate((v) => window.__gisTest?.project(v) ?? null, pnu(k));
+  const canvas = page.getByTestId("map-canvas");
+  await canvas.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  // a search flies the camera (flyTo): wait until the projection is stable across two frames
+  const proj = () => page.evaluate((v) => window.__gisTest?.project(v) ?? null, pnu(k));
+  await expect
+    .poll(async () => {
+      const a = await proj();
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const b = await proj();
+      return !!a && !!b && Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5;
+    }, { message: `parcel ${k} projection settles` })
+    .toBe(true);
+  const p = await proj();
   expect(p, `parcel ${k} projected`).not.toBeNull();
+  const box = (await canvas.boundingBox())!;
+  const header = (await page.locator("header").first().boundingBox())!;
+  const vh = page.viewportSize()!.height;
+  expect(p!.x > box.x && p!.x < box.x + box.width, `parcel ${k} inside the canvas horizontally`).toBe(true);
+  expect(p!.y > Math.max(box.y, header.y + header.height) && p!.y < Math.min(box.y + box.height, vh), `parcel ${k} visible (not under the header)`).toBe(true);
   return p!;
 }
 
@@ -262,6 +288,10 @@ test.describe("with an imported boundary", () => {
         return near((await pixels(page, q.x, q.y))[0]!, green);
       })
       .toBe(true);
+    // the map is centred on parcel 6; parcel 3 (south of it) can lie outside the canvas: centre on it first
+    await searchBox(page).fill(pnu(3));
+    await searchBox(page).press("Enter");
+    await expect(panel.getByText(addr(3), { exact: true })).toBeVisible();
     const q3 = await at(page, 3);
     await expect
       .poll(async () => {
