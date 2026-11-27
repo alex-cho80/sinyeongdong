@@ -33,6 +33,10 @@ docker compose --profile e2e run --rm --build e2e      # E2E
 - E2E의 MOCK 시드 시나리오(`public.spec.ts` "MOCK-seeded database")는 기본 실행에서 설계상 SKIP(수동 시드 필요).
 - 지도 E2E는 컨테이너의 소프트웨어 WebGL(SwiftShader)로 실제 렌더링 픽셀을 검사한다. 실제 GPU는 검증하지 않았다.
 
+## 3.1 편입 필지 목록 출처·구청 확인 (0006)
+
+`backend/tests/api/test_parcel_list_status.py`(기본 상태, 차단 사유 유무, 스냅샷·대시보드·공개·검증·내보내기 필드, 확인 RBAC 5역할·CSRF·메모 1~500, 감사, 재계산, 가져오기 출처 필수·파일 출처 대체·재가져오기 초기화·되돌리기 복원, 사용자 초안 CSV 형식), `tests/integration/test_migration.py::test_0006_*`, `tests/security/route_policy.py` 2행, `frontend/tests/parcel-list.test.tsx`. 변이 검사: 차단 사유 추가 줄을 지우면 5개 테스트가 실패함을 확인했다.
+
 ## 4. 검증하지 않은 것
 
 실제 공공 API 키·응답, HTTPS/TLS 프록시 뒤 배포, 실제 GPU, 운영 DB로의 백업 복구, 다중 워커, 실제 사용자 규모 부하, 자동 접근성 검사(axe), 실제 Safari/모바일 기기.

@@ -84,6 +84,13 @@ WHERE b.id = r.id;
 
 0003은 기존 소수 비율을 `limit_denominator(1000)`으로 분수로 바꾼다(0.666667→2/3). 기존 `joint_agree_ratio`가 있던 행은 공유자 **인원 수가 아니라 비율에서 만든 수**가 들어간다(R5) — 공유 단위의 동의 인원/전체 인원을 다시 확인한다.
 
+### 3.4 0006 (편입 필지 목록 출처·구청 확인 상태)
+
+- `districts`에 `parcel_list_source`, `parcel_list_status`(기본 `UNCONFIRMED`), `parcel_list_confirmed_by/_at`, `parcel_list_confirm_note`와 CHECK 2개, users FK 1개를 추가한다. **기존 구역은 목록이 있어도 모두 `UNCONFIRMED`**가 된다(아무도 확인하지 않았으므로).
+- 마이그레이션 직후 저장된 최신 스냅샷은 아직 예전 판정을 갖고 있다 → **`app.cli recalc`를 실행**해야 `OFFICIAL_LIST_UNCONFIRMED`가 반영된다(공개 화면이 잠정으로 바뀜). 구청 확인을 받았다면 SUPER_ADMIN이 공공데이터 연계 화면 01 카드에서 "구청 확인 표시"(근거 필수)를 한다.
+- 목록 가져오기는 이제 **출처가 필수**다(양식 입력 또는 파일의 `출처` 열). 다른 열(법정동, 지번, 지목, 면적_m2, 구청확인 등)은 무시되고 미리보기에 이름이 표시된다. `면적_m2`를 편입 면적으로 쓰려면 열 이름 매핑으로 `included_area_m2`에 연결한다(자동 매핑 안 함).
+- 왕복 검증: `alembic upgrade head` → `alembic check`("No new upgrade operations detected.") → `downgrade 0005` → `upgrade head`(스크래치 DB, 2026-11-27), `test_0006_existing_lists_become_unconfirmed_and_downgrade_is_clean`. 운영 DB에는 아직 적용 전.
+
 ## 4. 클라이언트 IP 신뢰 모델 (X-Forwarded-For)
 
 공개 API 한도, 로그인 잠금 키, 감사 IP는 클라이언트 IP에 의존한다.
@@ -199,7 +206,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend pyt
 
 1. `.env` 실제 값, `APP_ENV`는 `production`(override가 고정).
 2. 0001 이전 DB면 §3.1, 경계 버전 중복 §3.2 확인 → `alembic upgrade head` → `alembic check`.
-3. 동의 기록 상태 확인 후 `app.cli recalc`(§8 경고).
+3. 동의 기록 상태 확인 후 `app.cli recalc`(§8 경고). 0006 이후 편입 필지 목록은 구청 확인 전까지 잠정(§3.4).
 4. TLS 프록시 + `FORWARDED_ALLOW_IPS`(§4) + 프론트 포트 접근 제한.
 5. 백엔드 접근 로그에서 서로 다른 클라이언트 IP가 찍히는지 확인(한 IP만 보이면 §4 설정 오류).
 6. `scripts/security-checks.sh all` 통과(`docs/17`).

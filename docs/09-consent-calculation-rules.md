@@ -13,6 +13,8 @@
 - 전유부: 건축물을 따라감. 소유권: 자산이 범위 안이면 범위 안.
 - 범위 밖 자산의 소유권은 동의 대상 단위를 만들지 않는다(검증 목록 `ownerships_outside_scope`, 사유 `OUTSIDE_DISTRICT`).
 - **편입 필지 목록이 아예 없으면** 저장된 모든 데이터를 범위로 보되 결과를 `OFFICIAL_LIST_MISSING`으로 잠정 처리한다.
+- **목록의 출처와 구청 확인**(마이그레이션 0006): 각 정비구역(`districts`)은 목록 출처(`parcel_list_source`)와 상태(`parcel_list_status`: `UNCONFIRMED` 기본 / `CONFIRMED`)를 가진다. 목록이 있는 구역 중 **하나라도 구청 확인 전이면 차단 사유 `OFFICIAL_LIST_UNCONFIRMED`** — 결과는 잠정(공식 동의율 `null`, 목표 판정 없음), 의사 확인 기준 동의율은 그대로 보인다. 목록 가져오기를 승인하면 상태가 `UNCONFIRMED`로 돌아가고 기존 확인 기록은 지워진다(바뀐 목록은 다시 확인). 확인 기록은 SUPER_ADMIN만, 근거 메모(1~500자, 예: 구청 공문 번호·일자) 필수(`PUT /api/admin/districts/{id}/parcel-list/confirm`, `/unconfirm`). 공개 화면은 "편입 필지 목록 미확인 (잠정)"이라고 말로 밝히고, 어떤 숫자도 공식으로 바꾸지 않는다.
+  > **Ruling:** 확인 상태는 별도 목록 레코드가 아니라 `districts` 행에 둔다 — 목록은 이미 구역별 `district_parcels` 행으로만 존재하고(단일 구역 시스템), 상태는 "그 구역의 현재 목록"에 대한 것이기 때문이다. 목록 버전 이력은 없다(가져오기 배치·감사로그가 이력 역할).
 - 주소 검색·반경 검색으로 구역 필지를 정하지 않는다(설계서 §16-3).
 
 ## 2. 동의 대상 단위 생성 (`engine/units.py::build_voter_units`)

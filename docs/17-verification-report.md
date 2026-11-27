@@ -306,3 +306,30 @@ EXIT=0
 ```
 
 수치 변화: 백엔드 945 → 972(+27, 새 테스트), Vitest 309 → 335(+26).
+
+## 10. 편입 필지 목록 출처·구청 확인 상태 (2026-11-27, 마이그레이션 0006)
+
+사용자가 네이버 지적도 + 토지대장 API로 직접 만든 목록(구청 미확인)을 올리게 되어, 목록에 **출처**와 **구청 확인 상태**를 두고 확인 전에는 어떤 수치도 공식이 되지 않게 했다(`docs/09` §1, `docs/15` §3.4).
+
+| 항목 | 구현 | 테스트 |
+|---|---|---|
+| 데이터 | `districts.parcel_list_*` 5열 + CHECK 2 + FK(0006). 기존 구역 전부 `UNCONFIRMED` | `test_migration.py::test_0006_*`, `alembic check` 무변경, 0006→0005→0006 왕복 |
+| 산정 | 차단 사유 `OFFICIAL_LIST_UNCONFIRMED`(목록이 있는 구역 중 하나라도 미확인). 스냅샷 `data_source.official_list = {present, source, status, confirmed_at}` | `test_parcel_list_status.py`: 미확인→잠정·공식 null·목표 null, 확인→OFFICIAL, 목록 없음은 MISSING, 둘째 구역 미확인도 차단. 변이 검사: 차단 줄 제거 시 5개 실패 |
+| 표시 | 대시보드 차단 문구 "구청 확인 전 편입 필지 목록 — 공식 수치 아님", 공개 `provisional_reasons` "편입 필지 목록 미확인 (잠정)", 검증 화면 blocker `official_list_unconfirmed`, 산정 내보내기 `official_list.*` | 같은 파일 + `f/parcel-list.test.tsx` |
+| 확인 | `PUT /api/admin/districts/{id}/parcel-list/confirm` {note 1~500}·`/unconfirm`: SUPER_ADMIN만, CSRF, 감사, 재계산, 빈 목록·중복 409 | 5역할 매트릭스, CSRF, 메모 6가지 422, 감사·재계산, route_policy 2행 |
+| 가져오기 | 출처 필수(양식 우선, 없으면 파일 `출처` 열), 승인 시 상태 초기화, 되돌리기 시 이전 상태 복원(그 사이 확인됐으면 미확인 유지), 무시된 열 이름 표시(이전에는 개수만 보내 화면에 안 보였음) | 사용자 초안 형식(pnu,법정동,지번,지목,면적_m2,출처,구청확인; 신영동·구기동 PNU) 미리보기·승인·Parcel 생성·편입면적 비움 |
+
+실행(자체 프로젝트 `plsec`, `10.89.63.0/24`, 끝난 뒤 `down -v`):
+
+```
+1059 passed, 1 warning in 163.18s (0:02:43)
+ Test Files  25 passed (25)
+      Tests  363 passed (363)
+16/16 checks passed
+GATE_EXIT=0
+  1 skipped
+  43 passed (3.8m)
+E2E_EXIT=0
+```
+
+(빌드 단계 PASS 73 / FAIL 0, tsc 오류 없음, 저장소 스캔 강제. E2E 건너뜀 1건은 기존 MOCK 시드 전용.) `e2e/settings.spec.ts`는 이제 목록을 구청 확인으로 기록한 뒤에야 OFFICIAL을 기대한다. **미검증**: 실제 구청 확인 문서 형식, 개발 DB 적용(조정자가 실행 예정 — 적용 후 `recalc` 필요).
