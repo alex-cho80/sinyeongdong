@@ -46,7 +46,8 @@
 - 호출 한도/트래픽: 안내 화면에 수치 없음 → **미기재**. 어댑터는 보수적 기본값(호출 간 최소 0.5초)을 쓴다.
 - 비용 / 갱신주기: 안내 화면에 기재 없음 → **미기재**.
 - 개인정보: 응답 필드에 소유자 정보 없음 (주소·코드만).
-- 시스템 매핑: `AddressDTO(road_address=roadAddr, jibun_address=jibunAddr, building_name=bdNm, building_mgmt_no=bdMgtSn, adm_cd=admCd, mountain=mtYn=="1", main_no=lnbrMnnm)`. 시군구코드는 응답 필드가 아니므로 `admCd[:5]`로 만든다(행정구역코드 10자리 = 시도2+시군구3+읍면동3+리2, 아래 §4 근거).
+- 시스템 매핑: `AddressDTO(road_address=roadAddr, jibun_address=jibunAddr, building_name=bdNm, building_mgmt_no=bdMgtSn, adm_cd=admCd, mountain=mtYn=="1", main_no=lnbrMnnm)`.
+- **건물명 채우기(2026-11-27)**: 대장에 건물명이 없는(빈) 건축물만, 주소 API 결과 중 `bdMgtSn == Building.mgmt_bld_no`가 정확히 같고 이름이 한 가지일 때만 `bdNm`을 넣는다(`name_source=API_ADDRESS`; 관리자 입력 이름은 바꾸지 않음; 검색어는 필지의 지번 주소). **주의 — 식별 체계가 다르다**: `Building.mgmt_bld_no`는 건축HUB `mgmBldrgstPk`(관리건축물대장PK, 예 `11110-100000000`)이고 `bdMgtSn`은 도로명주소 건물관리번호(25자리)다. 공식 문서 어디에도 두 번호의 대응이 없어, 실데이터에서는 이 규칙이 **거의 또는 전혀 일치하지 않을 것으로 예상**된다(동기화 결과 `names.unmatched`로 보임). 참고용으로 `names.lot_unique_candidates`(필지에 건축물이 하나뿐이고 정확한 필지 결과의 건물명이 하나인 경우의 수, **기록하지 않음**)를 보고한다. 필지 기준으로 채울지는 소유자 결정 사항. 시군구코드는 응답 필드가 아니므로 `admCd[:5]`로 만든다(행정구역코드 10자리 = 시도2+시군구3+읍면동3+리2, 아래 §4 근거).
 - **PNU 매칭 규칙**: 주소 API는 PNU로 조회하는 API가 아니다. 이미 PNU가 있는 필지의 주소를 채울 때만 쓰며, 검색어는 토지대장/건축물대장에서 받은 지번 위치 문자열이다. 결과 중 `admCd == PNU[0:10]` 이고 `mtYn`이 PNU 대장구분과 일치하고 `lnbrMnnm == int(PNU[11:15])` 인 항목이 **정확히 1건**일 때만 `jibunAddr`을 채택한다(부번 필드 의미가 불명확하므로 부번은 jibunAddr 문자열의 "본번-부번" 끝부분으로 대조). 일치가 없거나 여러 건이면 주소를 채우지 않는다.
 
 ## 2. 건축물대장 — 건축HUB 건축물대장정보 서비스
@@ -55,7 +56,11 @@
 - 제공: 국토교통부 (관리부서 건축문화경관과)
 - 명세 출처: https://www.data.go.kr/data/15134735/openapi.do — 페이지에 내장된 공식 Swagger 2.0 JSON(`swaggerJson`)을 그대로 파싱해 읽었다. (첨부 "OpenAPI활용가이드-_건축HUB_건축물대장_1.0.zip"의 HWP 가이드는 이 환경에서 열 수 없어 읽지 못함 — 아래 미검증 항목 참조.)
 - 엔드포인트: Swagger `host = apis.data.go.kr/1613000/BldRgstHubService`, `schemes = ["https","http"]` → `https://apis.data.go.kr/1613000/BldRgstHubService/{operation}`
-- 오퍼레이션(공식 operationId): `getBrTitleInfo`(표제부), `getBrBasisOulnInfo`(기본개요), `getBrFlrOulnInfo`(층별개요), `getBrExposPubuseAreaInfo`(전유공용면적), `getBrHsprcInfo`(주택가격), `getBrExposInfo`(전유부), `getBrWclfInfo`(오수정화시설), `getBrRecapTitleInfo`(총괄표제부), `getBrAtchJibunInfo`(부속지번), `getBrJijiguInfo`(지역지구구역). 이 시스템은 `getBrTitleInfo`, `getBrAtchJibunInfo`만 사용.
+- 오퍼레이션(공식 operationId): `getBrTitleInfo`(표제부), `getBrBasisOulnInfo`(기본개요), `getBrFlrOulnInfo`(층별개요), `getBrExposPubuseAreaInfo`(전유공용면적), `getBrHsprcInfo`(주택가격), `getBrExposInfo`(전유부), `getBrWclfInfo`(오수정화시설), `getBrRecapTitleInfo`(총괄표제부), `getBrAtchJibunInfo`(부속지번), `getBrJijiguInfo`(지역지구구역). 이 시스템은 `getBrTitleInfo`, `getBrAtchJibunInfo`, `getBrExposPubuseAreaInfo`를 사용.
+- **전유공용면적 `getBrExposPubuseAreaInfo`** (2026-11-27, 같은 페이지의 내장 Swagger를 다시 파싱): 요청변수(페이지 표) 필수 `serviceKey`, `sigunguCd`, `bjdongCd` / 선택 `platGbCd`, `bun`, `ji`, `startDate`, `endDate`, `dongNm`(동명칭), `hoNm`(호명칭), `_type`, `numOfRows`, `pageNo`. 응답 item 필드(Swagger): `regstrGbCd`(대장구분코드)/`regstrGbCdNm`, `regstrKindCd`/`regstrKindCdNm`(대장종류), `newPlatPlc`, `bldNm`, `splotNm`, `block`, `lot`, `naRoadCd`, `naBjdongCd`, `naUgrndCd`, `naMainBun`, `naSubBun`, `dongNm`(동명칭), `hoNm`(호명칭), `flrGbCd`/`flrGbCdNm`(층구분), `flrNo`/`flrNoNm`(층번호), `exposPubuseGbCd`/`exposPubuseGbCdNm`(전유공용구분), `mainAtchGbCd`/`Nm`, `strctCd`/`Nm`, `etcStrct`, `mainPurpsCd`/`Nm`, `etcPurps`, `area`(면적㎡), `crtnDay`, `rnum`, `platPlc`, `sigunguCd`, `bjdongCd`, `platGbCd`, `bun`, `ji`, `mgmBldrgstPk`(관리건축물대장PK). **소유자 필드는 없다.** 표제부에도 `regstrGbCd`/`regstrGbCdNm`, `dongNm`, `hoCnt`가 있다.
+  - Swagger에는 코드값 표가 없다 → **집합 = `regstrGbCdNm` "집합"(없으면 코드 "2"), 전유 = `exposPubuseGbCdNm` "전유"(없으면 코드 "1")로 판정하며 코드 매핑은 미검증**. 한 호는 여러 행(층별·공용)으로 올 수 있어 전유 행만, `mgmBldrgstPk`(전유부 대장 PK) 단위로 1개 `building_units` 행을 만든다(동·호 텍스트만 저장; 층·면적은 현재 모델에 칸이 없어 저장 안 함).
+  - 사용 조건: 표제부가 집합인 필지만 조회한다. 결과가 없는(`items: ""`) 응답은 오류가 아니다. 한 필지에 집합 표제부가 여럿이면 호를 동명칭이 정확히 같은 건축물에만 붙이고, 아니면 "동 미일치"로 센다(추측 없음). 대장 세대수(`hhldCnt`)는 바꾸지 않고 호 수와 다르면 동기화 결과에 보고한다.
+  - **실데이터 미검증**(실제 키 없음): 전유/집합 코드값, 한 호의 행 구성, 빈 결과 봉투 모양은 합성 fixture로만 시험.
 - 인증: 쿼리 변수 `serviceKey`(필수, "공공데이터포털에서 받은 인증키").
 - 요청변수 (getBrTitleInfo, getBrAtchJibunInfo 동일): `serviceKey`(필수), `sigunguCd`(필수, 시군구코드), `bjdongCd`(필수, 법정동코드), `platGbCd`(선택, **대지구분코드 0:대지 1:산 2:블록**), `bun`(선택, 번), `ji`(선택, 지), `startDate`/`endDate`(선택, YYYYMMDD), `_type`(선택, xml/json, 생략 시 xml), `numOfRows`(선택, 리스트수), `pageNo`(선택, 페이지번호). 샘플: sigunguCd=11680, bjdongCd=10300, platGbCd=0, bun=0012, ji=0000.
 - 응답: Swagger 응답 스키마 `xml.name = "response"`, `header{resultCode, resultMsg}`, `body{items{item{...}}, numOfRows, pageNo, totalCount}`.
@@ -88,6 +93,16 @@
 - 개인정보: 소유자 **성명·주소는 제공하지 않음**(공식 설명). 다만 `posesnSeCode/Nm`(소유구분: 개인/법인/국유지 등)과 `cnrsPsnCo`(공유인수)는 소유 관련 속성이므로 **어댑터가 읽지 않고 버린다**. `ParcelDTO`에는 pnu·주소·지목·면적만 담긴다.
 - **미검증**: 정상(데이터 있는) 응답의 JSON 감싸기 구조는 레퍼런스에 없다. 오류 응답에서 최상위 키가 `ladfrlVOList`임은 실측했다. 어댑터는 최상위 `ladfrlVOList` 아래에서 **문서화된 필드 `pnu`를 가진 객체**를 레코드로 인식하고, 문서화된 `totalCount`를 읽는다(새 필드명을 지어내지 않음). 실제 키로 확인 필요.
 - 공유지분 API(15123969): 공식 설명 "하나의 필지의 소유자가 여러명일 경우 취득 주체에 따른 소유자 및 지분" → 소유자 정보 제공, **사용하지 않음**.
+
+## 3a. 공유지연명정보 — V-World `cnrdlnList` (조사만, 구현 보류)
+
+- 공식 명칭: 국토교통부_공유지연명정보(속성정보) (data.go.kr 15123969, 제공형태 LINK, 국가공간정보센터). 설명: "토지(임야)대장에 등록된 하나의 필지의 소유자가 여러명일 경우 … 취득 주체에 따른 소유자 및 지분 등 공간정보".
+- 실제 API: V-World 국가중점데이터 API 레퍼런스 **apiNum=77 "공유지연명목록조회"** — https://www.vworld.kr/dtna/dtna_apiSvcFc_s001.do?apiNum=77 (2026-11-27 열람). 요청주소 `https://api.vworld.kr/ned/data/cnrdlnList`. 트래픽 표기 999,999,999/일.
+- 요청변수: `pnu`(필수), `format`(옵션 xml/json), `numOfRows`(옵션, 최대 1000), `pageNo`(옵션), `key`(필수), `domain`(옵션, 발급 시 URL).
+- **출력결과(공식 표)**: `pnu`(고유번호), `cnrsPsnSn`(공유인일련번호, 예 000001), `liCode`(법정동코드), `liCodeNm`(법정동명), `mnnmSlno`(지번), `regstrSeCode`/`regstrSeCodeNm`(대장구분), `posesnSeCode`/`posesnSeCodeNm`(소유구분, 예 06 법인), `lastUpdtDt`(데이터기준일자), `numOfRows`, `pageNo`, `totalCount`. 국가중점데이터 컬럼정의서(AL_D005 공유지연명정보, 11개 열)도 같다: 고유번호, 공유인일련번호, 법정동코드, 법정동명, 지번, 대장구분코드(1 토지대장, 2 임야대장), 대장구분명, 소유구분코드(0 일본인·창씨명등, 1 개인, 2 국유지, 3 외국인·외국공공기관, 4 시·도유지, 5 군유지, 6 법인, 7 종중, 8 종교단체, 9 기타단체), 소유구분명, 데이터기준일자, 원천시도시군구코드.
+- **소유자 성명·주소·지분 필드가 없다.** 공유인마다 일련번호와 소유구분만 온다. 따라서 이 API로는 소유자(이름)·지분을 채울 수 없고, 소유자를 만들려면 이름 없는 자리표시 소유자를 만들어야 한다 — 이는 "소유자를 자동으로 만들지 않는다" 원칙(세대별 동의 입력)과 충돌한다. **구현 보류**(사전 병합 보고서 (D)). 쓸 수 있는 것: 필지별 공유인 수와 소유구분(개인/법인/국·공유 등) — 공유자 수(D4) 검증 참고용.
+- 오류: 토지임야(§3)와 같은 10개 코드(URL_TYPE … UNKNOWN_ERROR). 성공·"자료 없음" 봉투는 실제 키 없이 **미검증**(§3의 `response` 봉투 totalCount 0 패턴과 같을 것으로 추정).
+- 개인정보: 소유구분과 공유인 수는 개인 식별 정보가 아니지만, 공유인일련번호를 필지와 묶으면 소유 관계 정보가 된다 — 쓰게 되면 관리자 전용, 감사는 건수만.
 
 ## 4. PNU(고유번호) 구성과 platGbCd 대응 — 근거
 

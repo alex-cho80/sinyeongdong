@@ -37,6 +37,10 @@ docker compose --profile e2e run --rm --build e2e      # E2E
 
 `backend/tests/api/test_parcel_list_status.py`(기본 상태, 차단 사유 유무, 스냅샷·대시보드·공개·검증·내보내기 필드, 확인 RBAC 5역할·CSRF·메모 1~500, 감사, 재계산, 가져오기 출처 필수·파일 출처 대체·재가져오기 초기화·되돌리기 복원, 사용자 초안 CSV 형식), `tests/integration/test_migration.py::test_0006_*`, `tests/security/route_policy.py` 2행, `frontend/tests/parcel-list.test.tsx`. 변이 검사: 차단 사유 추가 줄을 지우면 5개 테스트가 실패함을 확인했다.
 
+## 3.2 호(전유부)·건물명·세대별 동의 (0007)
+
+`backend/tests/integration/test_bld_hub.py`(전유공용면적 어댑터: 필드·전유/공용·빈 결과 봉투·표제부 집합/동명칭), `tests/integration/test_sync_units_names.py`(집합 필지 호 가져오기·멱등·동 매핑·세대수 보고·단계 실패, 건물명 정확 번호 일치·불일치·관리자 이름 보호·names 단계만 실행), `tests/integration/test_migration.py::test_0007_*`, `tests/api/test_admin_assets.py`(이름 출처·주소), `tests/api/test_admin_dashboard.py::test_fill_building_names_endpoint_*`, `tests/api/test_unit_owner_consent.py`, `frontend/tests/units-consent.test.tsx`, `e2e/units-owner-consent.spec.ts`(호에 소유자 지정 후 동의).
+
 ## 4. 검증하지 않은 것
 
 실제 공공 API 키·응답, HTTPS/TLS 프록시 뒤 배포, 실제 GPU, 운영 DB로의 백업 복구, 다중 워커, 실제 사용자 규모 부하, 자동 접근성 검사(axe), 실제 Safari/모바일 기기.

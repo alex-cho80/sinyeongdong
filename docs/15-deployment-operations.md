@@ -91,6 +91,12 @@ WHERE b.id = r.id;
 - 목록 가져오기는 이제 **출처가 필수**다(양식 입력 또는 파일의 `출처` 열). 다른 열(법정동, 지번, 지목, 면적_m2, 구청확인 등)은 무시되고 미리보기에 이름이 표시된다. `면적_m2`를 편입 면적으로 쓰려면 열 이름 매핑으로 `included_area_m2`에 연결한다(자동 매핑 안 함).
 - 왕복 검증: `alembic upgrade head` → `alembic check`("No new upgrade operations detected.") → `downgrade 0005` → `upgrade head`(스크래치 DB, 2026-11-27), `test_0006_existing_lists_become_unconfirmed_and_downgrade_is_clean`. 운영 DB에는 아직 적용 전.
 
+### 3.5 0007 (건물명 출처)
+
+- `buildings.name_source`(REGISTER/API_ADDRESS/MANUAL/IMPORT, CHECK) 추가. 이름이 있는 기존 행은 `source`에서 채운다(API/MOCK→REGISTER, MANUAL→MANUAL, IMPORT→IMPORT). 재계산 불필요.
+- 구역 동기화가 이제 ① 집합 건축물의 호를 전유공용면적으로 가져오고(건축물대장 연결 사용, 필지당 호출 1회 + 페이지) ② 빈 건물명을 주소 API로 채운다(정확한 관리번호 일치만, `docs/04` §1 주의: 실데이터에서는 거의 일치하지 않을 수 있음). 건물명만 다시 채우려면 `POST /api/admin/connections/fill-building-names/{district_id}`(ADMIN/SUPER, 주소 연결만 사용).
+- 호를 가져와도 대장 세대수는 바뀌지 않는다. 차이는 동기화 결과 "대장 세대수와 가져온 호 수가 다른 건축물"로 확인한다.
+
 ## 4. 클라이언트 IP 신뢰 모델 (X-Forwarded-For)
 
 공개 API 한도, 로그인 잠금 키, 감사 IP는 클라이언트 IP에 의존한다.

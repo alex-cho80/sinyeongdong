@@ -61,6 +61,10 @@
 - 관리자: `counts_by_intent`는 입력된 의사 그대로(AGREE에 이 단위 포함)이고, 동의 요약·대시보드 스냅샷·산정 내보내기에 `agree_incomplete_joint`를 따로 보인다. 데이터 검증 화면 `agree_incomplete_joint` 목록이 단위별 사유(미입력/인원 불일치/기준 미달)를 보여 준다.
 - 이 키가 없는 이전 스냅샷은 `AGREE − intent_agree`로 계산한다(정확히 같은 값).
 
+### 3.2 세대(호)별 입력 (산정 규칙 변경 없음)
+
+세대 및 전유부 관리 화면에서 호마다 동의를 입력할 수 있지만, **산정 단위는 그대로 동의 대상 단위(소유자 기준)**다. 호 행의 동의 선택은 그 호(전유부 소유권 `UNIT:<id>`)를 포함하는 활성 동의 대상의 기록을 같은 PUT(버전·이력·권한)으로 바꾼다. 소유자가 없는 호에는 동의 대상이 없으므로 입력할 수 없고(선택 비활성), 시스템은 자리표시 소유자를 **만들지 않는다**. 한 소유자가 여러 호를 가지면(다물권자) 그 호들은 같은 동의 대상 하나를 가리킨다. 호 수(`building_units`)는 동의 대상 수가 아니며, 대장 세대수(`household_count`)를 바꾸지 않는다.
+
 ## 4. 산정 근거(explain)
 
 `GET /api/admin/consents/{voter_id}/explain`: `EXCLUDED_WHEREABOUTS_UNKNOWN`, `JOINT_COUNTS_MISSING` / `JOINT_COUNT_STALE` / `JOINT_BELOW_THRESHOLD`, `INTENT_ONLY` + `DOCUMENT_NOT_VERIFIED`, `INCLUDED`와 단위 사유(`CO_OWNERSHIP_MERGED` 등).
