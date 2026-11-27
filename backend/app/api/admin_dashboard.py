@@ -125,6 +125,8 @@ _RATE_FIELDS = (
     "unassigned_assets", "denominator_all", "rate_all_float",
     # (0014) 재산관리청 units left out by the policy
     "excluded_public_units",
+    # (S-4) BUILDING only: how the 동의 대상 is made up (None for LAND and in older snapshots)
+    "composition",
 )
 
 

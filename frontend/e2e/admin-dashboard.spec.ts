@@ -135,7 +135,10 @@ test("(S, full basis) synthetic owner-unknown assets: the bar, composition and t
   const page = await ctx.newPage();
   // the user's real shape (synthetic copy): 137 owner-known 건물 units (116 동의) + 108 without an owner; 토지 3 + 8
   const building = rate("BUILDING", { denominator: 137, counts_by_result: { AGREE: 116, DISAGREE: 16, PENDING: 4, UNKNOWN: 1 },
-    intent_agree: 116, intent_rate: 116 / 137, unassigned_assets: 108, denominator_all: 245, rate_all: 116 / 245, target: T_B });
+    intent_agree: 116, intent_rate: 116 / 137, unassigned_assets: 108, denominator_all: 245, rate_all: 116 / 245, target: T_B,
+    // (S-4) the dev data's verified composition: 호 148 + 단독·근생 98 = 246, one owner of 2 → 245
+    composition: { units_total: 148, standalone_total: 98, assets_total: 246, owned_assets: 138, not_counted_assets: 0,
+      owner_units: 137, merged_by_multi_owner: 1, unassigned_units: 46, unassigned_buildings: 62 } });
   const land = rate("LAND", { denominator: 3, counts_by_result: { AGREE: 2, DISAGREE: 0, PENDING: 0, UNKNOWN: 1 },
     intent_agree: 2, intent_rate: 2 / 3, unassigned_assets: 8, denominator_all: 11, rate_all: 2 / 11, land_basis: "BUILDINGLESS" });
   await page.route("**/api/admin/dashboard", async (route) => {
@@ -153,6 +156,12 @@ test("(S, full basis) synthetic owner-unknown assets: the bar, composition and t
     await expect(b.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "47.3");
     await expect(b.getByTestId("rate-total-BUILDING")).toHaveText("245");
     await expect(b.getByTestId("rate-split-BUILDING")).toHaveText("소유자 확인 137 · 미지정 108");
+    await expect(b.getByTestId("rate-composition-BUILDING")).toHaveText("공동주택 호 148 + 단독·근생 건물 98 = 246곳 · 한 사람이 여러 곳 소유 −1 → 245");
+    await expect(page.getByTestId("rate-composition-LAND")).toHaveCount(0);
+    // register 세대수/가구수 are one small 참고 card; no competing 전유부(호) KPI
+    await expect(page.getByTestId("stat-register-ref")).toContainText("참고(대장 기재값)");
+    await expect(page.getByTestId("stat-register-ref")).toContainText("동의 대상 수가 아닙니다");
+    await expect(page.getByTestId("stat-units")).toHaveCount(0);
     await expect(b.getByTestId("rate-row-BUILDING-AGREE")).toContainText("47.3%");
     await expect(b.getByTestId("rate-row-BUILDING-DISAGREE")).toContainText("6.5%");
     await expect(b.getByTestId("rate-row-BUILDING-PENDING")).toContainText("1.6%");
