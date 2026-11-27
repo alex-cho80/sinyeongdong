@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useMemo } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDate, formatPercent, type PublicSummary } from "@/lib/public";
-import { palette } from "@/lib/theme";
+import { publicPalette as palette } from "@/lib/theme";
 
 const EChart = dynamic(() => import("./EChart"), { ssr: false, loading: () => <Skeleton className="h-56 w-full" /> });
 
@@ -26,8 +26,8 @@ export function TrendChart({ trend }: { trend: PublicSummary["trend"] }) {
           type: "line",
           data: points.map((p) => Math.round(p.intent_rate * 1000) / 10),
           showSymbol: points.length < 40,
-          lineStyle: { color: palette.primary, width: 3 },
-          itemStyle: { color: palette.primary },
+          lineStyle: { color: palette.accent, width: 3 },
+          itemStyle: { color: palette.accent },
         },
       ],
     }),
@@ -35,12 +35,13 @@ export function TrendChart({ trend }: { trend: PublicSummary["trend"] }) {
   );
 
   return (
-    <section aria-labelledby="trend-h" className="rounded-lg border border-border bg-surface p-5 shadow-sm">
-      <h2 id="trend-h" className="text-base font-semibold">
+    <section aria-labelledby="trend-h" className="rounded-2xl border border-pub-border bg-pub-surface p-5 shadow-sm sm:p-6">
+      <h2 id="trend-h" className="text-base font-bold text-pub-ink sm:text-lg">
         의사 확인 기준 동의율 추이
       </h2>
+      <p className="mt-1 text-sm text-pub-muted">날짜별 의사 확인 기준 동의율입니다(공식 동의율 아님).</p>
       {points.length === 0 ? (
-        <p className="mt-3 rounded-md bg-muted p-4 text-sm text-muted-foreground">
+        <p className="mt-3 rounded-xl bg-pub-bg p-4 text-sm leading-relaxed text-pub-muted">
           추이를 표시할 수 없습니다. 집계가 쌓이면 표시되며, 일부 집계는 개인 식별 방지를 위해 표시하지 않습니다.
         </p>
       ) : (

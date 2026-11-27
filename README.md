@@ -1,4 +1,4 @@
-# 신영동 너와나우리마을 정비구역 해제 동의현황 관리 시스템
+# 신영동 너와나우리마을 주거환경개선지구 해제 동의현황 관리 시스템
 
 Backend: FastAPI + PostgreSQL/PostGIS (`backend/`). Frontend: Next.js 15 + TypeScript + Tailwind (`frontend/`).
 문서: `docs/01-overview.md`(문서 목록) · 배포/운영 `docs/15-deployment-operations.md` · 검증 결과 `docs/17-verification-report.md` · 요구사항 추적 `docs/18-rtm.md`.

@@ -2,6 +2,30 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Pretendard, self-hosted (public/fonts/pretendard, SIL OFL 1.1, unmodified author subsets).
+   Only the public dashboard uses it (font-public), so admin pages never download it. */
+@font-face {
+  font-family: "Pretendard";
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/pretendard/Pretendard-Regular.subset.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Pretendard";
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/pretendard/Pretendard-SemiBold.subset.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Pretendard";
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/pretendard/Pretendard-Bold.subset.woff2") format("woff2");
+}
+
 /* Colour variables are emitted from lib/theme.ts by tailwind.config.ts. */
 @layer base {
   body {

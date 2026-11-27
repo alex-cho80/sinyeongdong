@@ -31,6 +31,8 @@ ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000
 COPY --from=build --chown=root:root /app/package.json /app/server.mjs /app/next.config.ts ./
 COPY --from=build --chown=root:root /app/node_modules ./node_modules
 COPY --from=build --chown=root:root /app/.next ./.next
+# static files (self-hosted fonts for the public dashboard)
+COPY --from=build --chown=root:root /app/public ./public
 # the code is root-owned and read-only for the runtime user; only the Next cache is writable
 RUN mkdir -p /app/.next/cache && chown node:node /app/.next/cache
 USER node

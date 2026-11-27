@@ -1,7 +1,7 @@
 import type { Config } from "tailwindcss";
 import animate from "tailwindcss-animate";
 import plugin from "tailwindcss/plugin";
-import { consentColors, cssVariables, fontStack } from "./lib/theme";
+import { consentColors, cssVariables, fontStack, publicConsent, publicFontStack, publicPalette } from "./lib/theme";
 
 const v = (name: string) => `var(--color-${name})`;
 
@@ -22,6 +22,8 @@ const config: Config = {
         warning: v("warning"),
         danger: v("danger"),
         destructive: { DEFAULT: v("danger"), foreground: "#FFFFFF" },
+        // public dashboard only
+        pub: { ...publicPalette, ...Object.fromEntries(Object.entries(publicConsent).map(([k, c]) => [k, c.fill])) },
         consent: Object.fromEntries(
           Object.keys(consentColors).map((k) => {
             const s = k.toLowerCase();
@@ -32,7 +34,7 @@ const config: Config = {
           }),
         ),
       },
-      fontFamily: { sans: [fontStack] },
+      fontFamily: { sans: [fontStack], public: [publicFontStack] },
       borderRadius: { lg: "0.5rem", md: "0.375rem", sm: "0.25rem" },
     },
   },

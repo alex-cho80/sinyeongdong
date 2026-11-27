@@ -55,6 +55,37 @@ export const mapColors = {
   stripeLight: "#FFFFFF",
 } as const;
 
+/**
+ * Public dashboard only (docs/design-system/MASTER.md, "Accessible & Ethical"): navy + blue on a
+ * light slate background. Text pairs keep >= 4.5:1 (on #F8FAFC: ink 19.3:1, muted 7.2:1, accent 5.7:1).
+ */
+export const publicPalette = {
+  ink: "#020617",
+  navy: "#0F172A",
+  accent: "#0369A1",
+  accentSoft: "#E0F2FE",
+  bg: "#F8FAFC",
+  surface: "#FFFFFF",
+  muted: "#475569",
+  border: "#E2E8F0",
+} as const;
+
+/**
+ * Consent composition on the public page: hues kept apart for colour-vision deficiency (green /
+ * vermillion / ochre / slate / blue), each >= 3:1 against white (non-text contrast), and colour is
+ * never the only carrier: every segment also has its own pattern and a text label with the count.
+ */
+export const publicConsent = {
+  agree: { fill: "#007A5E", label: "동의" },
+  agreeIncompleteJoint: { fill: "#0369A1", label: "공유자 동의 확인 중" },
+  disagree: { fill: "#C2410C", label: "비동의" },
+  pending: { fill: "#A16207", label: "보류" },
+  unknown: { fill: "#64748B", label: "미확인" },
+} as const;
+
+/** Pretendard (self-hosted, public/fonts/pretendard) first; the system Korean stack as fallback. */
+export const publicFontStack = `Pretendard, ${"-apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif"}`;
+
 export const fontStack =
   "-apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif";
 

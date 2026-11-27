@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ConsentComposition } from "@/components/public/ConsentComposition";
 import { KpiCards } from "@/components/public/KpiCards";
 import { PublicDashboard } from "@/components/public/PublicDashboard";
 import { RateBar } from "@/components/public/RateBar";
@@ -112,24 +113,26 @@ describe("RateBar", () => {
   });
 });
 
-describe("KpiCards", () => {
+// (H) the four consent cells moved from KpiCards into the hero's ConsentComposition legend; the
+// assertions keep their intent (suppressed cells, the separate incomplete cell, a real 0).
+describe("KpiCards / ConsentComposition", () => {
   it('suppressed count renders "5 미만" with accessible description', () => {
     render(
-      <KpiCards
-        data={{
-          ...base,
-          counts: { agree: { suppressed: true, lt: 5 }, agree_incomplete_joint: 0, disagree: 20, pending: 15, unknown: { suppressed: true, lt: 5 } },
-        }}
+      <ConsentComposition
+        counts={{ agree: { suppressed: true, lt: 5 }, agree_incomplete_joint: 0, disagree: 20, pending: 15, unknown: { suppressed: true, lt: 5 } }}
       />,
     );
     const cells = screen.getAllByText("5 미만");
     expect(cells).toHaveLength(2);
     expect(cells[0]).toHaveAccessibleName(/개인 식별 방지/);
     expect(screen.getByText("비동의").closest("li")).toHaveTextContent("20");
+    // a suppressed cell makes every share unknowable: no bar and no percentage at all
+    expect(screen.queryByTestId("composition-bar")).toBeNull();
+    expect(screen.queryByText(/%/)).toBeNull();
   });
 
   it("pre-merge fix 3: incomplete co-owner consent is its own card, never part of 동의", () => {
-    render(<KpiCards data={{ ...base, counts: { ...base.counts, agree_incomplete_joint: 7 } }} />);
+    render(<ConsentComposition counts={{ ...base.counts, agree_incomplete_joint: 7 }} />);
     const li = screen.getByText("공유자 동의 확인 중").closest("li")!;
     expect(li).toHaveTextContent("7");
     expect(li).toHaveTextContent("동의율 미반영");
@@ -137,12 +140,10 @@ describe("KpiCards", () => {
   });
 
   it("pre-merge fix 3: the incomplete cell is suppressed like any other and hidden when 0", () => {
-    const { unmount } = render(
-      <KpiCards data={{ ...base, counts: { ...base.counts, agree_incomplete_joint: { suppressed: true, lt: 5 } } }} />,
-    );
+    const { unmount } = render(<ConsentComposition counts={{ ...base.counts, agree_incomplete_joint: { suppressed: true, lt: 5 } }} />);
     expect(screen.getByText("공유자 동의 확인 중").closest("li")).toHaveTextContent("5 미만");
     unmount();
-    render(<KpiCards data={base} />);
+    render(<ConsentComposition counts={base.counts} />);
     expect(screen.queryByText("공유자 동의 확인 중")).toBeNull();
   });
 
@@ -382,10 +383,11 @@ describe("review fixes", () => {
   });
 
   it("a legitimate 0 count renders 0, not — or '0 미만'", () => {
-    render(<KpiCards data={{ ...base, counts: { ...base.counts, pending: 0 }, additional_needed: 0 }} />);
+    render(<ConsentComposition counts={{ ...base.counts, pending: 0 }} />);
     const li = screen.getByText("보류").closest("li")!;
-    expect(li).toHaveTextContent(/^보류0$/);
+    expect(li).toHaveTextContent(/^보류0$/); // no share is shown for 0
     expect(li).not.toHaveTextContent("미만");
+    render(<KpiCards data={{ ...base, additional_needed: 0 }} />);
     expect(screen.getByText("추가 필요 동의").closest("li")).toHaveTextContent(/^추가 필요 동의0$/);
   });
 
@@ -393,5 +395,71 @@ describe("review fixes", () => {
     expect(publicSummaryOptions.refetchInterval).toBe(30000);
     expect(publicSummaryOptions.refetchOnWindowFocus).toBe(true);
     expect(publicSummaryOptions.queryKey).toEqual(["public", "summary"]);
+  });
+});
+
+describe("(H) public redesign", () => {
+  it("composition: a segmented bar with every share when all cells are numbers; separate 미확인 and 보류", () => {
+    render(<ConsentComposition counts={base.counts} />);
+    const bar = screen.getByTestId("composition-bar");
+    expect(bar).toHaveAccessibleName(/동의 40 \(44\.4%\), 비동의 20 \(22\.2%\), 보류 15 \(16\.7%\), 미확인 15 \(16\.7%\)/);
+    expect(screen.getByText("동의").closest("li")).toHaveTextContent("44.4%");
+    expect(screen.getByText("보류").closest("li")).not.toBe(screen.getByText("미확인").closest("li"));
+  });
+
+  it("empty DB: a designed empty state, 산정 불가 and no 0%", async () => {
+    mockFetch({
+      ...base, voter_units: null, data_source: "NONE", intent_rate: null, official_rate: null, official_status: "UNAVAILABLE",
+      target_ratio: null, counts: { agree: 0, agree_incomplete_joint: 0, disagree: 0, pending: 0, unknown: 0 }, trend: [], by_housing_type: [],
+      households: null, households_unknown_buildings: 113, dwellings: null, dwellings_unknown_buildings: 113, parcels: 151, buildings: 113,
+    });
+    renderPage();
+    expect(await screen.findByTestId("empty-state")).toHaveTextContent("아직 집계할 자료가 없습니다");
+    expect(screen.getAllByText("산정 불가").length).toBe(2);
+    expect(screen.queryByText(/(^|\s)0(\.0)?%/)).toBeNull();
+    expect(screen.queryByTestId("composition-bar")).toBeNull();
+    expect(screen.getByText("전체 필지").parentElement).toHaveTextContent("151");
+    expect(screen.getByText("세대수").parentElement).toHaveTextContent("113건 미확인");
+  });
+
+  it("the 동의 기준 marker appears only with a policy target on a result that can become official", async () => {
+    mockFetch(base); // PROVISIONAL with target 0.5
+    const first = renderPage();
+    expect(await screen.findByTestId("target-marker")).toHaveTextContent("동의 기준 50.0%");
+    first.unmount();
+    mockFetch({ ...base, target_ratio: null });
+    const second = renderPage();
+    await screen.findByRole("heading", { name: "의사 확인 기준 동의율" });
+    expect(screen.queryByTestId("target-marker")).toBeNull();
+    second.unmount();
+    mockFetch({ ...base, official_status: "UNAVAILABLE", official_rate: null });
+    renderPage();
+    await screen.findByRole("heading", { name: "의사 확인 기준 동의율" });
+    expect(screen.queryByTestId("target-marker")).toBeNull();
+  });
+
+  it("UNAVAILABLE official card shows a 미확정 chip (never 잠정/공식)", () => {
+    render(<RateBar label="공식(잠정) 동의율" basis="정의" rate={null} status="UNAVAILABLE" />);
+    expect(screen.getByText("미확정")).toBeInTheDocument();
+  });
+
+  it("provisional reasons are listed inside the official card", async () => {
+    mockFetch({ ...base, provisional_reasons: ["편입 필지 목록 미확인 (잠정)", "소유권 미확인 4건"] });
+    renderPage();
+    const b = (await screen.findByText("공식(잠정) 동의율")).closest("section")!;
+    const box = within(b).getByTestId("provisional-reasons");
+    expect(box).toHaveTextContent("공식 동의율이 아닌 이유");
+    expect(within(box).getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("header: 주거환경개선지구 해제 동의현황, link-only note, and a reading guide", async () => {
+    mockFetch(base);
+    renderPage();
+    await screen.findByRole("heading", { name: "의사 확인 기준 동의율" });
+    expect(screen.getByText("주거환경개선지구 해제 동의현황")).toBeInTheDocument();
+    expect(screen.queryByText(/정비구역 해제 동의현황/)).toBeNull();
+    expect(screen.getByText(/링크로만 공개되는 현황/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "현황 읽는 법" })).toBeInTheDocument();
+    expect(screen.getByText(/미확인은 아직 의사를 확인하지 못한 경우로 비동의가 아닙니다/)).toBeInTheDocument();
   });
 });
