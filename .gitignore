@@ -17,3 +17,8 @@ frontend/playwright-report/
 frontend/tsconfig.tsbuildinfo
 *.tsbuildinfo
 backups/
+
+# crash dumps (next dev heap exhaustion wrote a multi-GB core file into the bind mount)
+core
+core.*
+**/core.[0-9]*
