@@ -185,7 +185,7 @@ export function UnitsTable({
   );
 }
 
-/** Pick an existing owner or register a minimal one (typed name; no 주민등록번호), then a UNIT ownership. */
+/** Pick an existing owner or register a minimal one (typed name; no personal ID number), then a UNIT ownership. */
 function AssignOwnerDialog({ unit, showContact, onClose, onDone }: { unit: Unit; showContact: boolean; onClose: () => void; onDone: () => void }) {
   const ids = useId();
   const [mode, setMode] = useState<"existing" | "new">("existing");
@@ -234,7 +234,7 @@ function AssignOwnerDialog({ unit, showContact, onClose, onDone }: { unit: Unit;
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>소유자 지정 — {label}</DialogTitle>
-          <DialogDescription>이 호의 소유 정보(전유부 소유권)를 등록합니다. 주민등록번호는 받지 않습니다. 등록하면 동의 대상이 다시 계산됩니다.</DialogDescription>
+          <DialogDescription>이 호의 소유 정보(전유부 소유권)를 등록합니다. 개인 식별번호는 받지 않습니다. 등록하면 동의 대상이 다시 계산됩니다.</DialogDescription>
         </DialogHeader>
         <fieldset className="space-y-1">
           <legend className="text-sm font-medium">소유자</legend>
