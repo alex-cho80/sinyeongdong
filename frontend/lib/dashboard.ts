@@ -38,6 +38,49 @@ export interface DashRate {
   rate_all?: number | null;
   /** (0014) 재산관리청 units left out by the policy (absent/null while the option is off) */
   excluded_public_units?: number | null;
+  /** (S-4) BUILDING only: what the 동의 대상 is made of (null for LAND and in older snapshots) */
+  composition?: BuildingComposition | null;
+}
+
+/** (S-4) the 건물 population's assets and how they become `denominator_all` (exact counts from the snapshot). */
+export interface BuildingComposition {
+  units_total: number;
+  standalone_total: number;
+  assets_total: number;
+  owned_assets: number;
+  /** owned assets none of whose units is counted (소재불명 / 정책상 제외 재산관리청); null = unknown */
+  not_counted_assets: number | null;
+  owner_units: number;
+  /** assets merged because one owner holds several (net); null = unknown, never shown as 0 */
+  merged_by_multi_owner: number | null;
+  unassigned_units: number;
+  unassigned_buildings: number;
+}
+
+const minus = (n: number) => `−${n.toLocaleString("ko-KR")}`;
+
+/**
+ * (S-4) One plain-Korean line under '건물 동의 대상': "공동주택 호 148 + 단독·근생 건물 98 = 246곳 · 한 사람이 여러 곳
+ * 소유 −1 → 245". A '−n' step only when n > 0; the '→ total' only when the steps really reach the shown total
+ * (unknown merge = no arrow, never a made-up reconciliation). null when there is nothing to explain.
+ */
+export function compositionLine(c: BuildingComposition | null | undefined, total: number | null | undefined): string | null {
+  if (!c || c.assets_total <= 0) return null;
+  const f = (n: number) => n.toLocaleString("ko-KR");
+  const parts = [
+    c.units_total > 0 ? `공동주택 호 ${f(c.units_total)}` : null,
+    c.standalone_total > 0 ? `단독·근생 건물 ${f(c.standalone_total)}` : null,
+  ].filter((p): p is string => p !== null);
+  const head = parts.length > 1 ? `${parts.join(" + ")} = ${f(c.assets_total)}곳` : `${parts[0]}곳`;
+  const merged = c.merged_by_multi_owner;
+  const notCounted = c.not_counted_assets;
+  const steps = [
+    merged !== null && merged > 0 ? `한 사람이 여러 곳 소유 ${minus(merged)}` : null,
+    notCounted !== null && notCounted > 0 ? `소재불명 등 산정 제외 ${minus(notCounted)}` : null,
+  ].filter((s): s is string => s !== null);
+  const reaches = merged !== null && notCounted !== null && total !== null && total !== undefined && c.assets_total - notCounted - merged === total;
+  const arrow = reaches && steps.length > 0 ? ` → ${f(total!)}` : "";
+  return [head, ...steps].join(" · ") + arrow;
 }
 
 /** 잠정 / 공식 / 미확정 of one dashboard rate (no unit at all = UNAVAILABLE, never 0%). */

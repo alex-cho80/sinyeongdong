@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DashboardView, HouseholdStats } from "@/components/admin/DashboardView";
+import { compositionLine } from "@/lib/dashboard";
 import { json, stubFetch } from "./admin-mock";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), message: vi.fn() }, Toaster: () => null }));
@@ -320,18 +321,63 @@ describe("DashboardView", () => {
   });
 });
 
-describe("(I) household metrics on the admin dashboard", () => {
-  it("register figures with the note, and imported 호 with its coverage; never 'actual'", () => {
+describe("(I, S-4) register figures on the admin dashboard: one small 참고 card", () => {
+  it("세대수/가구수 as reference items with the caveat; no big 전유부(호) card competing with 동의 대상", () => {
     render(
       <HouseholdStats
         h={{ households: 125, households_unknown_buildings: 0, households_zero_buildings: 83, dwellings: null, dwellings_unknown_buildings: 2, exclusive_units: 148, exclusive_units_buildings: 19 }}
       />,
     );
+    const card = screen.getByTestId("stat-register-ref");
+    expect(card).toHaveTextContent("참고(대장 기재값)");
     expect(screen.getByTestId("stat-households")).toHaveTextContent("건축물대장 기준 세대수125");
-    expect(screen.getByTestId("stat-households")).toHaveTextContent("0으로 적힌 건축물 83개");
     expect(screen.getByTestId("stat-dwellings")).toHaveTextContent("— (2건 미확인)");
-    expect(screen.getByTestId("stat-units")).toHaveTextContent("148");
-    expect(screen.getByTestId("stat-units")).toHaveTextContent("호 목록을 가져온 건축물 19개 기준");
+    const note = screen.getByTestId("stat-register-note");
+    expect(note).toHaveTextContent("동의 대상 수가 아닙니다");
+    expect(note).toHaveTextContent("0 또는 빈 값");
+    expect(note).toHaveTextContent("세대수가 0으로 적힌 건축물 83개");
+    expect(screen.queryByTestId("stat-units")).toBeNull();
+    // small items, not a 2xl KPI number
+    expect(card.querySelector(".text-2xl")).toBeNull();
+  });
+});
+
+describe("(S-4) 건물 동의 대상 composition line", () => {
+  const COMP = { units_total: 148, standalone_total: 98, assets_total: 246, owned_assets: 138, not_counted_assets: 0,
+    owner_units: 137, merged_by_multi_owner: 1, unassigned_units: 46, unassigned_buildings: 62 };
+  const FULL = { denominator: 137, counts_by_result: { AGREE: 116, DISAGREE: 16, PENDING: 4, UNKNOWN: 1 }, intent_agree: 116,
+    intent_rate: 116 / 137, unassigned_assets: 108, denominator_all: 245, rate_all: 116 / 245 };
+
+  it("compositionLine: the user's numbers, '−n' only when n > 0, arrow only when the steps reach the total", () => {
+    expect(compositionLine(COMP, 245)).toBe("공동주택 호 148 + 단독·근생 건물 98 = 246곳 · 한 사람이 여러 곳 소유 −1 → 245");
+    expect(compositionLine({ ...COMP, merged_by_multi_owner: 0, owner_units: 138 }, 246)).toBe("공동주택 호 148 + 단독·근생 건물 98 = 246곳");
+    expect(compositionLine({ ...COMP, not_counted_assets: 2, merged_by_multi_owner: 1 }, 243)).toBe(
+      "공동주택 호 148 + 단독·근생 건물 98 = 246곳 · 한 사람이 여러 곳 소유 −1 · 소재불명 등 산정 제외 −2 → 243",
+    );
+    // unknown merge: the parts only, never a made-up reconciliation
+    expect(compositionLine({ ...COMP, merged_by_multi_owner: null }, 245)).toBe("공동주택 호 148 + 단독·근생 건물 98 = 246곳");
+    // a total the steps do not reach (should not happen): no arrow
+    expect(compositionLine(COMP, 200)).toBe("공동주택 호 148 + 단독·근생 건물 98 = 246곳 · 한 사람이 여러 곳 소유 −1");
+    expect(compositionLine({ ...COMP, units_total: 0, assets_total: 98 }, 97)).toBe("단독·근생 건물 98곳 · 한 사람이 여러 곳 소유 −1 → 97");
+    expect(compositionLine(null, 245)).toBeNull();
+    expect(compositionLine({ ...COMP, units_total: 0, standalone_total: 0, assets_total: 0 }, 0)).toBeNull();
+  });
+
+  it("shows under 건물 동의 대상 on the full basis; absent for LAND and for older snapshots", async () => {
+    setup({ ...DASH, latest_snapshot: { ...SNAP, building_rate: RATE("BUILDING", { ...FULL, composition: COMP }), land_rate: RATE("LAND", { composition: null }) } });
+    const b = await screen.findByTestId("dash-rate-BUILDING");
+    expect(within(b).getByTestId("rate-total-BUILDING")).toHaveTextContent(/^245$/);
+    expect(within(b).getByTestId("rate-composition-BUILDING")).toHaveTextContent(
+      "공동주택 호 148 + 단독·근생 건물 98 = 246곳 · 한 사람이 여러 곳 소유 −1 → 245",
+    );
+    expect(within(b).getByTestId("rate-split-BUILDING")).toHaveTextContent("소유자 확인 137 · 미지정 108");
+    expect(screen.queryByTestId("rate-composition-LAND")).toBeNull();
+  });
+
+  it("an older snapshot without composition shows no line", async () => {
+    setup({ ...DASH, latest_snapshot: { ...SNAP, building_rate: RATE("BUILDING", FULL) } });
+    await screen.findByTestId("dash-rate-BUILDING");
+    expect(screen.queryByTestId("rate-composition-BUILDING")).toBeNull();
   });
 });
 

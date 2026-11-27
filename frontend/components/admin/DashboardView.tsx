@@ -15,6 +15,7 @@ import {
   BLOCKER_LABELS,
   REASON_FIX,
   SOURCE_LABELS,
+  compositionLine,
   dashFullBasis,
   dashRateStatus,
   useDashboard,
@@ -42,28 +43,30 @@ function Stat({ id, label, value, children }: { id: string; label: string; value
   );
 }
 
-/** (I) register figures are not actual households; imported 호 may include non-residential 호. */
+/**
+ * (I, S-4) register 세대수/가구수 are NOT the consent population and not actual households: one small 참고 card
+ * (no big number competing with '건물 동의 대상'). The 전유부(호) count lives in the 동의 대상 composition line.
+ */
 export function HouseholdStats({ h }: { h: HouseholdMetrics }) {
   const fig = (v: number | null, unknown: number) => (v === null ? (unknown > 0 ? `— (${formatNumber(unknown)}건 미확인)` : "—") : formatNumber(v));
   return (
-    <>
-      <Stat id="stat-households" label="건축물대장 기준 세대수" value={fig(h.households, h.households_unknown_buildings)}>
-        <span className="text-muted-foreground">
-          {REGISTER_NOTE}
-          {h.households_zero_buildings > 0 && ` (0으로 적힌 건축물 ${formatNumber(h.households_zero_buildings)}개)`}
-        </span>
-      </Stat>
-      <Stat id="stat-dwellings" label="건축물대장 기준 가구수" value={fig(h.dwellings, h.dwellings_unknown_buildings)}>
-        <span className="text-muted-foreground">{REGISTER_NOTE}</span>
-      </Stat>
-      <Stat id="stat-units" label="전유부(호) 수" value={h.exclusive_units === null ? "—" : formatNumber(h.exclusive_units)}>
-        <span className="text-muted-foreground">
-          {h.exclusive_units === null
-            ? "호 목록을 아직 가져오지 않았습니다"
-            : `호 목록을 가져온 건축물 ${formatNumber(h.exclusive_units_buildings)}개 기준 · 주거용이 아닌 호가 포함될 수 있음`}
-        </span>
-      </Stat>
-    </>
+    <div data-testid="stat-register-ref" className="rounded-lg border border-border bg-surface p-4 shadow-sm">
+      <p className="text-sm font-medium text-muted-foreground">참고(대장 기재값)</p>
+      <dl className="mt-1 space-y-0.5 text-sm">
+        <div data-testid="stat-households" className="flex justify-between gap-2">
+          <dt>건축물대장 기준 세대수</dt>
+          <dd className="font-semibold tabular-nums">{fig(h.households, h.households_unknown_buildings)}</dd>
+        </div>
+        <div data-testid="stat-dwellings" className="flex justify-between gap-2">
+          <dt>건축물대장 기준 가구수</dt>
+          <dd className="font-semibold tabular-nums">{fig(h.dwellings, h.dwellings_unknown_buildings)}</dd>
+        </div>
+      </dl>
+      <p data-testid="stat-register-note" className="mt-2 text-xs text-muted-foreground">
+        동의 대상 수가 아닙니다. {REGISTER_NOTE}
+        {h.households_zero_buildings > 0 && ` (세대수가 0으로 적힌 건축물 ${formatNumber(h.households_zero_buildings)}개)`}
+      </p>
+    </div>
   );
 }
 
@@ -137,6 +140,8 @@ function RateTable({ rate, title }: { rate: DashRate; title: string }) {
   // denominator_all, 미확인 = unknown + owner-unknown assets (one 미확인 owner each); the split is told inside the table
   const fb = dashFullBasis(rate);
   const n = fb.counts as Record<Swatch, number>;
+  // (S-4) what the 건물 동의 대상 is made of, ending at the figure this row shows
+  const composition = compositionLine(rate.composition, fb.full ? fb.total : rate.denominator);
   const cell = (v: number | null | undefined) => (v === null || v === undefined ? "—" : formatNumber(v));
   // shares only when the rate itself is determined (never a share of an undetermined total)
   const shares = fb.full || rate.intent_rate !== null;
@@ -164,7 +169,7 @@ function RateTable({ rate, title }: { rate: DashRate; title: string }) {
         </tr>
       </thead>
       <tbody className="tabular-nums">
-        <tr className="border-b border-pub-border">
+        <tr className={composition ? "" : "border-b border-pub-border"}>
           <th scope="row" className="py-1.5 pr-2 font-semibold">
             동의 대상
             {fb.full && (
@@ -178,6 +183,14 @@ function RateTable({ rate, title }: { rate: DashRate; title: string }) {
           </td>
           <td className="py-1.5 text-right align-top text-pub-muted">{(rate.excluded_units ?? 0) > 0 ? `제외 ${formatNumber(rate.excluded_units!)}` : ""}</td>
         </tr>
+        {composition && (
+          // full width: the line reads as one sentence instead of wrapping in the label column
+          <tr className="border-b border-pub-border">
+            <td colSpan={3} className="pb-1.5 text-xs text-pub-muted">
+              <span data-testid={`rate-composition-${rate.population}`}>{composition}</span>
+            </td>
+          </tr>
+        )}
         {rows.map((r) => (
           <tr key={r.key} data-testid={`rate-row-${rate.population}-${r.key}`} className="border-b border-pub-border">
             <th scope="row" className="py-1.5 pr-2 font-medium">

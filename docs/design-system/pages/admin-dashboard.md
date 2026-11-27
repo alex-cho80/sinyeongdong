@@ -17,7 +17,8 @@ action; feedback for every async state. Source: `frontend/components/admin/Dashb
    소유자 미지정 호, 건물 유형 미분류, 데이터 검증 경고(+잠정 사유), 임시 소유자 확정; open items first, state in
    words (icon + sr-only 완료/할 일), "처리하기 →" link per open item.
 4. **자료 확보 현황** — 필지 도형 n/N, 건물 이름 n/N (mini bars), 호 목록 n건물 (전유부 n호), 소유자 n (임시 n).
-5. **데이터 현황** — (I) 건축물대장 기준 세대수/가구수 + 전유부(호) 수 with their notes, 유형 미분류, 대조 실패,
+5. **데이터 현황** — (I, S-4) one small **참고(대장 기재값)** card (세대수 / 가구수 as small items + "동의 대상 수가 아닙니다"
+   and the 0/빈 값 caveat; no big 전유부(호) number — the 호 count lives in the 건물 동의 대상 composition line), 유형 미분류, 대조 실패,
    임시 소유자, 경계, 출처별 건수.
 6. **공공데이터 연결 상태** + **최근 작업** (last 5 syncs and imports: time, kind, result, counts — never file
    names, error texts or row values).
@@ -152,3 +153,12 @@ the public page uses too):
 
 The synthetic shots replace only `latest_snapshot`; the 목표 동의율 summary above them still reads the (empty) e2e
 policy table, so it says "아직 설정되지 않았습니다" there.
+
+## (S-4) 건물 동의 대상 composition line
+
+- Under '동의 대상' in the 건물 table (`rate-composition-BUILDING`, small muted text, below the 소유자 확인 · 미지정 split):
+  "공동주택 호 148 + 단독·근생 건물 98 = 246곳 · 한 사람이 여러 곳 소유 −1 → 245". Built by `lib/dashboard.ts::compositionLine`
+  from the snapshot's `building_rate.composition` (admin payload only). A '−n' step only when n > 0 (소재불명 등 산정 제외 −k
+  when present); '→ total' only when the steps reach the figure the row shows; unknown merge (null) → parts only, no arrow.
+  No line for 토지 or for snapshots written before S-4.
+- The register 세대수/가구수 are demoted to one 참고 card so they no longer read as competing population counts.
