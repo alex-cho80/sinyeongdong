@@ -1,0 +1,54 @@
+/**
+ * (C) Per-세대 consent entry on the real stack: a 호 without an owner shows '소유자 미지정' with the
+ * consent select disabled; 소유자 지정 (new owner, typed name, 미검증) creates the UNIT ownership,
+ * the select becomes usable and 동의 is saved through the existing consent PUT.
+ * Starts from the seeded consent data (useSeededDatabase: clear + seed, clear afterwards); the
+ * owner-less 호 is added through the admin API. Synthetic names only.
+ */
+import { expect, test } from "@playwright/test";
+import { ADMIN_ROLE, csrf, sessions, useSeededDatabase } from "./helpers";
+
+const contextFor = sessions();
+useSeededDatabase(test);
+
+test("assign an owner to a 호, then record 동의 for it", async ({ browser }) => {
+  const ctx = await contextFor(browser, ADMIN_ROLE);
+  const headers = await csrf(ctx);
+  const found = (await (await ctx.request.get("/api/admin/assets/buildings?q=E2E-CONSENT-1")).json()) as { items: { id: string }[] };
+  const buildingId = found.items[0]!.id;
+  const created = await ctx.request.post(`/api/admin/assets/buildings/${buildingId}/units`, { headers, data: { dong: "가", ho: "104" } });
+  expect(created.status()).toBe(201);
+
+  const page = await ctx.newPage();
+  await page.goto("/admin/units");
+  await page.getByRole("combobox", { name: "건축물 선택" }).fill("테스트빌라");
+  await page.getByRole("option", { name: /테스트빌라/ }).click();
+
+  const row = page.getByRole("row", { name: /104/ });
+  await expect(row.getByText("소유자 미지정")).toBeVisible();
+  await expect(row.getByRole("combobox", { name: "가 104 동의 상태" })).toBeDisabled();
+
+  await row.getByRole("button", { name: "가 104 소유자 지정" }).click();
+  const dialog = page.getByRole("dialog", { name: "소유자 지정 — 가 104" });
+  await dialog.getByRole("radio", { name: "새 소유자 등록" }).check();
+  await dialog.getByLabel(/소유자 이름/).fill("세대시험 소유자");
+  await dialog.getByRole("radio", { name: /미검증/ }).check();
+  await dialog.getByRole("button", { name: "지정" }).click();
+  await expect(dialog).toBeHidden();
+
+  await expect(row.getByText("세대시험 소유자")).toBeVisible();
+  const select = row.getByRole("combobox", { name: "가 104 동의 상태" });
+  await expect(select).toBeEnabled();
+  await select.click();
+  await page.getByRole("option", { name: "동의", exact: true }).click();
+
+  await expect
+    .poll(async () => {
+      const units = (await (await ctx.request.get(`/api/admin/assets/buildings/${buildingId}/units?page_size=200`)).json()) as {
+        items: { ho: string; consent: { intent: string } | null }[];
+      };
+      return units.items.find((u) => u.ho === "104")?.consent?.intent ?? null;
+    }, { timeout: 15_000, intervals: [500, 1_000] })
+    .toBe("AGREE");
+  await ctx.close();
+});

@@ -620,6 +620,25 @@ describe("district sync (05)", () => {
     expect(await screen.findByTestId("sync-report")).toHaveTextContent("신규 2");
   });
 
+  it("(A) 건물명 채우기 re-runs only the name step and shows its counts", async () => {
+    const { of } = setup({
+      connections: ready(),
+      districts: [D],
+      gis: gisWith(5),
+      extra: (c) =>
+        c.path === "/api/admin/connections/fill-building-names/d1"
+          ? json({ district_id: "d1", status: "ok", targets: 5, processed: 5, missing_connection: [], disabled_connections: [], connection_errors: {}, stopped_early: false, truncated: [], no_building: [], unmatched: [], errors: [], diff: {}, recalculated: true, steps: ["names"], names: { filled: 3, unmatched: 7, lot_unique_candidates: 0 } })
+          : undefined,
+    });
+    const { user } = renderView();
+    const btn = await screen.findByRole("button", { name: "건물명 채우기 (주소 API)" });
+    await waitFor(() => expect(btn).toBeEnabled());
+    await user.click(btn);
+    await waitFor(() => expect(of("POST", /fill-building-names\/d1$/)).toHaveLength(1));
+    expect(of("POST", /sync-district/)).toHaveLength(0);
+    expect(await screen.findByTestId("sync-report")).toHaveTextContent("건물명 채움 3");
+  });
+
   it("I8: a long sync shows 진행 중 with the maximum time and survives leaving the page", async () => {
     let release!: (r: Response) => void;
     const held = new Promise<Response>((r) => (release = r));

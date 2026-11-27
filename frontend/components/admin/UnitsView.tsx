@@ -5,13 +5,13 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { AssetPicker } from "@/components/admin/AssetPicker";
 import { FormError, SaveStatus, TextField } from "@/components/admin/form-bits";
-import { ListToolbar, Pager, SortTh, SourceBadge, STICKY_TD, TableFrame } from "@/components/admin/list-controls";
+import { ListToolbar } from "@/components/admin/list-controls";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { adminErrorMessage, canWriteAssets, fieldErrors, invalidateAssets, useBuilding, useListParams, useUnitList, type AssetOption, type Unit } from "@/lib/assets";
 import { useSession } from "@/lib/session";
+import { UnitsTable } from "@/components/admin/UnitsTable";
 
 export const HOUSEHOLD_NOTE = "건축물대장상의 세대·가구 수는 법적 동의 대상자 수가 아닙니다";
 
@@ -89,8 +89,6 @@ export function UnitsView() {
   const units = useUnitList(building?.id ?? null, list.params);
   const [editor, setEditor] = useState<{ unit: Unit | null } | null>(null);
   const [status, setStatus] = useState("");
-  const { sort } = list.params;
-  const items = units.data?.items ?? [];
 
   return (
     <div className="space-y-4">
@@ -142,57 +140,10 @@ export function UnitsView() {
           </div>
           {user && !canWrite && <p className="text-sm text-muted-foreground">현재 권한으로는 열람만 할 수 있습니다.</p>}
 
-          {units.isLoading ? (
-            <Skeleton className="h-32 w-full" />
-          ) : units.error ? (
-            <p role="alert" className="text-sm text-danger">
-              {adminErrorMessage(units.error)}
-            </p>
-          ) : items.length === 0 ? (
-            <p className="rounded-md border border-border bg-surface p-6 text-center text-sm text-muted-foreground">등록된 전유부가 없습니다.</p>
-          ) : (
-            <>
-              <TableFrame label="전유부 목록">
-                <table className="w-full min-w-[36rem] text-left text-sm">
-                  <thead className="bg-muted text-xs">
-                    <tr>
-                      <SortTh column="dong" sort={sort} onSort={list.toggleSort} sticky>
-                        동
-                      </SortTh>
-                      <SortTh column="ho" sort={sort} onSort={list.toggleSort}>
-                        호
-                      </SortTh>
-                      <SortTh sort={sort}>전유부 대장 번호</SortTh>
-                      <SortTh sort={sort}>출처</SortTh>
-                      {canWrite && <SortTh sort={sort}>관리</SortTh>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {items.map((u) => (
-                      <tr key={u.id} className="border-t border-border">
-                        <th scope="row" className={`px-3 py-2 text-left font-medium ${STICKY_TD}`}>
-                          {u.dong ?? "—"}
-                        </th>
-                        <td className="px-3 py-2">{u.ho ?? "—"}</td>
-                        <td className="px-3 py-2 text-xs">{u.register_unit_id ?? "—"}</td>
-                        <td className="px-3 py-2">
-                          <SourceBadge source={u.source} />
-                        </td>
-                        {canWrite && (
-                          <td className="px-3 py-2">
-                            <Button type="button" variant="outline" size="sm" aria-label={`${u.dong ?? ""} ${u.ho ?? ""} 수정`} onClick={() => setEditor({ unit: u })}>
-                              수정
-                            </Button>
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </TableFrame>
-              <Pager page={list.params.page} pageSize={list.params.pageSize} total={units.data?.total ?? 0} onPage={list.setPage} />
-            </>
-          )}
+          <p className="text-sm text-muted-foreground">
+            호마다 소유자를 지정하면 그 자리에서 동의 상태를 입력할 수 있습니다. 소유자는 직접 지정해야 하며 자동으로 만들지 않습니다. 미회신은 비동의가 아닙니다.
+          </p>
+          <UnitsTable buildingId={building.id} params={list.params} onSort={list.toggleSort} onPage={list.setPage} onEdit={(u) => setEditor({ unit: u })} />
         </>
       )}
 

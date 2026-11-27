@@ -262,4 +262,12 @@ export interface SyncReport {
   errors: { pnu: string | null; step: string; error: string }[];
   diff: Record<string, unknown>;
   recalculated: boolean;
+  /** run steps (land, buildings, units, address, names) */
+  steps?: string[];
+  /** 호 (전유부) of 집합 buildings */
+  units?: { created: number; updated: number; unchanged: number; unmatched: number; lots_queried: number };
+  /** register 세대수 vs imported 호 count (세대수 is never changed) */
+  unit_count_mismatch?: { register_id: string; household_count: number; units: number }[];
+  /** blank building names filled from the 주소 API (exact management number only) */
+  names?: { filled: number; unmatched: number; lot_unique_candidates: number };
 }

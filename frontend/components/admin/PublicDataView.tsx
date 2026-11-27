@@ -73,8 +73,11 @@ export function PublicDataView() {
   // coming back shows "진행 중" (or the report) from the mutation cache.
   const sync = useMutation({
     mutationKey: DISTRICT_SYNC_KEY,
-    mutationFn: (districtId: string) =>
-      apiFetch<SyncReport>(`/api/admin/connections/sync-district/${districtId}`, { method: "POST" }),
+    // { names: true } re-runs only the building-name step (주소 API, exact management number)
+    mutationFn: (v: string | { districtId: string; names: true }) =>
+      typeof v === "string"
+        ? apiFetch<SyncReport>(`/api/admin/connections/sync-district/${v}`, { method: "POST" })
+        : apiFetch<SyncReport>(`/api/admin/connections/fill-building-names/${v.districtId}`, { method: "POST" }),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: CONNECTIONS_KEY });
       void qc.invalidateQueries({ queryKey: ["admin", "dashboard"] });
@@ -134,6 +137,12 @@ export function PublicDataView() {
   function runSync() {
     if (!district || syncBusy) return;
     sync.mutate(district.id);
+  }
+
+  const canFillNames = !!district && !syncBusy && isUsable(pickConnection(list, "ADDRESS"));
+  function runFillNames() {
+    if (!district || !canFillNames) return;
+    sync.mutate({ districtId: district.id, names: true });
   }
 
   const boundaryOk = gis.data?.boundary === "AVAILABLE";
@@ -286,6 +295,14 @@ export function PublicDataView() {
             <Button type="button" disabled={!canSync || syncBusy} aria-describedby={reasons.length > 0 ? reasonsId : undefined} onClick={runSync}>
               {syncBusy ? `동기화 진행 중… 최대 ${SYNC_MAX_MINUTES}분 소요` : "편입 필지 기준 동기화 실행"}
             </Button>
+            <div className="space-y-1">
+              <Button type="button" variant="outline" size="sm" disabled={!canFillNames} onClick={runFillNames}>
+                건물명 채우기 (주소 API)
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                대장에 건물명이 없는 건축물만, 주소 API 결과의 건물관리번호가 정확히 같을 때만 채웁니다. 직접 입력한 이름은 바꾸지 않습니다.
+              </p>
+            </div>
             {syncBusy && (
               <p role="status" className="text-sm text-muted-foreground">
                 공공데이터를 필지마다 조회하므로 최대 {SYNC_MAX_MINUTES}분 걸릴 수 있습니다. 다른 화면으로 이동해도 동기화는 계속되며, 이 화면으로

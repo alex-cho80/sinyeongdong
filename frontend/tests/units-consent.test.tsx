@@ -1,0 +1,157 @@
+/** (A) neutral building label, (B) sync report counts, (C) per-세대 owner + consent entry. */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DistrictSyncReport } from "@/components/admin/DistrictSyncReport";
+import { UnitsTable } from "@/components/admin/UnitsTable";
+import { setCsrfToken } from "@/lib/api";
+import { buildingLabel, displayBuildingName } from "@/lib/assets";
+import type { SyncReport } from "@/lib/connections";
+import { json, stubFetch, type Call } from "./admin-mock";
+
+const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), message: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }));
+
+beforeEach(() => {
+  setCsrfToken(null);
+  Object.values(toastMock).forEach((m) => m.mockClear());
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("(A) building label never invents a name", () => {
+  it("uses the name, else '이름 없음 · <동 지번>' from the linked parcel, else '이름 없음'", () => {
+    expect(buildingLabel({ name: "신영빌라", register_id: "R-1" })).toBe("신영빌라 (R-1)");
+    expect(displayBuildingName({ name: null, parcel_address: "서울특별시 종로구 신영동 214-39" })).toBe("이름 없음 · 신영동 214-39");
+    expect(buildingLabel({ name: null, register_id: "R-2", parcel_address: "서울특별시 종로구 구기동 15" })).toBe("이름 없음 · 구기동 15 (R-2)");
+    expect(buildingLabel({ name: "  ", register_id: "R-3" })).toBe("이름 없음 (R-3)");
+  });
+});
+
+describe("(A)(B) sync report", () => {
+  const base: SyncReport = {
+    district_id: "d1", status: "ok", targets: 3, processed: 3, missing_connection: [], disabled_connections: [],
+    connection_errors: {}, stopped_early: false, truncated: [], no_building: [], unmatched: [], errors: [],
+    diff: {}, recalculated: true,
+    units: { created: 12, updated: 1, unchanged: 3, unmatched: 2, lots_queried: 2 },
+    unit_count_mismatch: [{ register_id: "11110-100", household_count: 8, units: 6 }],
+    names: { filled: 4, unmatched: 9, lot_unique_candidates: 0 },
+  };
+  it("shows 호 and building-name counts and reports (never applies) a 세대수 difference", () => {
+    render(<DistrictSyncReport report={base} />);
+    const r = screen.getByTestId("sync-report");
+    expect(r).toHaveTextContent("세대(호) 신규 12");
+    expect(r).toHaveTextContent("건물명 채움 4");
+    expect(r).toHaveTextContent("건물명 미일치 9");
+    expect(screen.getByTestId("unit-count-mismatch")).toHaveTextContent("대장 세대수 8 · 가져온 호 6");
+    expect(screen.getByTestId("unit-count-mismatch")).toHaveTextContent("세대수는 바꾸지 않았습니다");
+  });
+  it("older reports without the new fields still render", () => {
+    const { units: _u, names: _n, unit_count_mismatch: _m, ...old } = base;
+    render(<DistrictSyncReport report={old as SyncReport} />);
+    expect(screen.getByTestId("sync-report")).not.toHaveTextContent("세대(호)");
+  });
+});
+
+// ---- (C) ------------------------------------------------------------------------------------
+const consentRow = (over: Record<string, unknown> = {}) => ({
+  voter_id: "V-1", jibun: "신영동 214-39", building_name: null, housing_type: "MULTI_UNIT", dong: null, ho: "101호",
+  owner_display_name: "김소유", excluded: false, unit_reasons: [], active: true, intent: "UNKNOWN",
+  document_submitted: false, document_verified: false, confirmed_on: null, agreed_on: null, method: null, note: null,
+  joint_agree_count: null, joint_total_count: null, owner_count: 1, updated_by: null, updated_at: null, version: 1, ...over,
+});
+const unit = (over: Record<string, unknown> = {}) => ({
+  id: "u1", building_id: "b1", dong: null, ho: "101호", register_unit_id: "R-U1", source: "API",
+  created_at: "2026-11-27T00:00:00Z", updated_at: "2026-11-27T00:00:00Z", owners: [], consent: null, ...over,
+});
+
+function renderTable(role: string, items: unknown[], handler: (c: Call) => Response | undefined = () => undefined) {
+  const api = stubFetch(role, (c) => {
+    const r = handler(c);
+    if (r) return r;
+    if (c.path === "/api/admin/assets/buildings/b1/units") return json({ items, total: items.length });
+    return undefined;
+  });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <UnitsTable buildingId="b1" />
+    </QueryClientProvider>,
+  );
+  return { ...api, user: userEvent.setup({ pointerEventsCheck: 0 }) };
+}
+
+describe("(C) 세대 list: owner state and consent", () => {
+  it("an unowned 호 says 소유자 미지정; consent is disabled with a reason; no owner is fabricated", async () => {
+    const { of } = renderTable("ADMIN", [unit()]);
+    const row = await screen.findByRole("row", { name: /101호/ });
+    expect(within(row).getByText("소유자 미지정")).toBeInTheDocument();
+    expect(within(row).getByRole("combobox", { name: "101호 동의 상태" })).toBeDisabled();
+    expect(within(row).getByText(/소유자를 지정하면 동의를 입력할 수 있습니다/)).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "101호 소유자 지정" })).toBeInTheDocument();
+    expect(of("POST", /owners|ownerships/)).toHaveLength(0);
+  });
+
+  it("소유자 지정 with a new owner: name required, verified chosen explicitly, then UNIT ownership", async () => {
+    const { user, of } = renderTable("ADMIN", [unit()], (c) => {
+      if (c.path === "/api/admin/people/owners" && c.method === "POST") return json({ id: "o9", kind: "PRIVATE", display_name: "새소유" }, 201);
+      if (c.path === "/api/admin/people/ownerships" && c.method === "POST") return json({ id: "w9" }, 201);
+      if (c.path === "/api/admin/people/owners") return json({ items: [], total: 0 });
+      return undefined;
+    });
+    await user.click(await screen.findByRole("button", { name: "101호 소유자 지정" }));
+    const dialog = await screen.findByRole("dialog", { name: "소유자 지정 — 101호" });
+    expect(within(dialog).queryByLabelText(/주민|RRN/i)).toBeNull();
+    await user.click(within(dialog).getByRole("radio", { name: "새 소유자 등록" }));
+    await user.click(within(dialog).getByRole("button", { name: "지정" }));
+    expect(await within(dialog).findByText("소유자 이름을 입력하세요.")).toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText(/소유자 이름/), "새소유");
+    await user.click(within(dialog).getByRole("button", { name: "지정" }));
+    expect(await within(dialog).findByText("소유 정보 검증 여부를 선택하세요.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("radio", { name: /미검증/ }));
+    await user.click(within(dialog).getByRole("button", { name: "지정" }));
+    await waitFor(() => expect(of("POST", /\/ownerships$/)).toHaveLength(1));
+    expect(of("POST", /\/owners$/)[0]!.body).toEqual({ kind: "PRIVATE", display_name: "새소유" });
+    expect(of("POST", /\/ownerships$/)[0]!.body).toEqual({ owner_id: "o9", asset_type: "UNIT", asset_id: "u1", verified: false });
+  });
+
+  it("소유자 지정 with an existing owner picked from the search", async () => {
+    const { user, of } = renderTable("DATA_ENTRY", [unit()], (c) => {
+      if (c.path === "/api/admin/people/owners" && c.method === "GET")
+        return json({ items: [{ id: "o1", kind: "PRIVATE", display_name: "기존소유" }], total: 1 });
+      if (c.path === "/api/admin/people/ownerships") return json({ id: "w1" }, 201);
+      return undefined;
+    });
+    await user.click(await screen.findByRole("button", { name: "101호 소유자 지정" }));
+    const dialog = await screen.findByRole("dialog", { name: "소유자 지정 — 101호" });
+    await user.type(within(dialog).getByLabelText("소유자 검색"), "기존");
+    await user.click(await within(dialog).findByRole("radio", { name: "기존소유" }));
+    await user.click(within(dialog).getByRole("radio", { name: /검증됨/ }));
+    await user.click(within(dialog).getByRole("button", { name: "지정" }));
+    await waitFor(() => expect(of("POST", /\/ownerships$/)).toHaveLength(1));
+    expect(of("POST", /\/owners$/)).toHaveLength(0);
+    expect(of("POST", /\/ownerships$/)[0]!.body).toMatchObject({ owner_id: "o1", verified: true });
+  });
+
+  it("an owned 호 shows the owner and saves consent through the existing PUT with its version", async () => {
+    const owned = unit({ owners: [{ owner_id: "o1", display_name: "김소유" }], consent: consentRow({ version: 4 }) });
+    const { user, of } = renderTable("ADMIN", [owned], (c) =>
+      c.method === "PUT" && c.path === "/api/admin/consents/V-1" ? json({ row: consentRow({ intent: "AGREE", version: 5 }), summary: null }) : undefined,
+    );
+    const row = await screen.findByRole("row", { name: /101호/ });
+    expect(within(row).getByText("김소유")).toBeInTheDocument();
+    await user.click(within(row).getByRole("combobox", { name: "101호 동의 상태" }));
+    await user.click(await screen.findByRole("option", { name: "동의" }));
+    await waitFor(() => expect(of("PUT", /\/api\/admin\/consents\/V-1$/)).toHaveLength(1));
+    expect(of("PUT", /\/api\/admin\/consents\/V-1$/)[0]!.body).toEqual({ intent: "AGREE", version: 4 });
+  });
+
+  it("an owner outside the calculation is said so; read-only roles cannot assign or edit", async () => {
+    const owned = unit({ owners: [{ owner_id: "o1", display_name: "김소유" }], consent: null });
+    renderTable("READ_ONLY", [owned, unit({ id: "u2", ho: "102호" })]);
+    const r1 = await screen.findByRole("row", { name: /101호/ });
+    expect(within(r1).getByText(/산정 대상이 아닙니다/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /소유자 지정/ })).toBeNull();
+    expect(within(screen.getByRole("row", { name: /102호/ })).getByRole("combobox", { name: "102호 동의 상태" })).toBeDisabled();
+  });
+});

@@ -4,6 +4,7 @@
 import { keepPreviousData, useQuery, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ApiError, apiFetch } from "./api";
+import type { ConsentRow } from "./consents";
 import { errorMessage } from "./errors";
 import { hasRole, type SessionUser } from "./session";
 
@@ -39,6 +40,15 @@ export interface Building {
   housing_type: string;
   parcel_ids: string[];
   source: string;
+  /** REGISTER | API_ADDRESS | MANUAL | IMPORT | null (no name) */
+  name_source?: string | null;
+  /** jibun address of a linked parcel, for the neutral label of a nameless building */
+  parcel_address?: string | null;
+}
+
+export interface UnitOwner {
+  owner_id: string;
+  display_name: string;
 }
 
 export interface Unit {
@@ -48,6 +58,10 @@ export interface Unit {
   ho: string | null;
   register_unit_id: string | null;
   source: string;
+  /** UNIT owners of this 호 (list endpoint only; never contact) */
+  owners?: UnitOwner[];
+  /** consent row of the voter unit containing this 호; null = no owner or not in the calculation */
+  consent?: ConsentRow | null;
 }
 
 // ---- list state -----------------------------------------------------------------
@@ -125,7 +139,24 @@ export interface AssetOption {
 }
 
 export const parcelLabel = (p: { pnu: string; address: string | null }) => (p.address ? `${p.pnu} · ${p.address}` : p.pnu);
-export const buildingLabel = (b: { name: string | null; register_id: string }) => (b.name ? `${b.name} (${b.register_id})` : b.register_id);
+/** "서울특별시 종로구 신영동 214-39" -> "신영동 214-39" (drops the 시·도 / 시·군·구 prefix). */
+export function shortAddress(address: string): string {
+  const parts = address.trim().split(/\s+/);
+  while (parts.length > 2 && /(특별시|광역시|특별자치시|특별자치도|도|시|군|구)$/.test(parts[0]!)) parts.shift();
+  return parts.join(" ");
+}
+
+/**
+ * A building's display name. Most 다세대/단독 registers have no 건물명: then a NEUTRAL label from
+ * its parcel's address ("이름 없음 · 신영동 214-39") — never a made-up name.
+ */
+export function displayBuildingName(b: { name: string | null; parcel_address?: string | null }): string {
+  if (b.name && b.name.trim()) return b.name.trim();
+  return b.parcel_address ? `이름 없음 · ${shortAddress(b.parcel_address)}` : "이름 없음";
+}
+
+export const buildingLabel = (b: { name: string | null; register_id: string; parcel_address?: string | null }) =>
+  `${displayBuildingName(b)} (${b.register_id})`;
 
 export function useDebounced<T>(value: T, ms = 250): T {
   const [v, setV] = useState(value);

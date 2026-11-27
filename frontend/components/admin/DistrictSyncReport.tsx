@@ -41,7 +41,34 @@ export function DistrictSyncReport({ report }: { report: SyncReport }) {
         <Item label="일치 항목 없음" value={otherUnmatched} warn />
         <Item label="잘림" value={report.truncated.length} warn />
         <Item label="오류" value={report.errors.length} warn />
+        {report.units && (
+          <>
+            <Item label="세대(호) 신규" value={report.units.created} />
+            <Item label="세대(호) 갱신" value={report.units.updated} />
+            <Item label="세대(호) 동 미일치" value={report.units.unmatched} warn />
+          </>
+        )}
+        {report.names && (
+          <>
+            <Item label="건물명 채움" value={report.names.filled} />
+            <Item label="건물명 미일치" value={report.names.unmatched} warn />
+          </>
+        )}
       </ul>
+      {(report.unit_count_mismatch?.length ?? 0) > 0 && (
+        <div data-testid="unit-count-mismatch" className="text-sm">
+          <p>
+            <strong>대장 세대수와 가져온 호 수가 다른 건축물</strong> (세대수는 바꾸지 않았습니다):
+          </p>
+          <ul className="list-disc pl-5">
+            {report.unit_count_mismatch!.slice(0, 20).map((m) => (
+              <li key={m.register_id}>
+                {m.register_id}: 대장 세대수 {m.household_count} · 가져온 호 {m.units}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {report.missing_connection.length > 0 && (
         <p className="text-sm">

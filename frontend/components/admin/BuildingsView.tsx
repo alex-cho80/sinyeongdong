@@ -17,6 +17,7 @@ import {
   INT_RE,
   adminErrorMessage,
   canWriteAssets,
+  displayBuildingName,
   fieldErrors,
   invalidateAssets,
   parcelLabel,
@@ -253,7 +254,10 @@ export function BuildingsView() {
                   return (
                     <tr key={b.id} className="border-t border-border align-top">
                       <th scope="row" className={`px-3 py-2 text-left font-medium ${STICKY_TD}`}>
-                        {b.name ?? "—"}
+                        <span className={b.name ? undefined : "font-normal text-muted-foreground"}>{displayBuildingName(b)}</span>
+                        {b.name_source === "API_ADDRESS" && (
+                          <span className="ml-1 rounded bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground">주소 API 건물명</span>
+                        )}
                         {b.name_hint_villa && (
                           <span className="mt-1 flex items-start gap-1 rounded bg-consent-pending-soft px-2 py-1 text-xs font-normal text-consent-pending-text">
                             <TriangleAlert aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
