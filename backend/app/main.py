@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api import (
     admin_assets,
+    admin_standalone,
     admin_connections,
     admin_consents,
     admin_dashboard,
@@ -60,6 +61,7 @@ app.add_middleware(SecurityHeaders)  # added last = outermost: covers 413s and e
 app.include_router(auth.router)
 app.include_router(super_users.router)
 app.include_router(admin_assets.router)
+app.include_router(admin_standalone.router)
 app.include_router(admin_connections.router)
 app.include_router(admin_people.router)
 app.include_router(admin_consents.router)

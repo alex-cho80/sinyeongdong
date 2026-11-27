@@ -171,7 +171,16 @@ def _work(db: Session) -> dict:
     no_owner = db.scalar(select(func.count()).select_from(BuildingUnit).where(s.unit(), ~has_owner)) or 0
     checks = data_checks.summary(db)
     total = lambda sev: sum(c["count"] or 0 for c in checks if c["severity"] == sev)  # noqa: E731
+    # (L) 단독 등 호 목록 없는 건물 / 토지만 있는 '대' 필지 without an owner
+    from app.api.admin_standalone import land_only_where, standalone_buildings_where
+
+    no_bld_owner = db.scalar(select(func.count()).select_from(Building).where(
+        standalone_buildings_where(s),
+        ~exists().where(Ownership.asset_type == AssetType.BUILDING, Ownership.asset_id == Building.id))) or 0
+    no_land_owner = db.scalar(select(func.count()).select_from(Parcel).where(
+        land_only_where(s), ~exists().where(Ownership.asset_type == AssetType.LAND, Ownership.asset_id == Parcel.id))) or 0
     return {"parcel_list_status": status, "units_without_owner": int(no_owner),
+            "buildings_without_owner": int(no_bld_owner), "land_only_without_owner": int(no_land_owner),
             "validation_warnings": total("warning"), "validation_blockers": total("blocker")}
 
 

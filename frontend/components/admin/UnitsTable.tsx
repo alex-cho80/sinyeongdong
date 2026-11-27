@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
+import { AssignOwnerDialog } from "@/components/admin/AssignOwnerDialog";
 import { ConfirmOwnerNameDialog } from "@/components/admin/ConfirmOwnerName";
 import { ApiError, apiFetch } from "@/lib/api";
 import {
@@ -387,8 +388,12 @@ export function UnitsTable({
       </p>
       {assign && (
         <AssignOwnerDialog
-          unit={assign.unit}
+          label={unitLabel(assign.unit)}
+          assetType="UNIT"
+          assetId={assign.unit.id}
+          description="이 호의 소유 정보(전유부 소유권)를 등록합니다. 개인 식별번호는 받지 않습니다. 등록하면 동의 대상이 다시 계산됩니다."
           replace={assign.replace}
+          replaceFn={(ownerId, verified) => replaceProvisionalOwner(assign.unit.id, ownerId, verified)}
           showContact={canSeeContact(user)}
           onClose={() => setAssign(null)}
           onDone={(reentry) => {
@@ -447,153 +452,5 @@ export function UnitsTable({
         />
       )}
     </>
-  );
-}
-
-/** Pick an existing owner or register a minimal one (typed name; no personal ID number), then a UNIT ownership. */
-function AssignOwnerDialog({
-  unit,
-  replace = false,
-  showContact,
-  onClose,
-  onDone,
-}: {
-  unit: Unit;
-  /** (G) replace the 호's provisional owner (the consent target is re-created) */
-  replace?: boolean;
-  showContact: boolean;
-  onClose: () => void;
-  onDone: (consentReentry: boolean) => void;
-}) {
-  const ids = useId();
-  const [mode, setMode] = useState<"existing" | "new">("existing");
-  const [q, setQ] = useState("");
-  const [picked, setPicked] = useState<string | null>(null);
-  const [name, setName] = useState("");
-  const [contact, setContact] = useState("");
-  const [verified, setVerified] = useState<"yes" | "no" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const term = useDebounced(q.trim());
-  const search = useQuery({
-    queryKey: ["admin", "owners", "assign-search", term] as const,
-    enabled: mode === "existing" && term.length > 0,
-    queryFn: () => apiFetch<Page<Owner>>(`/api/admin/people/owners?${new URLSearchParams({ q: term, page_size: "20" })}`),
-  });
-  const label = unitLabel(unit);
-
-  async function submit() {
-    setError(null);
-    if (mode === "existing" && !picked) return setError("지정할 소유자를 선택하세요.");
-    if (mode === "new" && !name.trim()) return setError("소유자 이름을 입력하세요.");
-    if (verified === null) return setError("소유 정보 검증 여부를 선택하세요.");
-    setBusy(true);
-    try {
-      let ownerId = picked;
-      if (mode === "new") {
-        const body: Record<string, unknown> = { kind: "PRIVATE", display_name: name.trim() };
-        if (showContact && contact.trim()) body.contact = contact.trim();
-        ownerId = (await apiFetch<Owner>("/api/admin/people/owners", { method: "POST", body })).id;
-      }
-      if (replace) {
-        const r = await replaceProvisionalOwner(unit.id, ownerId!, verified === "yes");
-        onDone(r.consent_reentry_required);
-        return;
-      }
-      await apiFetch("/api/admin/people/ownerships", {
-        method: "POST",
-        body: { owner_id: ownerId, asset_type: "UNIT", asset_id: unit.id, verified: verified === "yes" },
-      });
-      onDone(false);
-    } catch (e) {
-      setError(adminErrorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{replace ? "실제 소유자로 바꾸기" : "소유자 지정"} — {label}</DialogTitle>
-          <DialogDescription>
-            {replace
-              ? "임시 소유자를 실제 소유자로 바꿉니다. 개인 식별번호는 받지 않습니다."
-              : "이 호의 소유 정보(전유부 소유권)를 등록합니다. 개인 식별번호는 받지 않습니다. 등록하면 동의 대상이 다시 계산됩니다."}
-          </DialogDescription>
-          {replace && (
-            <p role="note" data-testid="replace-warning" className="rounded-md bg-consent-pending-soft px-3 py-2 text-sm text-consent-pending-text">
-              동의 대상은 소유자 기준이라 이 호의 동의 기록이 새로 만들어집니다(동의 대상 번호가 바뀜). 임시 소유자로 입력한 동의는 옮겨지지 않으니 다시 입력해야 합니다. 이전
-              기록은 동의 대상자 관리의 &lsquo;재검토 필요&rsquo; 목록에 남습니다.
-            </p>
-          )}
-        </DialogHeader>
-        <fieldset className="space-y-1">
-          <legend className="text-sm font-medium">소유자</legend>
-          <label className="mr-4 inline-flex items-center gap-2 text-sm">
-            <input type="radio" name={`${ids}-mode`} checked={mode === "existing"} onChange={() => setMode("existing")} />
-            기존 소유자 선택
-          </label>
-          <label className="inline-flex items-center gap-2 text-sm">
-            <input type="radio" name={`${ids}-mode`} checked={mode === "new"} onChange={() => setMode("new")} />
-            새 소유자 등록
-          </label>
-        </fieldset>
-        {mode === "existing" ? (
-          <div className="space-y-2">
-            <label htmlFor={`${ids}-q`} className="text-sm font-medium">
-              소유자 검색
-            </label>
-            <Input id={`${ids}-q`} value={q} maxLength={200} autoComplete="off" onChange={(e) => setQ(e.target.value)} />
-            {search.data && search.data.items.length === 0 && <p className="text-xs text-muted-foreground">검색 결과가 없습니다. 새 소유자로 등록하세요.</p>}
-            <div role="radiogroup" aria-label="검색된 소유자" className="max-h-48 space-y-1 overflow-auto">
-              {(search.data?.items ?? []).map((o) => (
-                <label key={o.id} className="flex items-center gap-2 text-sm">
-                  <input type="radio" name={`${ids}-owner`} checked={picked === o.id} onChange={() => setPicked(o.id)} />
-                  {o.display_name}
-                </label>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            <TextField label="소유자 이름 (필수)" value={name} onChange={setName} maxLength={200} autoComplete="off" />
-            {showContact && (
-              <TextField
-                label="연락처 (선택)"
-                value={contact}
-                onChange={setContact}
-                maxLength={200}
-                autoComplete="off"
-                inputMode="tel"
-                hint="관리자만 입력·열람할 수 있고 암호화해 저장합니다."
-              />
-            )}
-            <p className="text-xs text-muted-foreground">국·공유(기관) 소유자나 소재불명 표시는 소유자 관리 화면에서 등록하세요.</p>
-          </div>
-        )}
-        <fieldset className="space-y-1">
-          <legend className="text-sm font-medium">소유 정보 검증</legend>
-          <label className="mr-4 inline-flex items-center gap-2 text-sm">
-            <input type="radio" name={`${ids}-verified`} checked={verified === "yes"} onChange={() => setVerified("yes")} />
-            검증됨 (등기·대장으로 확인)
-          </label>
-          <label className="inline-flex items-center gap-2 text-sm">
-            <input type="radio" name={`${ids}-verified`} checked={verified === "no"} onChange={() => setVerified("no")} />
-            미검증 (확인 전 — 동의율은 잠정)
-          </label>
-        </fieldset>
-        {error && <FormError>{error}</FormError>}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" onClick={onClose}>
-            취소
-          </Button>
-          <Button type="button" disabled={busy} onClick={submit}>
-            {busy ? "지정 중…" : "지정"}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
   );
 }

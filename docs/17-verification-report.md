@@ -410,3 +410,7 @@ Alembic(스크래치 DB): `upgrade head` → `alembic check` "No new upgrade ope
 ### 12.6 동/호 표기 · 지번 검색 · 공개 화면 가독성 ((K))
 
 동/호 접미사 중복 수정과 복구 CLI(`fix-unit-labels`), 지번 검색(PNU 본번·부번 정확 일치), 건축물별 머리글(대장 기준 세대수·가구수·전유부 수, 주용도·층수·연면적, 단독주택 안내), 공개 화면의 비율 없음 3상태('아직 자료 없음' / '일부 집계 비공개' / '산정 불가(검증 전)')와 목표 행 조건. 마지막 게이트(`pmf`): `security-checks.sh all` → `GATE_EXIT=0` — 백엔드 `1261 passed, 1 warning in 189.56s`, Vitest `Tests 433 passed (433)`, 빌드 점검 `73 PASS / 0 FAIL`; 전체 e2e `49 passed, 5 skipped`(`E2E_EXIT=0`, 건너뜀 = 기존 1 + 스크린숏 전용 4).
+
+### 12.7 단독·건물·토지만 있는 필지의 소유자/동의 ((L))
+
+새 화면 `/admin/standalone`(건물(호 목록 없음) / 토지만 있는 필지). 건물 임시 소유자는 건물 + 소유자 없는 필지를 함께 가져 동의 대상이 정확히 하나 늘어난다(e2e로 확인). 게이트(`pmf`): `security-checks.sh all` → `GATE_EXIT=0` — 백엔드 `1271 passed, 1 warning in 223.82s`, Vitest `Test Files 32 passed`·`Tests 439 passed (439)`, 빌드 점검 `73 PASS / 0 FAIL`. 전체 e2e `50 passed, 1 failed, 5 skipped` — 실패는 메뉴 개수 단언(12 → 13, 이번 메뉴 추가)이며 고친 뒤 login + (L) spec `5 passed`.

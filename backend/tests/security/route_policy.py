@@ -76,6 +76,14 @@ POLICY: dict[tuple[str, str], Policy] = {
     # (G) provisional owners: the intent-entry roles per 호, ADMIN/SUPER for the explicit bulk form, data roles to replace
     ("POST", "/api/admin/assets/units/{unit_id}/provisional-owner"): _s(DATA_WRITE, True),
     ("POST", "/api/admin/assets/units/provisional-owners"): _s(ADMIN_SET, True),
+    # (L) 단독·건물 / 토지만 있는 필지: read lists for all roles, the same write rules as the 호 flow
+    ("GET", "/api/admin/assets/standalone-buildings"): _s(ALL5),
+    ("GET", "/api/admin/assets/land-only-parcels"): _s(ALL5),
+    ("POST", "/api/admin/assets/buildings/{building_id}/provisional-owner"): _s(DATA_WRITE, True),
+    ("POST", "/api/admin/assets/parcels/{parcel_id}/provisional-owner"): _s(DATA_WRITE, True),
+    ("POST", "/api/admin/assets/buildings/provisional-owners"): _s(ADMIN_SET, True),
+    ("POST", "/api/admin/assets/buildings/{building_id}/replace-provisional-owner"): _s(DATA_WRITE, True),
+    ("POST", "/api/admin/assets/parcels/{parcel_id}/replace-provisional-owner"): _s(DATA_WRITE, True),
     ("POST", "/api/admin/assets/units/{unit_id}/replace-provisional-owner"): _s(DATA_WRITE, True),
     ("GET", "/api/admin/housing/unconfirmed"): _s(ALL5),
     ("PUT", "/api/admin/buildings/{building_id}/housing-type"): _s(ADMIN_SET, True),

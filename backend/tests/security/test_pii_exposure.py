@@ -54,6 +54,8 @@ def endpoints(w):
         ("assets.building", f"{A}/assets/buildings/{w.building_id}", {}),
         ("assets.units", f"{A}/assets/buildings/{w.building_id}/units", {}),
         ("assets.units.all", f"{A}/assets/units", {}),
+        ("assets.units.standalone", f"{A}/assets/standalone-buildings", {}),
+        ("assets.units.land_only", f"{A}/assets/land-only-parcels", {"all_land": "true"}),
         ("assets.unit", f"{A}/assets/units/{w.unit_id}", {}),
         ("housing", f"{A}/housing/unconfirmed", {}),
         ("gis.status", f"{A}/gis/status", {}),

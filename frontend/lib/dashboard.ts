@@ -83,6 +83,9 @@ export interface Coverage {
 export interface WorkInputs {
   parcel_list_status: "MISSING" | "UNCONFIRMED" | "CONFIRMED";
   units_without_owner: number;
+  /** (L) 호 목록 없는 건물 / 토지만 있는 '대' 필지 without an owner (older backends omit) */
+  buildings_without_owner?: number;
+  land_only_without_owner?: number;
   validation_warnings: number;
   validation_blockers: number;
 }

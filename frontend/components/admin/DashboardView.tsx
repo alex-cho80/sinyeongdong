@@ -205,6 +205,11 @@ export function workItems(d: Dashboard): WorkItem[] {
       href: "/admin/public-data",
     });
     items.push({ key: "owners", label: "소유자 미지정 호", done: w.units_without_owner === 0, detail: `${formatNumber(w.units_without_owner)}호`, href: "/admin/units" });
+    // (L) 단독 등 호 목록 없는 건물과 토지만 있는 필지
+    if (w.buildings_without_owner !== undefined)
+      items.push({ key: "standalone", label: "소유자 미지정 건물(단독 등)", done: w.buildings_without_owner === 0, detail: `${formatNumber(w.buildings_without_owner)}건`, href: "/admin/standalone" });
+    if (w.land_only_without_owner !== undefined)
+      items.push({ key: "land", label: "소유자 미지정 토지(대지)", done: w.land_only_without_owner === 0, detail: `${formatNumber(w.land_only_without_owner)}필지`, href: "/admin/standalone" });
   }
   items.push({ key: "housing", label: "건물 유형 미분류", done: d.unclassified_buildings === 0, detail: `${formatNumber(d.unclassified_buildings)}건`, href: "/admin/buildings/housing" });
   if (w) {
