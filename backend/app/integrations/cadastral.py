@@ -9,8 +9,9 @@ Response ``response.status`` OK / NOT_FOUND / ERROR (``error{level, code, text}`
 the coordinator, no ``crs`` member). NOT_FOUND and ERROR bodies are UNVERIFIED live.
 
 It reuses the LAND_REGISTER connection (same V-World key + domain): the request goes to
-``/req/data`` on that connection's host. ONLY the geometry is returned: every property
-(jiga 공시지가, addr, jibun …) is discarded here and never stored.
+``/req/data`` on that connection's host. ONLY the geometry (and, for the parcel verification,
+the public 지번 label) is returned: every other property (jiga 공시지가, addr …) is discarded
+here and never stored.
 """
 
 from __future__ import annotations
@@ -36,6 +37,18 @@ class CadastralAdapter(BaseHttpAdapter):
 
     def fetch_shape(self, conn: ConnectionConfig, pnu: str) -> dict | None:
         """The lot's polygon as a GeoJSON geometry dict, or None when V-World has none."""
+        info = self._shape(conn, pnu, strict=False)
+        return info["geometry"] if info else None
+
+    def fetch_shape_info(self, conn: ConnectionConfig, pnu: str) -> dict | None:
+        """{"geometry": GeoJSON geometry | None, "jibun": the feature's 지번 label (e.g. "27-7대")}
+        for the parcel verification (docs/22), or None when V-World has no feature for this PNU.
+        Only these two values are returned; every other property (공시지가, 주소 …) is discarded.
+        Stricter than ``fetch_shape``: features for OTHER PNUs only is an error, not "no polygon"
+        (a not-found here may lead to a removal proposal, docs/22 §5)."""
+        return self._shape(conn, pnu, strict=True)
+
+    def _shape(self, conn: ConnectionConfig, pnu: str, *, strict: bool) -> dict | None:
         valid_pnu(pnu)
         params = {
             "service": "data", "request": "GetFeature", "data": LAYER, "key": self._key(conn),
@@ -70,13 +83,16 @@ class CadastralAdapter(BaseHttpAdapter):
         hits = [f for f in feats if isinstance(f, dict) and isinstance(f.get("properties"), dict)
                 and s(f["properties"].get("pnu")) == pnu]
         if not hits:
+            if feats and strict:
+                # features came back but none for this PNU: not a clean "zero rows" answer, so it
+                # must never count as a definitive not-found (docs/22 §5 removal safety)
+                raise AdapterError("features_without_matching_pnu")
             return None
         if len(hits) > 1:
             raise AdapterError("ambiguous_shape:several_features_for_one_pnu")
         g = hits[0].get("geometry")
-        if not isinstance(g, dict):
-            return None
-        return {"type": g.get("type"), "coordinates": g.get("coordinates")}
+        geom = {"type": g.get("type"), "coordinates": g.get("coordinates")} if isinstance(g, dict) else None
+        return {"geometry": geom, "jibun": s(hits[0]["properties"].get("jibun"))}
 
     def test_connection(self, conn: ConnectionConfig):  # pragma: no cover - not a connection kind
         raise AdapterError("use_land_register_connection_test")

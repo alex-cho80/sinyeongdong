@@ -76,6 +76,17 @@ def test_feature_for_another_pnu_is_not_accepted_and_two_for_one_is_ambiguous():
     assert "ambiguous_shape" in str(ei.value)
 
 
+def test_verification_lookup_treats_foreign_features_as_an_error_not_a_not_found():
+    """docs/22 §5: only a clean zero-feature answer may count toward a removal."""
+    srv = FakeServer()
+    srv.route("/req/data", ok([feature(pnu="9" * 19)]))
+    with pytest.raises(AdapterError) as ei:
+        _adapter(srv).fetch_shape_info(_cfg(), PNU_A)
+    assert "features_without_matching_pnu" in str(ei.value)
+    srv.route("/req/data", ok([]))
+    assert _adapter(srv).fetch_shape_info(_cfg(), PNU_A) is None
+
+
 @pytest.mark.parametrize("body", [
     {"response": {"status": "NOT_FOUND"}},
     {"response": {"status": "NOT_FOUND", "record": {"total": "0", "current": "0"}}},
