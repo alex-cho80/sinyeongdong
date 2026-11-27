@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { AssetPicker } from "@/components/admin/AssetPicker";
 import { FormError, TextField } from "@/components/admin/form-bits";
 import { SourceBadge } from "@/components/admin/list-controls";
+import { PopulationChips } from "@/components/admin/MemberConsent";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -238,6 +239,9 @@ function OwnershipRow({ o, canWrite, onEdit, onDelete }: { o: Ownership; canWrit
   return (
     <tr className="border-t border-border align-top">
       <td className="px-3 py-2">{ASSET_TYPE_LABEL[o.asset_type]}</td>
+      <td className="px-3 py-2">
+        <PopulationChips pops={[o.asset_type === "LAND" ? "LAND" : "BUILDING"]} />
+      </td>
       <td className="px-3 py-2">{label.isError ? "자산을 찾을 수 없습니다" : (label.data ?? "불러오는 중…")}</td>
       <td className="px-3 py-2 tabular-nums">{shareText(o)}</td>
       <td className="px-3 py-2">
@@ -298,6 +302,9 @@ export function OwnershipPanel({ ownerId, ownerKind, ownerships, onChanged }: { 
           소유 정보 추가
         </Button>
       </div>
+      <p className="text-xs text-muted-foreground">
+        건축물·전유부 소유는 건물 동의율, 토지 소유(호 소유자의 대지권 포함)는 토지 동의율의 근거입니다. 편입 필지 목록 밖의 자산은 산정되지 않습니다.
+      </p>
       {ownerships.length === 0 ? (
         <p className="rounded-md border border-border bg-surface p-4 text-sm text-muted-foreground">등록된 소유 정보가 없습니다. 소유 정보가 있어야 동의 대상에 포함됩니다.</p>
       ) : (
@@ -305,7 +312,7 @@ export function OwnershipPanel({ ownerId, ownerKind, ownerships, onChanged }: { 
           <table aria-label="소유 정보 목록" className="w-full min-w-[34rem] text-left text-sm">
             <thead className="bg-muted text-xs">
               <tr>
-                {["자산 종류", "자산", "지분", "검증", "출처", ...(canWrite ? ["관리"] : [])].map((h) => (
+                {["자산 종류", "산정 동의율", "자산", "지분", "검증", "출처", ...(canWrite ? ["관리"] : [])].map((h) => (
                   <th key={h} scope="col" className="px-3 py-2 font-medium">
                     {h}
                   </th>

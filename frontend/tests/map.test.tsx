@@ -525,7 +525,7 @@ describe("panel", () => {
     const m = await mapReady();
     gl.state.rendered = [{ properties: { pnu: P2 } }];
     act(() => m.fire("click", { point: { x: 1, y: 1 } }));
-    const box = await screen.findByRole("combobox", { name: "소유자 B 동의 상태" });
+    const box = await screen.findByRole("combobox", { name: "소유자 B 동의" });
     await user.click(box);
     await user.click(await screen.findByRole("option", { name: "비동의" }));
 
@@ -539,10 +539,10 @@ describe("panel", () => {
       const last = m.setDataCalls.filter((c) => c.id === "parcels").at(-1);
       expect(last?.data.features.find((f) => f.properties.pnu === P2)?.properties.status).toBe("MIXED");
     });
-    expect(await screen.findByRole("combobox", { name: "소유자 B 동의 상태" })).toHaveTextContent("비동의");
+    expect(await screen.findByRole("combobox", { name: "소유자 B 동의" })).toHaveTextContent("비동의");
     // second change uses the NEW version (6)
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "소유자 B 동의 상태" })).not.toBeDisabled());
-    await user.click(screen.getByRole("combobox", { name: "소유자 B 동의 상태" }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "소유자 B 동의" })).not.toBeDisabled());
+    await user.click(screen.getByRole("combobox", { name: "소유자 B 동의" }));
     await user.click(await screen.findByRole("option", { name: "보류" }));
     await waitFor(() => expect(s.putCalls()).toHaveLength(2));
     expect(s.putCalls()[1]!.body).toEqual({ intent: "PENDING", version: 6 });
@@ -557,17 +557,17 @@ describe("panel", () => {
     const m = await mapReady();
     gl.state.rendered = [{ properties: { pnu: P2 } }];
     act(() => m.fire("click", { point: { x: 1, y: 1 } }));
-    await user.click(await screen.findByRole("combobox", { name: "소유자 A 동의 상태" }));
+    await user.click(await screen.findByRole("combobox", { name: "소유자 A 동의" }));
     await user.click(await screen.findByRole("option", { name: "미확인" }));
     await waitFor(() => expect(s.putCalls()).toHaveLength(1));
     await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining("다른 관리자가 먼저 수정")));
     await waitFor(() => expect(s.detailCalls().length).toBeGreaterThanOrEqual(2));
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "소유자 A 동의 상태" })).toHaveTextContent("동의"));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "소유자 A 동의" })).toHaveTextContent("동의"));
   });
 
   it.each(["READ_ONLY", "CONSENT_REVIEWER"])("%s cannot edit", async (role) => {
     await openPanel({ role, detail: (pnu) => json(detailOf(twoUnits(), "ALL_AGREE", pnu)) });
-    const box = await screen.findByRole("combobox", { name: "소유자 A 동의 상태" });
+    const box = await screen.findByRole("combobox", { name: "소유자 A 동의" });
     expect(box).toBeDisabled();
     expect(screen.getByText(/열람 전용|수정 권한이 없습니다/)).toBeInTheDocument();
   });
@@ -704,7 +704,7 @@ describe("review fixes", () => {
     const m = await mapReady();
     gl.state.rendered = [{ properties: { pnu: P2 } }];
     act(() => m.fire("click", { point: { x: 1, y: 1 } }));
-    await user.click(await screen.findByRole("combobox", { name: "소유자 A 동의 상태" }));
+    await user.click(await screen.findByRole("combobox", { name: "소유자 A 동의" }));
     await user.click(await screen.findByRole("option", { name: "비동의" }));
     await waitFor(() => expect(s.putCalls()).toHaveLength(1));
     await waitFor(() => expect(s.calls.filter((c) => c.url.startsWith("/api/admin/gis/parcels.geojson"))).toHaveLength(2));
@@ -724,7 +724,7 @@ describe("review fixes", () => {
     const m = await mapReady();
     gl.state.rendered = [{ properties: { pnu: P2 } }];
     act(() => m.fire("click", { point: { x: 1, y: 1 } }));
-    await user.click(await screen.findByRole("combobox", { name: "소유자 A 동의 상태" }));
+    await user.click(await screen.findByRole("combobox", { name: "소유자 A 동의" }));
     await user.click(await screen.findByRole("option", { name: "미확인" }));
     await waitFor(() => expect(s.calls.filter((c) => c.url.startsWith("/api/admin/gis/parcels.geojson"))).toHaveLength(2));
   });
@@ -790,7 +790,7 @@ describe("invalidation survives the panel unmounting mid-save", () => {
     const m = await mapReady();
     gl.state.rendered = [{ properties: { pnu: P2 } }];
     act(() => m.fire("click", { point: { x: 1, y: 1 } }));
-    await user.click(await screen.findByRole("combobox", { name: "소유자 A 동의 상태" }));
+    await user.click(await screen.findByRole("combobox", { name: "소유자 A 동의" }));
     await user.click(await screen.findByRole("option", { name: "비동의" }));
     await waitFor(() => expect(s.putCalls()).toHaveLength(1)); // the PUT is now in flight
     // select ANOTHER parcel: the keyed panel (and the hook instance inside it) unmounts

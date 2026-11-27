@@ -12,6 +12,8 @@ import { toast } from "sonner";
 import { ExplainDialog } from "@/components/admin/ExplainDialog";
 import { InlineEditCell } from "@/components/admin/InlineEditCell";
 import { IntentLabel, IntentSelect } from "@/components/admin/IntentSelect";
+import { PopulationChips, memberSelectLabel, populationLine } from "@/components/admin/MemberConsent";
+import { useIsNarrow } from "@/components/admin/UnitsTable";
 import { Button } from "@/components/ui/button";
 import {
   HOUSING_LABEL,
@@ -21,10 +23,11 @@ import {
   NOTE_MAX,
   POPULATION_LABEL,
   coOwnerMismatch,
+  jointLine,
   shortId,
-  thresholdWords,
   useAssetOptions,
   useConsentList,
+  useOwnerPopulations,
   useSetConsent,
   type Capabilities,
   type ConsentFilters,
@@ -154,33 +157,51 @@ function AssetFilter({ kind, label, value, onChange }: { kind: "buildings" | "pa
   );
 }
 
-// ---- one owner's editable cells -------------------------------------------
-function MemberCells({ m, u, editor, caps }: { m: ConsentRow; u: UnitRow; editor: Editor; caps: Capabilities }) {
+// ---- one owner's controls (shared by the table row and the mobile card) ------
+function useMemberBits(m: ConsentRow, caps: Capabilities) {
   const reasonId = useId();
-  const who = nameOf(m);
   const noRecord = m.version === null;
   const verifyReason = !caps.verify ? "검증은 동의 검토 권한이 있는 사용자만 할 수 있습니다." : !m.document_submitted ? "제출된 동의서가 있어야 검증할 수 있습니다." : null;
+  return { reasonId, noRecord, verifyReason, who: nameOf(m) };
+}
+
+function OwnerName({ m, pops }: { m: ConsentRow; pops: Population[] | undefined }) {
   return (
     <>
-      <th scope="row" className="sticky left-0 z-10 w-[9rem] min-w-[9rem] bg-surface px-3 py-2 text-left font-medium">
-        {who}
-        {m.is_provisional && <span className="ml-1 rounded-full bg-consent-pending-soft px-1.5 py-0.5 text-[11px] font-semibold text-consent-pending-text">임시</span>}
-        {m.whereabouts_unknown && <span className="block text-xs font-normal text-muted-foreground">소재불명</span>}
-      </th>
-      <td className="sticky left-[9rem] z-10 min-w-[10.5rem] bg-surface px-3 py-2 align-top">
-        <IntentSelect aria-label={`${who} 동의 상태`} value={m.intent} disabled={!caps.data || noRecord}
-          busy={editor.busy.has(`${m.owner_id}:intent`)} onChange={(intent) => editor.submit(m, { intent })} />
-        {editor.busy.has(`${m.owner_id}:intent`) && <p className="mt-1 text-xs text-muted-foreground">저장 중</p>}
-        {noRecord && <p className="mt-1 text-xs text-muted-foreground">재계산 후 입력할 수 있습니다.</p>}
-        {editor.notices.has(m.owner_id) && (
-          <p className="mt-1 text-xs font-medium text-consent-pending-text">검증이 해제되었습니다. 다시 검증해야 공식 동의율에 반영됩니다.</p>
-        )}
-      </td>
-      <td className="px-3 py-2 align-top">
-        <input type="checkbox" className="h-5 w-5" aria-label={`${who} 동의서 제출`} aria-busy={editor.busy.has(`${m.owner_id}:document_submitted`) || undefined}
-          checked={m.document_submitted} disabled={!caps.data || noRecord} onChange={(e) => editor.submit(m, { document_submitted: e.target.checked })} />
-      </td>
-      <td className="px-3 py-2 align-top">
+      <span>{nameOf(m)}</span>
+      {m.is_provisional && <span className="ml-1 rounded-full bg-consent-pending-soft px-1.5 py-0.5 text-[11px] font-semibold text-consent-pending-text">임시</span>}
+      {m.whereabouts_unknown && <span className="block text-xs font-normal text-muted-foreground">소재불명</span>}
+      <PopulationChips pops={pops} className="mt-1 flex" />
+    </>
+  );
+}
+
+function IntentControl({ m, editor, caps, pops }: { m: ConsentRow; editor: Editor; caps: Capabilities; pops: Population[] | undefined }) {
+  const { noRecord, who } = useMemberBits(m, caps);
+  const line = populationLine(pops);
+  return (
+    <>
+      <IntentSelect aria-label={memberSelectLabel(who)} value={m.intent} disabled={!caps.data || noRecord}
+        busy={editor.busy.has(`${m.owner_id}:intent`)} onChange={(intent) => editor.submit(m, { intent })} />
+      {editor.busy.has(`${m.owner_id}:intent`) && <p className="mt-1 text-xs text-muted-foreground">저장 중</p>}
+      {noRecord && <p className="mt-1 text-xs text-muted-foreground">재계산 후 입력할 수 있습니다.</p>}
+      {line && pops?.length === 2 && <p className="mt-1 text-xs text-muted-foreground">{line}</p>}
+      {editor.notices.has(m.owner_id) && (
+        <p className="mt-1 text-xs font-medium text-consent-pending-text">검증이 해제되었습니다. 다시 검증해야 공식 동의율에 반영됩니다.</p>
+      )}
+    </>
+  );
+}
+
+function useDocChecks({ m, editor, caps }: { m: ConsentRow; editor: Editor; caps: Capabilities }) {
+  const { reasonId, noRecord, verifyReason, who } = useMemberBits(m, caps);
+  return {
+    submitted: (
+      <input type="checkbox" className="h-5 w-5" aria-label={`${who} 동의서 제출`} aria-busy={editor.busy.has(`${m.owner_id}:document_submitted`) || undefined}
+        checked={m.document_submitted} disabled={!caps.data || noRecord} onChange={(e) => editor.submit(m, { document_submitted: e.target.checked })} />
+    ),
+    verified: (
+      <>
         <input type="checkbox" className="h-5 w-5" aria-label={`${who} 검증`} aria-describedby={verifyReason ? reasonId : undefined}
           aria-busy={editor.busy.has(`${m.owner_id}:document_verified`) || undefined} checked={m.document_verified}
           disabled={!caps.verify || !m.document_submitted || noRecord} onChange={(e) => editor.submit(m, { document_verified: e.target.checked })} />
@@ -189,31 +210,65 @@ function MemberCells({ m, u, editor, caps }: { m: ConsentRow; u: UnitRow; editor
             {verifyReason}
           </span>
         )}
+      </>
+    ),
+    confirmed: (
+      <InlineEditCell label={`${who} 확인일`} type="date" value={m.confirmed_on} disabled={!caps.data || noRecord}
+        saving={editor.busy.has(`${m.owner_id}:confirmed_on`)} onCommit={(v) => editor.submit(m, { confirmed_on: v })} />
+    ),
+    method: (
+      <InlineEditCell label={`${who} 확인 방법`} value={m.method} maxLength={METHOD_MAX} disabled={!caps.data || noRecord}
+        saving={editor.busy.has(`${m.owner_id}:method`)} onCommit={(v) => editor.submit(m, { method: v })} />
+    ),
+    note: (
+      <InlineEditCell label={`${who} 비고`} value={m.note} maxLength={NOTE_MAX} disabled={!caps.data || noRecord}
+        saving={editor.busy.has(`${m.owner_id}:note`)} className="max-w-[16rem]" onCommit={(v) => editor.submit(m, { note: v })} />
+    ),
+  };
+}
+
+function MemberCells({ m, editor, caps, pops }: { m: ConsentRow; editor: Editor; caps: Capabilities; pops: Population[] | undefined }) {
+  const c = useDocChecks({ m, editor, caps });
+  return (
+    <>
+      <th scope="row" className="sticky left-0 z-10 w-[9rem] min-w-[9rem] bg-surface px-3 py-2 text-left align-top font-medium">
+        <OwnerName m={m} pops={pops} />
+      </th>
+      <td className="sticky left-[9rem] z-10 min-w-[10.5rem] bg-surface px-3 py-2 align-top">
+        <IntentControl m={m} editor={editor} caps={caps} pops={pops} />
       </td>
-      <td className="px-3 py-2 align-top">
-        <InlineEditCell label={`${who} 확인일`} type="date" value={m.confirmed_on} disabled={!caps.data || noRecord}
-          saving={editor.busy.has(`${m.owner_id}:confirmed_on`)} onCommit={(v) => editor.submit(m, { confirmed_on: v })} />
-      </td>
-      <td className="px-3 py-2 align-top">
-        <InlineEditCell label={`${who} 확인 방법`} value={m.method} maxLength={METHOD_MAX} disabled={!caps.data || noRecord}
-          saving={editor.busy.has(`${m.owner_id}:method`)} onCommit={(v) => editor.submit(m, { method: v })} />
-      </td>
-      <td className="px-3 py-2 align-top">
-        <InlineEditCell label={`${who} 비고`} value={m.note} maxLength={NOTE_MAX} disabled={!caps.data || noRecord}
-          saving={editor.busy.has(`${m.owner_id}:note`)} className="max-w-[16rem]" onCommit={(v) => editor.submit(m, { note: v })} />
-      </td>
+      <td className="px-3 py-2 align-top">{c.submitted}</td>
+      <td className="px-3 py-2 align-top">{c.verified}</td>
+      <td className="px-3 py-2 align-top">{c.confirmed}</td>
+      <td className="px-3 py-2 align-top">{c.method}</td>
+      <td className="px-3 py-2 align-top">{c.note}</td>
       <td className="px-3 py-2 align-top text-xs">
         {m.updated_by ? <code title={m.updated_by}>{shortId(m.updated_by)}</code> : "—"}
         <br />
         {formatDateTime(m.updated_at)}
       </td>
-      {u.members.length > 1 ? null : null}
     </>
   );
 }
 
+/** The derived unit result with the 공유 line and the official / excluded / reference notes. */
+function ResultBlock({ u }: { u: UnitRow }) {
+  return (
+    <div data-testid={`unit-result-${u.voter_id}`}>
+      <IntentLabel intent={u.result} />
+      {u.owner_count > 1 && <p className="mt-1 text-xs text-muted-foreground">{jointLine(u)}</p>}
+      {u.result === "AGREE" && !u.official && <p className="mt-1 text-xs text-consent-pending-text">동의서 검증 전 (공식 미반영)</p>}
+      {u.excluded && <p className="mt-1 text-xs text-muted-foreground">분모 제외 대상 (소재불명)</p>}
+      {coOwnerMismatch(u) && (
+        <p data-testid={`co-owner-ref-${u.voter_id}`} className="mt-1 text-xs text-consent-pending-text">
+          참고: 공유지연명 공유인 {(u.parcel_co_owner_counts ?? []).join("·")}명 — 소유자 수와 다름(동의율 영향 없음)
+        </p>
+      )}
+    </div>
+  );
+}
+
 function UnitCells({ u, rows, onExplain }: { u: UnitRow; rows: number; onExplain: () => void }) {
-  const joint = u.owner_count > 1;
   return (
     <>
       <td rowSpan={rows} className="px-3 py-2 align-top">
@@ -221,20 +276,8 @@ function UnitCells({ u, rows, onExplain }: { u: UnitRow; rows: number; onExplain
         <span className="block text-xs text-muted-foreground">{housingText(u.housing_type)}</span>
         <CopyId id={u.voter_id} />
       </td>
-      <td rowSpan={rows} className="px-3 py-2 align-top" data-testid={`unit-result-${u.voter_id}`}>
-        <IntentLabel intent={u.result} />
-        {joint && (
-          <p className="mt-1 text-xs text-muted-foreground">
-            공유 {u.agree_count}/{u.owner_count}명 동의 · 기준 {thresholdWords(u)} 이상
-          </p>
-        )}
-        {u.result === "AGREE" && !u.official && <p className="mt-1 text-xs text-consent-pending-text">동의서 검증 전 (공식 미반영)</p>}
-        {u.excluded && <p className="mt-1 text-xs text-muted-foreground">분모 제외 대상 (소재불명)</p>}
-        {coOwnerMismatch(u) && (
-          <p data-testid={`co-owner-ref-${u.voter_id}`} className="mt-1 text-xs text-consent-pending-text">
-            참고: 공유지연명 공유인 {(u.parcel_co_owner_counts ?? []).join("·")}명 — 소유자 수와 다름(동의율 영향 없음)
-          </p>
-        )}
+      <td rowSpan={rows} className="px-3 py-2 align-top">
+        <ResultBlock u={u} />
       </td>
       <td rowSpan={rows} className="px-3 py-2 align-top">
         <Button type="button" variant="outline" size="sm" aria-label={`${place(u)} 근거 보기`} onClick={onExplain}>
@@ -245,6 +288,63 @@ function UnitCells({ u, rows, onExplain }: { u: UnitRow; rows: number; onExplain
   );
 }
 
+/** < 768px: one card per unit, one block per owner (same controls and labels as the table). */
+function UnitCard({ u, editor, caps, pops, onExplain }: { u: UnitRow; editor: Editor; caps: Capabilities; pops: Map<string, Population[] | undefined>; onExplain: () => void }) {
+  return (
+    <li data-testid="consent-card" data-unit={u.voter_id} className="space-y-3 rounded-lg border border-border bg-surface p-3 text-sm">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-semibold">{place(u)}</p>
+          <p className="text-xs text-muted-foreground">{housingText(u.housing_type)}</p>
+          <CopyId id={u.voter_id} />
+        </div>
+        <Button type="button" variant="outline" size="sm" aria-label={`${place(u)} 근거 보기`} onClick={onExplain}>
+          근거
+        </Button>
+      </div>
+      <div className="rounded-md bg-muted/60 p-2">
+        <p className="text-xs font-medium text-muted-foreground">{POPULATION_LABEL[u.population]} 단위 결과</p>
+        <ResultBlock u={u} />
+      </div>
+      <ul className="space-y-2" aria-label={`${place(u)} 소유자`}>
+        {u.members.map((m) => (
+          <MemberCard key={m.owner_id} m={m} editor={editor} caps={caps} pops={pops.get(m.owner_id)} />
+        ))}
+      </ul>
+    </li>
+  );
+}
+
+function MemberCard({ m, editor, caps, pops }: { m: ConsentRow; editor: Editor; caps: Capabilities; pops: Population[] | undefined }) {
+  const c = useDocChecks({ m, editor, caps });
+  return (
+    <li className="space-y-2 rounded-md border border-border p-2">
+      <div className="font-medium">
+        <OwnerName m={m} pops={pops} />
+      </div>
+      <IntentControl m={m} editor={editor} caps={caps} pops={pops} />
+      <div className="flex flex-wrap gap-4">
+        <label className="flex min-h-11 items-center gap-2">
+          {c.submitted}
+          <span aria-hidden="true">동의서 제출</span>
+        </label>
+        <label className="flex min-h-11 items-center gap-2">
+          {c.verified}
+          <span aria-hidden="true">검증</span>
+        </label>
+      </div>
+      <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 text-xs">
+        <dt className="text-muted-foreground">확인일</dt>
+        <dd>{c.confirmed}</dd>
+        <dt className="text-muted-foreground">확인 방법</dt>
+        <dd>{c.method}</dd>
+        <dt className="text-muted-foreground">비고</dt>
+        <dd>{c.note}</dd>
+      </dl>
+    </li>
+  );
+}
+
 // ---- table -----------------------------------------------------------------
 export function ConsentTable({ caps, editor, population = "BUILDING" }: { caps: Capabilities; editor: Editor; population?: Population }) {
   const [filters, setFilters] = useState<ConsentFilters>({ population, buildingId: "", parcelId: "", intent: "", jointOnly: false, page: 1, pageSize: 50 });
@@ -252,10 +352,28 @@ export function ConsentTable({ caps, editor, population = "BUILDING" }: { caps: 
   const [explain, setExplain] = useState<UnitRow | null>(null);
   const list = useConsentList(filters);
   const items = useMemo(() => list.data?.items ?? [], [list.data]);
+  const pops = useOwnerPopulations(items.flatMap((u) => u.members.map((m) => m.owner_id)));
+  const narrow = useIsNarrow();
   const total = list.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / filters.pageSize));
   const setFilter = (patch: Partial<ConsentFilters>) => setFilters((f) => ({ ...f, ...patch, page: 1 }));
   const word = POPULATION_LABEL[population];
+  const filtered = !!(filters.buildingId || filters.parcelId || filters.intent || filters.jointOnly);
+
+  const empty = filtered ? (
+    "조건에 맞는 동의 대상이 없습니다."
+  ) : (
+    <span data-testid="consents-empty-hint" className="flex flex-col items-center gap-3">
+      <span className="text-base font-medium text-foreground">
+        {word} 동의 대상은 소유자에서 만들어집니다. {population === "BUILDING" ? "건물·호" : "토지"} 소유자를 먼저 지정하세요.
+      </span>
+      <a href={population === "BUILDING" ? "/admin/units" : "/admin/units?tab=land"} data-testid="consents-empty-cta"
+        className="inline-flex h-11 items-center rounded-md bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        세대·건물 소유자/동의로 가기 →
+      </a>
+      <span>소유자를 지정하면 여기와 세대·건물 목록에서 소유자마다 동의를 입력할 수 있습니다.</span>
+    </span>
+  );
 
   return (
     <div className="space-y-3">
@@ -304,76 +422,77 @@ export function ConsentTable({ caps, editor, population = "BUILDING" }: { caps: 
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-lg border border-border bg-surface">
-        <table className="w-full min-w-[96rem] border-collapse text-sm" data-testid={`consent-table-${population}`}>
-          <caption className="sr-only">
-            {word} 동의 대상 목록. 소유자마다 동의 상태, 동의서 제출, 검증, 확인일, 확인 방법, 비고를 이 표에서 바로 수정할 수 있습니다. 단위 결과는 소유자들의 동의에서 계산됩니다.
-          </caption>
-          <thead>
-            <tr className="bg-muted">
-              <th scope="col" className="sticky left-0 z-20 w-[9rem] min-w-[9rem] bg-muted px-3 py-2 text-left font-semibold">소유자</th>
-              <th scope="col" className="sticky left-[9rem] z-20 bg-muted px-3 py-2 text-left font-semibold">동의 상태 (소유자)</th>
-              <th scope="col" className="px-3 py-2 text-left font-semibold">동의서 제출</th>
-              <th scope="col" className="px-3 py-2 text-left font-semibold">
-                <span className="inline-flex items-center gap-1">
-                  검증 <HeaderHelp label="검증 규칙 설명" text={VERIFY_RULE} />
-                </span>
-              </th>
-              <th scope="col" className="px-3 py-2 text-left font-semibold">확인일</th>
-              <th scope="col" className="px-3 py-2 text-left font-semibold">확인 방법</th>
-              <th scope="col" className="px-3 py-2 text-left font-semibold">비고</th>
-              <th scope="col" className="px-3 py-2 text-left font-semibold">최종 수정자·일</th>
-              <th scope="col" className="px-3 py-2 text-left font-semibold">{word} 동의 대상 (위치·식별번호)</th>
-              <th scope="col" className="px-3 py-2 text-left font-semibold">
-                <span className="inline-flex items-center gap-1">
-                  단위 결과 <HeaderHelp label="공유 대상 결과 계산 설명" text={JOINT_RULE} />
-                </span>
-              </th>
-              <th scope="col" className="px-3 py-2 text-left font-semibold">근거</th>
-            </tr>
-          </thead>
-          <tbody>
-            {list.isLoading && (
-              <tr>
-                <td colSpan={11} className="p-6 text-center text-muted-foreground">
-                  불러오는 중…
-                </td>
-              </tr>
-            )}
-            {!list.isLoading && items.length === 0 && (
-              <tr>
-                <td colSpan={11} className="p-6 text-center text-muted-foreground">
-                  {filters.buildingId || filters.parcelId || filters.intent || filters.jointOnly ? (
-                    "조건에 맞는 동의 대상이 없습니다."
-                  ) : (
-                    <span data-testid="consents-empty-hint" className="flex flex-col items-center gap-3">
-                      <span className="text-base font-medium text-foreground">
-                        {word} 동의 대상은 소유자에서 만들어집니다. {population === "BUILDING" ? "건물·호" : "토지"} 소유자를 먼저 지정하세요.
-                      </span>
-                      <a href="/admin/units" data-testid="consents-empty-cta"
-                        className="inline-flex h-11 items-center rounded-md bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                        세대·건물 소유자/동의로 가기 →
-                      </a>
-                      <span>호마다 소유자를 지정하면 여기와 세대 목록에서 동의를 입력할 수 있습니다.</span>
-                    </span>
-                  )}
-                </td>
-              </tr>
-            )}
+      {narrow ? (
+        list.isLoading ? (
+          <p className="rounded-lg border border-border bg-surface p-6 text-center text-sm text-muted-foreground">불러오는 중…</p>
+        ) : items.length === 0 ? (
+          <div className="rounded-lg border border-border bg-surface p-6 text-center text-sm text-muted-foreground">{empty}</div>
+        ) : (
+          <ul aria-label={`${word} 동의 대상 목록`} className="space-y-3" data-testid={`consent-cards-${population}`}>
             {items.map((u) => (
-              <Fragment key={u.voter_id}>
-                {u.members.map((m, i) => (
-                  <tr key={`${u.voter_id}:${m.owner_id}`} data-unit={u.voter_id}
-                    className={cn("border-b border-border hover:bg-muted/40", i === u.members.length - 1 && "border-b-2")}>
-                    <MemberCells m={m} u={u} editor={editor} caps={caps} />
-                    {i === 0 && <UnitCells u={u} rows={u.members.length} onExplain={() => setExplain(u)} />}
-                  </tr>
-                ))}
-              </Fragment>
+              <UnitCard key={u.voter_id} u={u} editor={editor} caps={caps} pops={pops} onExplain={() => setExplain(u)} />
             ))}
-          </tbody>
-        </table>
-      </div>
+          </ul>
+        )
+      ) : (
+        <div className="overflow-x-auto rounded-lg border border-border bg-surface">
+          <table className="w-full min-w-[96rem] border-collapse text-sm" data-testid={`consent-table-${population}`}>
+            <caption className="sr-only">
+              {word} 동의 대상 목록. 소유자마다 동의 상태, 동의서 제출, 검증, 확인일, 확인 방법, 비고를 이 표에서 바로 수정할 수 있습니다. 단위 결과는 소유자들의 동의에서 계산됩니다.
+            </caption>
+            <thead>
+              <tr className="bg-muted">
+                <th scope="col" className="sticky left-0 z-20 w-[9rem] min-w-[9rem] bg-muted px-3 py-2 text-left font-semibold">소유자 · 반영 동의율</th>
+                <th scope="col" className="sticky left-[9rem] z-20 bg-muted px-3 py-2 text-left font-semibold">동의 상태 (소유자)</th>
+                <th scope="col" className="px-3 py-2 text-left font-semibold">동의서 제출</th>
+                <th scope="col" className="px-3 py-2 text-left font-semibold">
+                  <span className="inline-flex items-center gap-1">
+                    검증 <HeaderHelp label="검증 규칙 설명" text={VERIFY_RULE} />
+                  </span>
+                </th>
+                <th scope="col" className="px-3 py-2 text-left font-semibold">확인일</th>
+                <th scope="col" className="px-3 py-2 text-left font-semibold">확인 방법</th>
+                <th scope="col" className="px-3 py-2 text-left font-semibold">비고</th>
+                <th scope="col" className="px-3 py-2 text-left font-semibold">최종 수정자·일</th>
+                <th scope="col" className="px-3 py-2 text-left font-semibold">{word} 동의 대상 (위치·식별번호)</th>
+                <th scope="col" className="px-3 py-2 text-left font-semibold">
+                  <span className="inline-flex items-center gap-1">
+                    단위 결과 <HeaderHelp label="공유 대상 결과 계산 설명" text={JOINT_RULE} />
+                  </span>
+                </th>
+                <th scope="col" className="px-3 py-2 text-left font-semibold">근거</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.isLoading && (
+                <tr>
+                  <td colSpan={11} className="p-6 text-center text-muted-foreground">
+                    불러오는 중…
+                  </td>
+                </tr>
+              )}
+              {!list.isLoading && items.length === 0 && (
+                <tr>
+                  <td colSpan={11} className="p-6 text-center text-muted-foreground">
+                    {empty}
+                  </td>
+                </tr>
+              )}
+              {items.map((u) => (
+                <Fragment key={u.voter_id}>
+                  {u.members.map((m, i) => (
+                    <tr key={`${u.voter_id}:${m.owner_id}`} data-unit={u.voter_id}
+                      className={cn("border-b border-border hover:bg-muted/40", i === u.members.length - 1 && "border-b-2")}>
+                      <MemberCells m={m} editor={editor} caps={caps} pops={pops.get(m.owner_id)} />
+                      {i === 0 && <UnitCells u={u} rows={u.members.length} onExplain={() => setExplain(u)} />}
+                    </tr>
+                  ))}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <nav aria-label="페이지 이동" className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <p>

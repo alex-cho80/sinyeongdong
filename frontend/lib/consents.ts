@@ -16,7 +16,7 @@
  *
  * Nothing here is written to localStorage/sessionStorage.
  */
-import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiError, apiFetch } from "./api";
@@ -190,9 +190,16 @@ export function thresholdWords(u: Pick<UnitRow, "threshold_num" | "threshold_den
   return `${u.threshold_den}분의 ${u.threshold_num}`;
 }
 
-/** "공유 2/3명 동의 · 기준 4분의 3 이상 → 미확인" (a multi-owner unit's derivation in words). */
+/** a/n ≥ num/den, exact integer comparison (never floats). */
+export const thresholdMet = (u: Pick<UnitRow, "agree_count" | "owner_count" | "threshold_num" | "threshold_den">) =>
+  u.owner_count > 0 && u.agree_count * u.threshold_den >= u.threshold_num * u.owner_count;
+
+/**
+ * A 공유 unit's derivation in words, e.g. "공유자 3명 중 2명 동의 · 대표 기준 4분의 3 이상 미달 → 미확인".
+ * The result itself always comes from the server (derive_unit); this only explains it.
+ */
 export function jointLine(u: UnitRow): string {
-  return `공유 ${u.agree_count}/${u.owner_count}명 동의 · 기준 ${thresholdWords(u)} 이상 → ${INTENT_LABEL[u.result]}`;
+  return `공유자 ${u.owner_count}명 중 ${u.agree_count}명 동의 · 대표 기준 ${thresholdWords(u)} 이상 ${thresholdMet(u) ? "충족" : "미달"} → ${INTENT_LABEL[u.result]}`;
 }
 
 /** (D') reference warning: the parcel's 공유인 count differs from the unit's owner count */
@@ -355,6 +362,45 @@ export function useExplain(voterId: string | null) {
   });
 }
 
+// ---- one owner: units of both populations ---------------------------------
+export interface OwnerUnits {
+  consent: OwnerConsent;
+  units: UnitRow[];
+}
+
+export const ownerKey = (ownerId: string) => ["consents", "owner", ownerId] as const;
+
+const fetchOwner = (ownerId: string) =>
+  apiFetch<OwnerUnits>(`/api/admin/consents/owners/${encodeURIComponent(ownerId)}`, { cache: "no-store" });
+
+/** The owner's own consent and every active unit (건물 / 토지) the owner is a member of. */
+export function useOwnerUnits(ownerId: string | null) {
+  return useQuery({ queryKey: ownerKey(ownerId ?? ""), queryFn: () => fetchOwner(ownerId!), enabled: !!ownerId, staleTime: 30_000 });
+}
+
+/** The populations an owner's consent counts in, in a fixed order (건물, 토지). */
+export function populationsOf(units: Pick<UnitRow, "population" | "active">[]): Population[] {
+  const set = new Set(units.filter((u) => u.active !== false).map((u) => u.population));
+  return (["BUILDING", "LAND"] as const).filter((p) => set.has(p));
+}
+
+/**
+ * owner id -> the populations the owner counts in (undefined while loading or on error: then nothing is
+ * claimed). The unit rows of the list screens do not say which OTHER population a member belongs to, so
+ * this reads GET /api/admin/consents/owners/{id} once per owner (cached 30 s and shared by every screen;
+ * refreshed by the consent PUT response and by any owner/ownership change, which invalidate "consents").
+ */
+export function useOwnerPopulations(ownerIds: string[]): Map<string, Population[] | undefined> {
+  const ids = [...new Set(ownerIds)];
+  const results = useQueries({
+    queries: ids.map((id) => ({ queryKey: ownerKey(id), queryFn: () => fetchOwner(id), staleTime: 30_000 })),
+  });
+  return new Map(ids.map((id, i) => {
+    const d = results[i]?.data;
+    return [id, d ? populationsOf(d.units) : undefined] as const;
+  }));
+}
+
 export interface AssetOption {
   id: string;
   label: string;
@@ -466,6 +512,11 @@ export interface SetConsentOptions {
   onSettled?: (qc: QueryClient) => void;
   /** the server's answer of a successful save (fresh units of both populations) */
   onSaved?: (res: PutResponse) => void;
+  /**
+   * a save of this owner failed and was rolled back (409, 403, 422, network): screens that show a
+   * locally chosen value outside the consent list cache must drop it
+   */
+  onFailed?: (ownerId: string) => void;
 }
 
 export function useSetConsent(options: SetConsentOptions = {}) {
@@ -474,6 +525,8 @@ export function useSetConsent(options: SetConsentOptions = {}) {
   onSettledRef.current = options.onSettled;
   const onSavedRef = useRef(options.onSaved);
   onSavedRef.current = options.onSaved;
+  const onFailedRef = useRef(options.onFailed);
+  onFailedRef.current = options.onFailed;
   const put = useMutation({
     mutationFn: (v: { id: string; patch: ConsentPatch; version: number }) =>
       apiFetch<PutResponse>(`/api/admin/consents/owners/${encodeURIComponent(v.id)}`, {
@@ -534,9 +587,12 @@ export function useSetConsent(options: SetConsentOptions = {}) {
       return next as unknown as ConsentRow;
     });
     q.projected = confirmed;
+    // the owner view (소유자 관리) shows the same consent: back to the server's copy
+    void qc.invalidateQueries({ queryKey: ownerKey(task.id), refetchType: "all" });
     setNotice(task.id, false);
     syncBusy();
     announce("저장 실패");
+    onFailedRef.current?.(task.id);
 
     // the retry carries the version that was sent: a concurrent change then answers 409
     const retry = () => submitRef.current(confirmed, task.patch);
@@ -576,6 +632,7 @@ export function useSetConsent(options: SetConsentOptions = {}) {
       for (const t of q.tasks) next = applyPatch(next, t.patch);
       q.projected = next;
       writeUnits(qc, res.units ?? []);
+      qc.setQueryData<OwnerUnits>(ownerKey(task.id), { consent: res.consent, units: res.units ?? [] });
       writeMember(qc, task.id, (cur) => ((cur.version ?? 0) > (res.consent.version ?? 0) ? cur : { ...cur, ...next }));
       const summary = normalizeSummary(res.summary);
       if (summary) qc.setQueryData(consentKeys.summary, summary);
@@ -619,6 +676,7 @@ export function useSetConsent(options: SetConsentOptions = {}) {
       void qc.cancelQueries({ queryKey: consentKeys.list, predicate: (query) => query.state.data !== undefined });
       q.projected = applyPatch(before, patch);
       writeMember(qc, row.owner_id, (r) => applyPatch(r, patch));
+      qc.setQueryData<OwnerUnits>(ownerKey(row.owner_id), (old) => (old ? { ...old, consent: applyPatch(old.consent, patch) } : old));
       if (notice) setNotice(row.owner_id, true);
       bump(key, 1);
 

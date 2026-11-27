@@ -63,10 +63,10 @@ export function useIsNarrow(): boolean {
 const NO_FILTERS: UnitFilters = { owner: "all", intent: "" };
 
 /**
- * 세대(호) list with each 호's owner state and consent. Consent is entered per voter unit (the
- * owner-based unit containing this 호) through the existing consent PUT; without an owner there is
- * nothing to record a consent for, so the select stays disabled. Owners are only ever created by a
- * person (소유자 지정), never automatically.
+ * 세대(호) list with each 호's owner state and consent. (0012) Consent is entered per OWNER (one
+ * select per owner of the 호, PUT /api/admin/consents/owners/{id}); a 공유 호 shows each co-owner and
+ * the derived 건물 unit result. Without an owner, choosing a value asks first and creates a provisional
+ * owner (G); owners are otherwise only ever created by a person (소유자 지정), never automatically.
  *
  * ``buildingId`` null = every 호 across buildings (GET /api/admin/assets/units) with a 건물 column,
  * owner/consent filters and masked owner names; below ~768px rows render as cards.
@@ -108,7 +108,11 @@ export function UnitsTable({
   const [bulkError, setBulkError] = useState<string | null>(null);
   // intent chosen here, shown until a refetch brings a newer consent version
   const [chosen, setChosen] = useState<Record<string, { intent: Intent; version: number }>>({});
-  const editor = useSetConsent({ onSettled: (client) => void client.invalidateQueries({ queryKey: ASSET_KEYS.units }) });
+  const editor = useSetConsent({
+    onSettled: (client) => void client.invalidateQueries({ queryKey: ASSET_KEYS.units }),
+    // a rolled-back save must not keep showing the value chosen here
+    onFailed: (ownerId) => setChosen(({ [ownerId]: _gone, ...rest }) => rest),
+  });
   const items = (units.data?.items ?? []) as (Unit & Partial<UnitAcross>)[];
   const summary = across ? all.data?.summary : undefined;
 

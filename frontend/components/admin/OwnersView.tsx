@@ -6,6 +6,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { CheckField, FormError, SaveStatus, TextField } from "@/components/admin/form-bits";
 import { ListToolbar, Pager, SortTh, SourceBadge, STICKY_TD, TableFrame } from "@/components/admin/list-controls";
+import { OwnerConsentCell, OwnerConsentPanel } from "@/components/admin/OwnerConsentPanel";
 import { OwnershipPanel } from "@/components/admin/OwnershipPanel";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -241,6 +242,7 @@ function OwnerDetail({ ownerId, onClose, onChanged }: { ownerId: string; onClose
                 <SourceBadge source={o.source} />
               </dd>
             </dl>
+            <OwnerConsentPanel ownerId={o.id} name={o.display_name} />
             <OwnershipPanel ownerId={o.id} ownerKind={o.kind} ownerships={o.ownerships ?? []} onChanged={onChanged} />
           </>
         ) : null}
@@ -318,6 +320,7 @@ export function OwnersView() {
                   <SortTh column="kind" sort={sort} onSort={list.toggleSort}>
                     종류
                   </SortTh>
+                  <SortTh sort={sort}>동의 · 반영 동의율</SortTh>
                   <SortTh sort={sort}>소재 확인</SortTh>
                   <SortTh sort={sort}>출처</SortTh>
                   {showContact && <SortTh sort={sort}>연락처</SortTh>}
@@ -343,6 +346,9 @@ export function OwnersView() {
                     <td className="px-3 py-2">
                       {OWNER_KIND_LABEL[o.kind]}
                       {o.agency_id && <div className="text-xs text-muted-foreground">{o.agency_id}</div>}
+                    </td>
+                    <td className="px-3 py-2">
+                      <OwnerConsentCell ownerId={o.id} />
                     </td>
                     <td className="px-3 py-2">
                       <Flags o={o} />

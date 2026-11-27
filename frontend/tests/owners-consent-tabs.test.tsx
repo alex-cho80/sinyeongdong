@@ -31,15 +31,15 @@ function setup() {
 }
 
 describe("(P) one menu, three tabs", () => {
-  it("summary strip: counts per tab and the total 동의", async () => {
+  it("summary strip: counts per tab, 동의 per tab (건물 and 토지 units are never added together)", async () => {
     nav.search = "";
     setup();
     renderWithClient(<OwnersConsentView />);
     const strip = await screen.findByTestId("owners-summary");
-    await waitFor(() => expect(strip).toHaveTextContent("호 148 · 소유자 미지정 95"));
-    expect(strip).toHaveTextContent("건물 98 · 미지정 98");
-    expect(strip).toHaveTextContent("토지 4 · 미지정 4");
-    expect(strip).toHaveTextContent("동의 13");
+    await waitFor(() => expect(strip).toHaveTextContent("호 148 · 소유자 미지정 95 · 동의 12"));
+    expect(strip).toHaveTextContent("건물 98 · 미지정 98 · 동의 0");
+    expect(strip).toHaveTextContent("토지 4 · 미지정 4 · 동의 1");
+    expect(strip).not.toHaveTextContent("동의 13");
   });
 
   it("the tab comes from the URL and switching writes it back", async () => {

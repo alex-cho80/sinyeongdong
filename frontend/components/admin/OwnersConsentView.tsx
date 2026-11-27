@@ -17,19 +17,21 @@ const ONE = { q: "", sort: "", page: 1, pageSize: 1 };
 
 export const asTab = (v: string | null): OwnersTab => (v === "buildings" || v === "land" ? v : "units");
 
-/** Counts only, across the three tabs: 호 · 건물 · 토지 with their unassigned owners, and 동의. */
+/**
+ * Counts only, per tab: 호 · 건물 · 토지 with their unassigned owners and the rows whose derived unit
+ * result is 동의. (0012) The 호/건물 counts are 건물 units and the 토지 count is 토지 units, so they are
+ * never added together; the rates themselves are on 동의 대상자 관리.
+ */
 function SummaryStrip() {
   const u = useAllUnits(ONE, ALL).data?.summary;
   const b = useStandaloneBuildings(ONE, ALL).data?.summary;
   const l = useLandOnlyParcels(ONE, ALL).data?.summary;
   const n = (v: number | undefined) => (v === undefined ? "…" : v.toLocaleString("ko-KR"));
-  const agree = u && b && l ? u.agree + b.agree + l.agree : undefined;
   return (
     <p data-testid="owners-summary" className="flex flex-wrap gap-x-4 gap-y-1 text-sm font-medium tabular-nums">
-      <span>호 {n(u?.units)} · 소유자 미지정 {n(u?.owner_missing)}</span>
-      <span>건물 {n(b?.buildings)} · 미지정 {n(b?.owner_missing)}</span>
-      <span>토지 {n(l?.parcels)} · 미지정 {n(l?.owner_missing)}</span>
-      <span>동의 {n(agree)}</span>
+      <span>호 {n(u?.units)} · 소유자 미지정 {n(u?.owner_missing)} · 동의 {n(u?.agree)}</span>
+      <span>건물 {n(b?.buildings)} · 미지정 {n(b?.owner_missing)} · 동의 {n(b?.agree)}</span>
+      <span>토지 {n(l?.parcels)} · 미지정 {n(l?.owner_missing)} · 동의 {n(l?.agree)}</span>
     </p>
   );
 }
@@ -77,8 +79,8 @@ export function OwnersConsentView() {
           <div className="space-y-3">
             <p className="max-w-prose text-sm text-muted-foreground">
               {tab === "buildings"
-                ? "호 목록이 없는 건축물(단독주택·다가구·근린생활시설 등)입니다. 건물에 임시 소유자를 만들면 아직 소유자가 없는 그 건물의 필지도 같은 임시 소유자로 묶여 한 명의 동의 대상이 됩니다. 건물과 토지의 소유자가 다르면 '소유자 지정'으로 각각 지정하세요."
-                : "건축물이 없는 토지입니다(기본: 지목 '대'). 도로·국공유 토지는 소유자 종류를 공공(PUBLIC)으로 지정하세요."}
+                ? "호 목록이 없는 건축물(단독주택·다가구·근린생활시설 등)입니다. 건물에 임시 소유자를 만들면 아직 소유자가 없는 그 건물의 필지도 같은 임시 소유자가 가지며, 그 사람의 동의 한 번이 건물·토지 동의율에 함께 반영됩니다. 건물과 토지의 소유자가 다르면 '소유자 지정'으로 각각 지정하세요."
+                : "건축물이 없는 토지입니다(기본: 지목 '대'). 토지 소유자의 동의는 토지 동의율에, 그 사람이 건물도 가지면 건물 동의율에도 함께 반영됩니다. 도로·국공유 토지는 소유자 종류를 공공(PUBLIC)으로 지정하세요."}
             </p>
             <AssetConsentTable key={tab} kind={tab === "buildings" ? "buildings" : "parcels"} />
           </div>

@@ -124,7 +124,10 @@ export function AssetConsentTable({ kind }: { kind: Kind }) {
   const rows: Row[] = kind === "buildings" ? (bq.data?.items ?? []).map(buildingRow) : (pq.data?.items ?? []).map(parcelRow);
   const summary = q.data?.summary;
   const narrow = useIsNarrow();
-  const editor = useSetConsent({ onSettled: (client) => void client.invalidateQueries({ queryKey: ["admin"] }) });
+  const editor = useSetConsent({
+    onSettled: (client) => void client.invalidateQueries({ queryKey: ["admin"] }),
+    onFailed: (ownerId) => setChosen(({ [ownerId]: _gone, ...rest }) => rest),
+  });
   const [chosen, setChosen] = useState<Record<string, { intent: Intent; version: number }>>({});
   const [pending, setPending] = useState<{ row: Row; intent: Intent } | null>(null);
   const [dontAsk, setDontAsk] = useState(false);

@@ -65,7 +65,7 @@ const consentRowFlat = (over: Record<string, unknown> = {}) => ({
   voter_id: "V-1", jibun: "신영동 214-39", building_name: null, housing_type: "MULTI_UNIT", dong: null, ho: "101호",
   owner_display_name: "김소유", excluded: false, unit_reasons: [], active: true, intent: "UNKNOWN",
   document_submitted: false, document_verified: false, confirmed_on: null, agreed_on: null, method: null, note: null,
-  joint_agree_count: null, joint_total_count: null, owner_count: 1, updated_by: null, updated_at: null, version: 1, ...over,
+  owner_count: 1, updated_by: null, updated_at: null, version: 1, ...over,
 });
 // (0012) a single-owner unit whose member is the owner o1 (consent is per owner)
 const consentRow = (over: Record<string, unknown> = {}) => unitOf(consentRowFlat(over), "o1");
@@ -152,7 +152,7 @@ describe("(C) 세대 list: owner state and consent", () => {
     );
     const row = await screen.findByRole("row", { name: /101호/ });
     expect(within(row).getByText("김소유")).toBeInTheDocument();
-    await user.click(within(row).getByRole("combobox", { name: "101호 동의 상태" }));
+    await user.click(within(row).getByRole("combobox", { name: "김소유 동의" }));
     await user.click(await screen.findByRole("option", { name: "동의" }));
     await waitFor(() => expect(of("PUT", /\/api\/admin\/consents\/owners\/o1$/)).toHaveLength(1));
     expect(of("PUT", /\/api\/admin\/consents\/owners\/o1$/)[0]!.body).toEqual({ intent: "AGREE", version: 4 });
@@ -165,5 +165,54 @@ describe("(C) 세대 list: owner state and consent", () => {
     expect(within(r1).getByText(/산정 대상이 아닙니다/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /소유자 지정/ })).toBeNull();
     expect(within(screen.getByRole("row", { name: /102호/ })).getByRole("combobox", { name: "102호 동의 상태" })).toBeDisabled();
+  });
+});
+
+// ---- (0012) 공유 호: one select per co-owner and the derived result -----------------------------
+describe("(0012) a 공유 호 in the 세대 list", () => {
+  const co = (id: string, name: string, intent = "UNKNOWN", version = 1) => ({
+    ...(consentRow().members as Record<string, unknown>[])[0], owner_id: id, display_name: name, intent, version,
+  });
+  const joint = (over: Record<string, unknown> = {}) => ({
+    ...consentRow(), voter_id: "B-j", owner_count: 3, result: "UNKNOWN", agree_count: 1, threshold: "3/4", threshold_num: 3, threshold_den: 4,
+    members: [co("o1", "갑", "AGREE", 2), co("o2", "을"), co("o3", "병")], ...over,
+  });
+  const owners = [{ owner_id: "o1", display_name: "갑" }, { owner_id: "o2", display_name: "을" }, { owner_id: "o3", display_name: "병" }];
+
+  it("lists each co-owner with an own select and the threshold line; a change PUTs that owner only", async () => {
+    const { user, of } = renderTable("DATA_ENTRY", [unit({ owners, consent: joint() })], (c) =>
+      c.method === "PUT" && c.path === "/api/admin/consents/owners/o2"
+        ? json({ consent: co("o2", "을", "AGREE", 2), units: [joint({ agree_count: 2, members: [co("o1", "갑", "AGREE", 2), co("o2", "을", "AGREE", 2), co("o3", "병")] })], summary: null })
+        : undefined,
+    );
+    const row = await screen.findByRole("row", { name: /101호/ });
+    for (const n of ["갑", "을", "병"]) expect(within(row).getByRole("combobox", { name: `${n} 동의` })).toBeEnabled();
+    expect(within(row).getByText("공유자 3명 — 공유자마다 동의를 따로 입력합니다")).toBeInTheDocument();
+    expect(within(row).getByTestId("unit-result-B-j")).toHaveTextContent("공유자 3명 중 1명 동의 · 대표 기준 4분의 3 이상 미달 → 미확인");
+    // no co-owner count inputs any more
+    expect(within(row).queryByRole("spinbutton")).toBeNull();
+    await user.click(within(row).getByRole("combobox", { name: "을 동의" }));
+    await user.click(await screen.findByRole("option", { name: "동의" }));
+    await waitFor(() => expect(of("PUT", /\/consents\/owners\//)).toHaveLength(1));
+    expect(of("PUT", /\/consents\/owners\//)[0]!.path).toBe("/api/admin/consents/owners/o2");
+    expect(of("PUT", /\/consents\/owners\//)[0]!.body).toEqual({ intent: "AGREE", version: 1 });
+  });
+
+  it.each(["READ_ONLY", "CONSENT_REVIEWER"])("%s sees every co-owner's state but cannot change it", async (role) => {
+    renderTable(role, [unit({ owners, consent: joint() })]);
+    const row = await screen.findByRole("row", { name: /101호/ });
+    for (const n of ["갑", "을", "병"]) expect(within(row).getByRole("combobox", { name: `${n} 동의` })).toBeDisabled();
+    expect(within(row).getByRole("combobox", { name: "갑 동의" })).toHaveTextContent("동의");
+  });
+
+  it("a 409 stale_version on a co-owner reverts it and says another admin saved first", async () => {
+    const { user } = renderTable("ADMIN", [unit({ owners, consent: joint() })], (c) =>
+      c.method === "PUT" ? json({ detail: "stale_version", current_version: 3 }, 409) : undefined,
+    );
+    const row = await screen.findByRole("row", { name: /101호/ });
+    await user.click(within(row).getByRole("combobox", { name: "병 동의" }));
+    await user.click(await screen.findByRole("option", { name: "비동의" }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("다른 관리자가 먼저 수정했습니다. 최신 값으로 갱신했습니다"));
+    await waitFor(() => expect(within(row).getByRole("combobox", { name: "병 동의" })).toHaveTextContent("미확인"));
   });
 });

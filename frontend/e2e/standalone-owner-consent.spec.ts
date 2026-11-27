@@ -42,7 +42,7 @@ test("empty database: designed empty states on both tabs", async ({ browser }) =
   await expect(page).toHaveURL(/\/admin\/units\?tab=land$/);
   await page.getByRole("tab", { name: "공동주택 호" }).click();
   await expect(page).toHaveURL(/\/admin\/units$/);
-  await expect(page.getByTestId("owners-summary")).toContainText("호 0 · 소유자 미지정 0");
+  await expect(page.getByTestId("owners-summary")).toContainText("호 0 · 소유자 미지정 0 · 동의 0");
   await ctx.close();
 });
 
