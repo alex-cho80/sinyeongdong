@@ -134,7 +134,8 @@ test("policy: typed draft, explicit approval, public summary stays 잠정 until 
     .toBe("PROVISIONAL");
   expect(prov!.building.target_ratio).toBeNull();
   expect(prov!.building.additional_needed).toBeNull();
-  expect(prov!.land.status).toBe("PROVISIONAL");
+  // (0013) no building-less parcel has an owner yet: no 토지 unit at all -> 산정 불가 (never 0%)
+  expect(prov!.land.status).toBe("UNAVAILABLE");
 
   // C1: nothing is OFFICIAL without the official 편입 필지 list -> register the district and list the
   // seeded parcel through the real import endpoints (district_parcels kind)

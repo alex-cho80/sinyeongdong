@@ -94,7 +94,8 @@ test("(a) 호 / 단독 / 토지만 owners; one consent for the owner of a buildi
   await search(page, "호 검색", "301");
   const hoRow = await assign(page, /301/, { create: "호시험 소유자" });
   await expect(hoRow.getByRole("combobox", { name: `${mask("호시험 소유자")} 동의` })).toBeEnabled();
-  await expect(hoRow.getByTestId("population-chips")).toHaveText(/^\s*건물\s*$/);
+  await expect(hoRow.getByTestId("population-chips")).toHaveText(/건물$/);
+  await expect(hoRow.getByTestId("population-chips")).not.toContainText("토지");
   await expect(hoRow).toContainText("건물 동의율에만 반영됩니다 (건물이 없는 토지의 소유 없음).");
 
   // 단독·건물: a new owner (building only for now)
