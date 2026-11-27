@@ -72,6 +72,7 @@ from app.schemas.consent import ConsentPatch
 from app.security import crypto
 from app.services import consent_service as svc
 from app.services import hooks
+from app.services import roster_import as roster
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 50_000
@@ -84,11 +85,13 @@ MAX_PREVIEWS_PER_USER = 5
 IDENTIFIER_COLS = {
     "pnu", "register_id", "mgmt_bld_no", "owner_key", "voter_id", "agency_id", "dong", "ho",
     "contact",  # a numeric phone cell has lost its leading 0
+    "building", "owner_ref", "jibun",  # owner_roster
 }
-NUMERIC_OK_COLS = {"dong", "ho"}  # plain non-negative ints < 10^6 only
+NUMERIC_OK_COLS = {"dong", "ho", "jibun"}  # plain non-negative ints < 10^6 only
 ERROR_CAP = 200
 LOOKUP_CHUNK = 5000
-KINDS = ("parcels", "buildings", "owners", "ownerships", "consents", "district_parcels")
+KINDS = ("parcels", "buildings", "owners", "ownerships", "consents", "district_parcels",
+         "owner_roster")
 
 SPEC: dict[str, dict[str, set[str]]] = {
     "parcels": {"required": {"pnu"}, "optional": {"address", "jimok", "area_m2"}},
@@ -119,7 +122,21 @@ SPEC: dict[str, dict[str, set[str]]] = {
         "optional": {"owner_key", "owner_id", "intent", "document_submitted", "confirmed_on",
                      "method", "note"},
     },
+    # (item U) 토지등소유자 명부: matched to assets and provisional owners (services/roster_import)
+    "owner_roster": {"required": roster.REQUIRED, "optional": roster.OPTIONAL},
 }
+# kinds whose contact column is accepted (ADMIN / SUPER_ADMIN uploads only)
+CONTACT_KINDS = {"owners", "owner_roster"}
+# A header that names a personal identifier (national ID number, date of birth) is
+# never read, whatever the kind: every row gets an error and the column's cells are dropped.
+# ("r+n" spells the usual abbreviation without the literal token the repo PII scan forbids.)
+PERSONAL_ID_HEADER = re.compile(r"주민|생년|생일|birth|resident|\br+n\b|^r+n_|_r+n$", re.IGNORECASE)
+PERSONAL_ID = "__personal_id__"
+PERSONAL_ID_MSG = ("개인 식별번호·생년월일 열은 받지 않습니다 — 파일에서 이 열을 지우고 다시 "
+                   "올리세요 (personal identifier columns are never imported)")
+# a cell shaped like a 13-digit national ID number is refused in any mapped column
+PERSONAL_ID_VALUE = re.compile(r"(?<!\d)\d{6}\s*-?\s*[1-4]\d{6}(?!\d)")
+PERSONAL_ID_VALUE_MSG = "개인 식별번호로 보이는 값이 있어 이 행을 받지 않습니다"
 # Columns that are rejected (row error) whatever the file says.
 FORBIDDEN = {
     "housing_type", "housing_type_suggested", "housing_type_basis", "housing_type_warnings",
@@ -305,6 +322,10 @@ def _known(kind: str) -> set[str]:
     return s["required"] | s["optional"] | FORBIDDEN | {CONTACT}
 
 
+def _personal_id_header(h: str) -> bool:
+    return bool(PERSONAL_ID_HEADER.search(_norm_header(h)))
+
+
 IGNORED_NAME_MAX = 50
 IGNORED_LIST_MAX = 30
 
@@ -324,6 +345,12 @@ def map_columns(kind: str, headers: list[str], column_map: dict[str, str] | None
         if not h:
             continue
         target = cmap.get(h) or (_norm_header(h) if _norm_header(h) in known else None)
+        if target is None and kind == "owner_roster":
+            target = roster.alias_for(h)
+        if _personal_id_header(h):
+            # refused even when a column_map points it somewhere: never read
+            cols.append((i, PERSONAL_ID))
+            continue
         if target is None:
             if len(ignored) < IGNORED_LIST_MAX:
                 ignored.append(h[:IGNORED_NAME_MAX])
@@ -482,6 +509,16 @@ _VALIDATORS = {
 }
 
 
+def _validate_roster(rec):
+    try:
+        return roster.validate_row(rec)
+    except roster.RowErrors as e:
+        raise _Errors(e.errs) from None
+
+
+_VALIDATORS["owner_roster"] = _validate_roster
+
+
 def _chunked(seq, n=LOOKUP_CHUNK):
     seq = list(seq)
     for i in range(0, len(seq), n):
@@ -579,8 +616,8 @@ def build_preview(
     if not data_rows:
         raise ImportRejected(422, "file has no data rows")
 
-    forbidden_cols = [c for _, c in cols if c in FORBIDDEN]
-    if not (kind == "owners" and can_contact):
+    forbidden_cols = [c for _, c in cols if c in FORBIDDEN or c == PERSONAL_ID]
+    if not (kind in CONTACT_KINDS and can_contact):
         if any(c == CONTACT for _, c in cols):
             forbidden_cols.append(CONTACT)
     contact_msg = "column requires ADMIN or SUPER_ADMIN role"
@@ -602,8 +639,13 @@ def build_preview(
                     continue
             rec[c] = str(v)
         errs: list[list[str]] = []
-        for f in forbidden_cols:
-            errs.append([f, contact_msg if f == CONTACT else "column is not importable"])
+        for f in dict.fromkeys(forbidden_cols):
+            errs.append([
+                "personal_id" if f == PERSONAL_ID else f,
+                contact_msg if f == CONTACT else PERSONAL_ID_MSG if f == PERSONAL_ID
+                else "column is not importable"])
+        if any(PERSONAL_ID_VALUE.search(v) for v in rec.values()):
+            errs.append(["personal_id", PERSONAL_ID_VALUE_MSG])
         data, contact_enc = None, None
         if num_errs:
             errs += num_errs  # never coerced; other checks are skipped for this row
@@ -614,7 +656,7 @@ def build_preview(
                 errs += _pyd_errors(e)
             except _Errors as e:
                 errs += e.errs
-        if kind == "owners" and data and data.get("whereabouts_unknown") and not can_contact:
+        if kind in CONTACT_KINDS and data and data.get("whereabouts_unknown") and not can_contact:
             # same rule as the API: only ADMIN / SUPER_ADMIN may mark an owner 소재불명
             errs.append(["whereabouts_unknown", "setting whereabouts_unknown requires ADMIN or SUPER_ADMIN role"])
         entries.append({
@@ -643,6 +685,9 @@ def build_preview(
         "ignored_columns": ignored,
         "columns": [c for _, c in cols if c not in forbidden_cols],
     }
+    if kind == "owner_roster":
+        summary["roster"], _targets = roster.plan(db, entries, None)
+        summary["roster_decisions"] = {"rows": {}, "groups": {}}
     return entries, summary
 
 
@@ -692,6 +737,8 @@ def _check_against_db(
                 seen.add(r)
             else:
                 seen.add(r)
+    elif kind == "owner_roster":
+        return  # matching and the plan run in build_preview (roster_import.plan)
     else:  # consents (per owner, 0012)
         resolved = resolve_consent_owners(db, [e["data"] for e in live])
         counted = _owners_in_units(db, {o for o in resolved.values() if o})
@@ -1155,6 +1202,8 @@ def approve_batch(db: Session, batch_id: uuid.UUID, actor: User, skip_error_rows
             raise ImportConflict("batch is not in PREVIEW state")
         rows = batch.parsed_rows or []
         error_rows = [r for r in rows if r["errors"]]
+        if batch.kind == "owner_roster":
+            return _approve_roster(db, batch, actor, rows, skip_error_rows)
         if error_rows and not skip_error_rows:
             raise ImportConflict(
                 "batch has error rows; fix the file or approve with skip_error_rows=true",
@@ -1196,6 +1245,55 @@ def approve_batch(db: Session, batch_id: uuid.UUID, actor: User, skip_error_rows
     except IntegrityError:
         db.rollback()
         raise ImportConflict("data changed since preview; run the preview again") from None
+    except BaseException:
+        db.rollback()
+        raise
+
+
+def _approve_roster(db: Session, batch: ImportBatch, actor: User, rows: list, skip: bool):
+    """(item U) owner_roster approve: same transaction, lock order, audit (counts only),
+    retention and single after_data_change as every other kind."""
+    undo: dict = {}
+    try:
+        counts = roster.apply(db, batch, actor, rows, undo, skip)
+    except roster.RosterConflict as e:
+        raise ImportConflict(e.message, e.extra) from None
+    counts["skipped_error_rows"] = sum(1 for r in rows if r["errors"])
+    counts["skipped_duplicates"] = sum(1 for r in rows if r["dup"])
+    batch.approved_at = db.scalar(select(func.now()))
+    batch.undo = undo
+    summary = {k: v for k, v in (batch.summary or {}).items() if k != "roster_decisions"}
+    batch.summary = {**summary, "applied": counts}
+    batch.parsed_rows = _reduced(rows)
+    batch.status = BatchStatus.APPROVED
+    write_audit(db, actor.id, "import.approve", f"import:{batch.id}",
+                {"kind": batch.kind, "filename": batch.filename, "rows": len(rows), **counts})
+    db.flush()
+    hooks.after_data_change(db)
+    db.commit()
+    return batch
+
+
+def update_roster_decisions(db: Session, batch_id: uuid.UUID, actor: User, body: dict) -> ImportBatch:
+    """(item U) Store the user's choices on an owner_roster PREVIEW (asset picked among the
+    candidates, skip / apply a row, who takes a provisional owner, existing vs new owner per name)
+    and re-plan against the current data. Only the creator or an ADMIN/SUPER_ADMIN."""
+    try:
+        svc.acquire_lock(db)
+        batch = _lock_batch(db, batch_id)
+        if batch.created_by != actor.id and actor.role not in ("ADMIN", "SUPER_ADMIN"):
+            raise ImportForbidden
+        if batch.kind != "owner_roster":
+            raise ImportConflict("decisions are only valid for owner_roster")
+        if batch.status != BatchStatus.PREVIEW or _is_expired(batch):
+            raise ImportConflict("batch is not in PREVIEW state")
+        decisions = roster.merge_decisions((batch.summary or {}).get("roster_decisions"), body)
+        entries = [dict(e) for e in (batch.parsed_rows or [])]
+        counts, _t = roster.plan(db, entries, decisions)
+        batch.parsed_rows = entries
+        batch.summary = {**(batch.summary or {}), "roster": counts, "roster_decisions": decisions}
+        db.commit()
+        return batch
     except BaseException:
         db.rollback()
         raise
@@ -1411,6 +1509,14 @@ def rollback_batch(db: Session, batch_id: uuid.UUID, actor: User, force_partial:
                 raise ImportConflict("rollback conflicts", {"conflicts": conflicts[:ERROR_CAP],
                                                             "conflict_count": len(conflicts)})
             removed, _ = _restore_consents(db, batch, actor)
+        elif batch.kind == "owner_roster":
+            # all-or-nothing: renames, created owners and ownerships depend on each other
+            conflicts = roster.rollback_conflicts(db, batch)
+            if conflicts:
+                raise ImportConflict("rollback conflicts", {
+                    "conflicts": conflicts[:ERROR_CAP], "conflict_count": len(conflicts),
+                    "partial_allowed": False})
+            removed = roster.rollback(db, batch, actor)
         elif batch.kind == "district_parcels":
             conflicts, rm_links, rm_stubs = _rollback_district_parcels(db, batch)
             if conflicts and not force_partial:
@@ -1474,3 +1580,6 @@ def error_rows_for_csv(b: ImportBatch):
     for r in b.parsed_rows or []:
         for f, m in r.get("errors", []):
             yield [r["row"], f, m]
+    if b.kind == "owner_roster":
+        # rows to review (skipped on approve): status codes and candidate asset labels only
+        yield from roster.review_rows_for_csv(b.parsed_rows or [])

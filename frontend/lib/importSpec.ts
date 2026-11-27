@@ -2,10 +2,12 @@
  * Column guide per import kind. Mirrors SPEC / IDENTIFIER_COLS / validators in
  * backend/app/services/import_service.py (the backend stays authoritative; this is only help text).
  */
-export type ImportKind = "parcels" | "buildings" | "owners" | "ownerships" | "consents";
+export type ImportKind = "parcels" | "buildings" | "owners" | "ownerships" | "consents" | "owner_roster";
 
 export interface ColumnSpec {
   name: string;
+  /** backend column name when the header shown is a Korean alias (owner_roster) */
+  key?: string;
   required: boolean;
   /** how to type the cell */
   type: string;
@@ -101,9 +103,34 @@ export const IMPORT_SPECS: Record<ImportKind, KindSpec> = {
       { name: "note", required: false, type: "텍스트" },
     ],
   },
+  owner_roster: {
+    kind: "owner_roster",
+    label: "소유자 명부",
+    summary:
+      "적법하게 받은 토지등소유자 명부를 올려 자산(호·건물·토지)과 임시 소유자에 맞춥니다. 임시 소유자가 있는 자산은 그 소유자의 이름만 확정하고(동의 기록 유지), 소유자가 없는 자산은 같은 이름끼리 한 소유자로 묶습니다. 기존 소유자와 이름이 같으면 직접 고릅니다. 자세한 규칙: docs/16-owner-roster-import.md",
+    columns: [
+      { name: "소유자명", key: "display_name", required: true, type: "텍스트", note: "개인 식별번호·생년월일 열은 넣지 마세요(열이 있으면 모든 행이 오류)" },
+      { name: "소유자 종류", key: "kind", required: false, type: "개인, 법인 또는 공공", note: "생략하면 개인. 공공이면 '기관 코드' 열이 필요" },
+      { name: "기관 코드", key: "agency_id", required: false, type: TEXT, note: "공공 소유자의 재산관리청" },
+      { name: "지번", key: "jibun", required: false, type: TEXT, note: "'신영동 214-23', '214-23' 또는 PNU 19자리. 본번·부번이 정확히 같아야 일치(214 ≠ 2140)" },
+      { name: "건물", key: "building", required: false, type: TEXT, note: "건축물대장 번호 또는 건물명" },
+      { name: "동", key: "dong", required: false, type: TEXT, note: "집합건물의 동('가', '가동' 모두 가능)" },
+      { name: "호", key: "ho", required: false, type: TEXT, note: "'302', '302호', '2층302호' 모두 같은 호" },
+      { name: "자산 구분", key: "asset_type", required: false, type: "호, 건물 또는 토지", note: "생략하면 호가 있으면 호, 건물이 있으면 건물, 지번만 있으면 토지" },
+      { name: "지분 분자", key: "share_num", required: false, type: "정수", note: "지분 분모와 함께(생략하면 1/1)" },
+      { name: "지분 분모", key: "share_den", required: false, type: "정수" },
+      { name: "소유 정보 검증", key: "verified", required: false, type: BOOL, note: "등기부로 확인했으면 예. 생략하면 아니오(미검증)" },
+      { name: "소재불명", key: "whereabouts_unknown", required: false, type: BOOL, adminOnly: true, note: "예이면 '사유' 열 필수. 관리자만" },
+      { name: "사유", key: "whereabouts_note", required: false, type: "텍스트", note: "소재불명 사유" },
+      { name: "연락처", key: "contact", required: false, type: TEXT, adminOnly: true, note: "관리자만. 암호화해 저장하며 화면·로그에 나오지 않음" },
+      { name: "동의 의사", key: "intent", required: false, type: "동의, 비동의, 보류 또는 미확인", note: "이미 기록된 동의와 다르면 반영하지 않음" },
+      { name: "동의서 제출", key: "document_submitted", required: false, type: BOOL },
+      { name: "소유자 식별(내부 번호)", key: "owner_ref", required: false, type: TEXT, note: "같은 이름의 다른 사람을 구분할 때(선택)" },
+    ],
+  },
 };
 
-export const IMPORT_ORDER: ImportKind[] = ["parcels", "buildings", "owners", "ownerships", "consents"];
+export const IMPORT_ORDER: ImportKind[] = ["parcels", "buildings", "owners", "ownerships", "consents", "owner_roster"];
 
 export function visibleKinds(isAdmin: boolean): ImportKind[] {
   return IMPORT_ORDER.filter((k) => isAdmin || !IMPORT_SPECS[k].adminOnly);
