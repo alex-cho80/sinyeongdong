@@ -110,7 +110,14 @@ WHERE b.id = r.id;
 - 되돌리기: `downgrade 0008`은 `API_ADDRESS_LOT` 이름을 지우고(NULL) 예전 CHECK로 돌린다. 규칙만 되돌리려면 위 `UPDATE`만 실행한다.
 - 검증: `test_0009_allows_api_address_lot_and_downgrade_clears_those_estimates`(스크래치 DB). 운영 DB에는 아직 적용 전.
 
-### 3.7 공유지연명정보 — 상시 경고 (연계 보류)
+### 3.6b 0010 (공유지연명 참고값, 건수만)
+
+- `parcels`에 `parcel_co_owner_count`(정수 ≥ 0), `parcel_ownership_class`(등급 CHECK), `parcel_owner_ref_at`, `parcel_owner_ref_source`(`API_VWORLD_CNRDLN`) 추가 — 모두 NULL 허용, 시각·출처는 함께만, 값은 시각이 있을 때만(CHECK). 기존 행 변경 없음, 재계산 불필요(산정 입력 아님).
+- 실행: 공공데이터 연계 04 토지대장 카드의 "공유지연명(참고)" → "공유지연명 미리 확인 (저장 안 함)" → "참고값 저장". 토지대장 연결이 연결 테스트 성공 상태여야 하며 V-World 키에 공유지연명정보 사용이 켜져 있어야 한다. 구역 동기화와 같은 잠금.
+- 결과는 경고·힌트로만 쓰인다(데이터 검증 "공유자 수 불일치(공유지연명 참고)", "국·공유지인데 개인 소유자", 토지 목록 "소유구분(참고)" 열).
+- 되돌리기: `downgrade 0009`(열 제거) 또는 `UPDATE parcels SET parcel_co_owner_count=NULL, parcel_ownership_class=NULL, parcel_owner_ref_at=NULL, parcel_owner_ref_source=NULL`. 검증 `test_0010_adds_co_owner_reference_columns_with_checks_and_downgrades`. 운영 DB에는 아직 적용 전.
+
+### 3.7 공유지연명정보 — 상시 경고 (연계 보류 → 건수만 사용, 3.6b)
 
 > **Ruling(사전 병합 보고서 (D)):** 사용자는 공유지연명정보 API로 소유자·지분을 받겠다고 결정했고, 그 법적 근거(행정기관·법률 확인)와 개인정보 처리 책임을 스스로 지겠다고 했다. 그러나 공식 명세(V-World apiNum=77 `cnrdlnList`, 컬럼정의서 AL_D005)에는 **소유자 성명·주소·지분이 없다** — 공유인 일련번호와 소유구분(개인/법인/국·공유 등)뿐이다. 이 자료로 소유자를 만들면 이름 없는 자리표시 소유자가 되므로 연계를 구현하지 않았다. 다른 출처(등기부, 구청 자료)를 쓰게 되면 법적 근거 확인이 먼저이며, 소유자 개인정보는 관리자 전용·암호화·감사(건수만) 규칙을 따른다.
 

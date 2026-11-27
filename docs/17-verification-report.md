@@ -364,3 +364,13 @@ Alembic(스크래치 DB): `upgrade head` → `alembic check` "No new upgrade ope
 ### 11.1 후속 수정 — 일시 오류 분류·재시도·차단기 (실측 반영)
 
 실제 건축HUB 키로 개발 DB를 동기화하던 중 503 다음 200 HTML 응답이 나와 두 필지 만에 차단기가 열렸다(호 42개·건축물 5동만 반영). JSON이 아닌 200은 일시 오류로 재시도하고, 재시도는 2초 기준 지터 백오프·`Retry-After`(60초 상한)를 따르며, 차단기는 재시도를 다 쓴 논리적 호출만 센다. 건축HUB 최소 간격 1.0초. 결과에 `parcels_skipped`·`rerun_resumes`. 테스트 `backend/tests/integration/test_sync_resilience.py`(9). 백엔드 전체(저장소 스캔 강제, 프로젝트 `pmf`): `1121 passed, 1 warning in 157.70s`. 프런트 변경 없음.
+
+## 12. 건물명 지번 판정 수정 · 공유지연명 참고값 (D′, 2026-11-28, 마이그레이션 0009·0010)
+
+| 항목 | 결과 |
+|---|---|
+| 필지 기준 건물명 규칙(0009, `API_ADDRESS_LOT`) | 소유자 승인 규칙 구현. 정확한 관리번호 우선, 필지의 유일한 건축물 + 같은 지번 결과의 건물명 1개일 때만, 2개 이상이면 비워 둠(`ambiguous`). 변이 검사: 단일 건축물 조건 제거 → 4건 실패 |
+| 주소 API 지번 판정 버그(실측) | 실제 `jibunAddr`는 지번 뒤에 건물명이 붙어(`… 214-15 부영빌라`) 이름 있는 필지만 빠졌다(실행 결과 미일치 99). `lnbrMnnm`/`lnbrSlno`, 첫 지번 토큰, `bdMgtSn[:19]`(산 구분 일치 시)로 판정. 옛 판정으로 되돌리면 4건 실패. 필지 단위 집계 4종 추가 |
+| 공유지연명 참고값(0010) | 필지별 공유인 수·소유구분 등급만 저장, 소유자 미생성, 산정 입력 아님(동의율 불변 테스트). 경고 `co_owner_count_mismatch`·`public_land_private_owner`, 토지 목록 열, 소유 정보 대화상자 힌트, 동의 표 참고 문구. 성공 봉투는 **실데이터 미검증** |
+
+게이트(자체 프로젝트 `pmf`, 개발 스택·DB 손대지 않음): `scripts/security-checks.sh all` → `GATE_EXIT=0` — 백엔드(저장소 스캔 강제) `1182 passed, 1 warning in 170.09s`, Vitest `Test Files 28 passed (28)`·`Tests 389 passed (389)`, tsc 통과, 빌드 점검 `73 PASS / 0 FAIL`. 마이그레이션 왕복(head 0010, 단계별 downgrade/upgrade) 후 `alembic check` "No new upgrade operations detected." Playwright e2e는 이번 라운드에서 실행하지 않음(백엔드·단위 테스트로 검증).

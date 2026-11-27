@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
-import { AREA_RE, PNU_RE, adminErrorMessage, canWriteAssets, fieldErrors, invalidateAssets, useAssetList, useListParams, type Parcel } from "@/lib/assets";
+import { AREA_RE, PNU_RE, adminErrorMessage, canWriteAssets, coOwnerRefText, fieldErrors, invalidateAssets, isPublicLandClass, useAssetList, useListParams, type Parcel } from "@/lib/assets";
 import { useSession } from "@/lib/session";
 
 function ParcelDialog({ parcel, onClose, onSaved }: { parcel: Parcel | null; onClose: () => void; onSaved: (msg: string) => void }) {
@@ -59,6 +59,12 @@ function ParcelDialog({ parcel, onClose, onSaved }: { parcel: Parcel | null; onC
           <DialogDescription>PNU는 숫자 19자리 필지고유번호입니다. 등록 후에는 바꿀 수 없습니다.</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-3" noValidate>
+          {parcel && coOwnerRefText(parcel) && (
+            <p data-testid="parcel-co-owner-ref" className="rounded-md bg-muted px-3 py-2 text-xs">
+              공유지연명(참고): {coOwnerRefText(parcel)}
+              {isPublicLandClass(parcel.parcel_ownership_class) && " — 국·공유지이면 소유자 종류를 공공으로 지정하세요."} 참고용이며 동의율에 쓰지 않습니다.
+            </p>
+          )}
           <TextField label="PNU (19자리)" value={pnu} onChange={setPnu} error={errors.pnu} disabled={editing} inputMode="numeric" maxLength={19} autoComplete="off" required />
           <TextField label="주소 (지번)" value={address} onChange={setAddress} error={errors.address} maxLength={300} />
           <TextField label="지목" value={jimok} onChange={setJimok} error={errors.jimok} maxLength={50} />
@@ -117,7 +123,7 @@ export function ParcelsView() {
       ) : (
         <>
           <TableFrame label="토지 목록">
-            <table className="w-full min-w-[48rem] text-left text-sm">
+            <table className="w-full min-w-[56rem] text-left text-sm">
               <thead className="bg-muted text-xs">
                 <tr>
                   <SortTh column="pnu" sort={sort} onSort={list.toggleSort} sticky>
@@ -133,6 +139,7 @@ export function ParcelsView() {
                     면적(㎡)
                   </SortTh>
                   <SortTh sort={sort}>출처</SortTh>
+                  <SortTh sort={sort}>소유구분(참고)</SortTh>
                   {canWrite && <SortTh sort={sort}>관리</SortTh>}
                 </tr>
               </thead>
@@ -147,6 +154,9 @@ export function ParcelsView() {
                     <td className="px-3 py-2 tabular-nums">{p.area_m2 ?? "—"}</td>
                     <td className="px-3 py-2">
                       <SourceBadge source={p.source} />
+                    </td>
+                    <td className="px-3 py-2 text-xs" title="공유지연명정보(V-World) 참고값 — 동의율에 쓰지 않음">
+                      {coOwnerRefText(p) ?? "—"}
                     </td>
                     {canWrite && (
                       <td className="px-3 py-2">

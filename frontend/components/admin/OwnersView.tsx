@@ -240,7 +240,7 @@ function OwnerDetail({ ownerId, onClose, onChanged }: { ownerId: string; onClose
                 <SourceBadge source={o.source} />
               </dd>
             </dl>
-            <OwnershipPanel ownerId={o.id} ownerships={o.ownerships ?? []} onChanged={onChanged} />
+            <OwnershipPanel ownerId={o.id} ownerKind={o.kind} ownerships={o.ownerships ?? []} onChanged={onChanged} />
           </>
         ) : null}
       </DialogContent>

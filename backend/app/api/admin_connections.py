@@ -8,7 +8,7 @@ import uuid
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -371,3 +371,30 @@ def fill_building_names_endpoint(
     except LookupError:
         raise _err(404, "district_not_found") from None
     return report.to_dict()
+
+
+@router.post("/fetch-co-owner-ref/{district_id}")
+def fetch_co_owner_ref_endpoint(
+    district_id: uuid.UUID,
+    apply: bool = Query(default=False),
+    actor: User = Depends(OPERATE),
+    db: Session = Depends(get_session),
+) -> dict:
+    """(D') 공유지연명정보 reference (V-World cnrdlnList, LAND_REGISTER connection tested OK): per
+    편입 필지 only the 공유인 count and the 소유구분 class. Dry run unless ``apply=true``. Never
+    creates owners, never a calculation input. Audited with counts only. Same lock as the sync."""
+    from app.services.co_owner_ref import fetch_co_owner_refs
+
+    try:
+        with sync_guard(db, district_sync_lock_id()):
+            rep = fetch_co_owner_refs(db, district_id, actor.id, dry_run=not apply)
+            db.commit()
+    except SyncInProgressError:
+        raise _err(409, "sync_in_progress") from None
+    except LookupError:
+        db.rollback()
+        raise _err(404, "district_not_found") from None
+    except BaseException:
+        db.rollback()
+        raise
+    return rep

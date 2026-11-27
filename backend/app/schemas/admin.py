@@ -44,6 +44,11 @@ class ParcelOut(BaseModel):
     jimok: str | None
     area_m2: Decimal | None
     source: str
+    # (D') 공유지연명 reference — counts/class only (migration 0010)
+    parcel_co_owner_count: int | None = None
+    parcel_ownership_class: str | None = None
+    parcel_owner_ref_at: datetime | None = None
+    parcel_owner_ref_source: str | None = None
     created_at: datetime
     updated_at: datetime
 

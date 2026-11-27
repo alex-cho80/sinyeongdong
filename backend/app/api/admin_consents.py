@@ -93,6 +93,9 @@ def _describe(db: Session, rows: list[VoterUnitRow]) -> dict[str, dict]:
             elif i in units:
                 r_units.append(units[i])
                 r_bld.add(units[i].building_id)
+        # (D') 공유지연명 reference of the unit's own LAND assets (warning hint only)
+        co_counts = sorted({parcels[p].parcel_co_owner_count for p in r_land
+                            if p in parcels and parcels[p].parcel_co_owner_count is not None})
         for b in r_bld:
             r_land |= bparcels.get(b, set())
         ps = [parcels[p] for p in r_land if p in parcels]
@@ -104,6 +107,7 @@ def _describe(db: Session, rows: list[VoterUnitRow]) -> dict[str, dict]:
             "dong": _join(u.dong for u in r_units),
             "ho": _join(u.ho for u in r_units),
             "owner_display_name": _join(names.get(uuid.UUID(o)) for o in r.owner_ids),
+            "parcel_co_owner_counts": co_counts,
         }
     return out
 

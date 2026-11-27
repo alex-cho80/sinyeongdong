@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, CircleDashed } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { apiFetch } from "@/lib/api";
-import { adminErrorMessage, canWriteAssets, useDebounced, useUnitList, type AssetOption } from "@/lib/assets";
+import { adminErrorMessage, canWriteAssets, ownerKindHint, useDebounced, useUnitList, type AssetOption, type Parcel } from "@/lib/assets";
 import { ASSET_TYPE_LABEL, OWNER_PATH, invalidateAfterPeopleChange, shareText, useAssetLabel, type AssetType, type Ownership } from "@/lib/people";
 import { useSession } from "@/lib/session";
 
@@ -29,7 +29,23 @@ export function validateShare(num: string, den: string): { num?: string; den?: s
   return out;
 }
 
-function OwnershipDialog({ ownerId, ownership, onClose, onSaved }: { ownerId: string; ownership: Ownership | null; onClose: () => void; onSaved: (msg: string) => void }) {
+/** (D') hint only: the parcel's 공유지연명 소유구분 is 국·공유지 but this owner is PRIVATE. Never blocks. */
+function PublicLandHint({ parcelId, ownerKind }: { parcelId: string | null; ownerKind?: string }) {
+  const q = useQuery({
+    queryKey: ["admin", "parcel-ref", parcelId],
+    queryFn: () => apiFetch<Parcel>(`/api/admin/assets/parcels/${parcelId}`),
+    enabled: !!parcelId && ownerKind === "PRIVATE",
+    staleTime: 60_000,
+  });
+  const hint = ownerKindHint(q.data?.parcel_ownership_class, ownerKind);
+  return hint ? (
+    <span role="note" data-testid="public-land-hint" className="mt-1 block rounded-md bg-consent-pending-soft px-3 py-2 text-xs text-consent-pending-text">
+      {hint}
+    </span>
+  ) : null;
+}
+
+function OwnershipDialog({ ownerId, ownerKind, ownership, onClose, onSaved }: { ownerId: string; ownerKind?: string; ownership: Ownership | null; onClose: () => void; onSaved: (msg: string) => void }) {
   const qc = useQueryClient();
   const editing = ownership !== null;
   const [type, setType] = useState<AssetType | "">(ownership?.asset_type ?? "");
@@ -87,6 +103,7 @@ function OwnershipDialog({ ownerId, ownership, onClose, onSaved }: { ownerId: st
             <p className="text-sm">
               <span className="font-medium">{ASSET_TYPE_LABEL[ownership.asset_type]}</span> · {label.data ?? "불러오는 중…"}
               <span className="block text-xs text-muted-foreground">자산은 바꿀 수 없습니다. 바꾸려면 삭제 후 다시 추가하세요.</span>
+              {ownership.asset_type === "LAND" && <PublicLandHint parcelId={ownership.asset_id} ownerKind={ownerKind} />}
             </p>
           ) : (
             <>
@@ -118,6 +135,7 @@ function OwnershipDialog({ ownerId, ownership, onClose, onSaved }: { ownerId: st
                 )}
               </div>
               {type === "LAND" && <AssetPicker kind="parcels" label="토지 (PNU 또는 지번 검색)" value={asset} onChange={setAsset} />}
+              {type === "LAND" && <PublicLandHint parcelId={asset?.id ?? null} ownerKind={ownerKind} />}
               {type === "BUILDING" && <AssetPicker kind="buildings" label="건축물 (이름 또는 대장 번호 검색)" value={asset} onChange={setAsset} />}
               {type === "UNIT" && (
                 <>
@@ -248,7 +266,7 @@ function OwnershipRow({ o, canWrite, onEdit, onDelete }: { o: Ownership; canWrit
 }
 
 /** Ownerships of one owner: add / edit / delete (delete asks first). */
-export function OwnershipPanel({ ownerId, ownerships, onChanged }: { ownerId: string; ownerships: Ownership[]; onChanged: (msg: string) => void }) {
+export function OwnershipPanel({ ownerId, ownerKind, ownerships, onChanged }: { ownerId: string; ownerKind?: string; ownerships: Ownership[]; onChanged: (msg: string) => void }) {
   const qc = useQueryClient();
   const { user } = useSession();
   const canWrite = canWriteAssets(user);
@@ -306,6 +324,7 @@ export function OwnershipPanel({ ownerId, ownerships, onChanged }: { ownerId: st
         <OwnershipDialog
           key={editor.ownership?.id ?? "new"}
           ownerId={ownerId}
+          ownerKind={ownerKind}
           ownership={editor.ownership}
           onClose={() => setEditor(null)}
           onSaved={(msg) => {

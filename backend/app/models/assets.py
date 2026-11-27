@@ -89,12 +89,30 @@ class DistrictBoundary(IdTimestampMixin, Base):
     source_doc: Mapped[str | None] = mapped_column(Text)
 
 
+# (D') 공유지연명 소유구분 classes (app.integrations.co_owner maps names/codes onto these)
+OWNERSHIP_CLASSES = ("INDIVIDUAL", "CORPORATION", "STATE", "LOCAL_GOV", "FOREIGN", "CLAN",
+                     "RELIGIOUS", "OTHER_GROUP", "OTHER", "MIXED", "UNKNOWN")
+OWNER_REF_SOURCE = "API_VWORLD_CNRDLN"
+
+
 class Parcel(IdTimestampMixin, SourceMixin, Base):
     __tablename__ = "parcels"
     __table_args__ = (
         source_check(),
         CheckConstraint("geom_source IS NULL OR geom_source IN ('FILE', 'API_VWORLD_CBND')",
                         name="geom_source"),
+        # (D') 공유지연명 reference, counts only (migration 0010)
+        CheckConstraint("parcel_co_owner_count IS NULL OR parcel_co_owner_count >= 0",
+                        name="co_owner_count"),
+        CheckConstraint("parcel_ownership_class IS NULL OR parcel_ownership_class IN ("
+                        + ", ".join(f"'{c}'" for c in OWNERSHIP_CLASSES) + ")",
+                        name="ownership_class"),
+        CheckConstraint("parcel_owner_ref_source IS NULL OR parcel_owner_ref_source IN "
+                        "('API_VWORLD_CNRDLN')", name="owner_ref_source"),
+        CheckConstraint("(parcel_owner_ref_at IS NULL) = (parcel_owner_ref_source IS NULL) AND "
+                        "(parcel_owner_ref_at IS NOT NULL OR "
+                        "(parcel_co_owner_count IS NULL AND parcel_ownership_class IS NULL))",
+                        name="owner_ref_consistent"),
     )
 
     pnu: Mapped[str] = mapped_column(String(19), unique=True, nullable=False)
@@ -108,6 +126,12 @@ class Parcel(IdTimestampMixin, SourceMixin, Base):
     # Set when a SUCCESSFUL building-register lookup found no building on this lot
     # (나대지); cleared when a building is linked. NULL + no building = unmatched.
     no_building_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # (D') 공유지연명정보 reference — COUNTS ONLY, never a calc input, never owner rows:
+    # number of 공유인 and a 소유구분 class (app.integrations.co_owner.OWNERSHIP_CLASSES).
+    parcel_co_owner_count: Mapped[int | None] = mapped_column(Integer)
+    parcel_ownership_class: Mapped[str | None] = mapped_column(Text)
+    parcel_owner_ref_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    parcel_owner_ref_source: Mapped[str | None] = mapped_column(Text)
 
 
 class DistrictParcel(IdTimestampMixin, Base):

@@ -45,6 +45,10 @@ docker compose --profile e2e run --rm --build e2e      # E2E
 
 `backend/tests/integration/test_cadastral.py`(OK FeatureCollection·다른 PNU·중복·NOT_FOUND·ERROR 코드 매핑·비JSON 일시 오류·알 수 없는 형태 진단·401·잘못된 PNU), `tests/integration/test_parcel_shapes.py`(미리 확인 무기록, 저장·출처·멱등, 속성 미저장, 면적 경고, 축 순서·자기교차·닫히지 않은 링, 파일 도형 유지, 연결 테스트 필요, Fatal 중단·차단기), `tests/api/test_fetch_parcel_shapes_api.py`(권한·CSRF·기본 미리 확인·404), `tests/integration/test_migration.py::test_0007_*`(0008 포함), `frontend/tests/parcel-shapes.test.tsx`, `frontend/tests/map.test.tsx` "(E) parcel outlines …".
 
+## 3.4 공유지연명 참고값 (D′, 0010)
+
+`backend/tests/integration/test_co_owner.py`(문서 출력표 모양의 손 fixture: 일련번호 중복 제거·문서화된 요청 변수, 전체 페이지 읽기, 다른 PNU 무시·MIXED, 자료 없음 3종, 소유구분 이름→등급 16종, 오류 코드 매핑·키 제거, 비JSON·503 일시 오류·알 수 없는 형태 진단, 401·잘못된 PNU), `tests/integration/test_co_owner_ref.py`(미리 확인 무기록·감사, 저장·멱등·소유자 미생성·감사에 PNU·일련번호 없음, **추가 필드 미저장**, UNKNOWN 원 코드 보고, 연결 테스트 필요, 재시도·Fatal 중단·차단기), `tests/api/test_co_owner_ref_api.py`(권한·CSRF·기본 미리 확인·404·토지 API 필드), `tests/api/test_co_owner_checks.py`(불일치 경고·동의율 불변·입력 전체 인원 불일치·자료 없음 무경고·국공유지 개인 소유자), `tests/integration/test_migration.py::test_0010_*`, `frontend/tests/co-owner-ref.test.tsx`(실행 화면, 힌트·경고 로직, 검증 목록 열, 토지 목록 열·대화상자, 소유 정보 대화상자 힌트), `frontend/tests/consent-table.test.tsx` "(D′) …".
+
 ## 4. 검증하지 않은 것
 
 실제 공공 API 키·응답, HTTPS/TLS 프록시 뒤 배포, 실제 GPU, 운영 DB로의 백업 복구, 다중 워커, 실제 사용자 규모 부하, 자동 접근성 검사(axe), 실제 Safari/모바일 기기.

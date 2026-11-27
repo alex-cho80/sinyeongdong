@@ -221,3 +221,36 @@ def test_0009_allows_api_address_lot_and_downgrade_clears_those_estimates(mig_db
         assert got == {"L1": (None, None), "L2": ("정확빌라", "API_ADDRESS")}
     finally:
         eng.dispose()
+
+
+# ---- 0010: parcel co-owner reference (공유지연명, counts only) --------------------------------
+def test_0010_adds_co_owner_reference_columns_with_checks_and_downgrades(mig_db):
+    from sqlalchemy.exc import IntegrityError
+
+    cfg = _cfg(mig_db)
+    command.upgrade(cfg, "0010")
+    eng = create_engine(mig_db)
+    try:
+        cols = {c["name"] for c in inspect(eng).get_columns("parcels")}
+        assert {"parcel_co_owner_count", "parcel_ownership_class", "parcel_owner_ref_at",
+                "parcel_owner_ref_source"} <= cols
+        ins = ("INSERT INTO parcels (id, pnu, parcel_co_owner_count, parcel_ownership_class, "
+               "parcel_owner_ref_at, parcel_owner_ref_source) VALUES (gen_random_uuid(), :p, :n, :c, {at}, :s)")
+        with eng.begin() as c:
+            c.execute(text(ins.format(at="now()")), {"p": "1" * 19, "n": 3, "c": "INDIVIDUAL", "s": "API_VWORLD_CNRDLN"})
+            c.execute(text(ins.format(at="now()")), {"p": "2" * 19, "n": None, "c": None, "s": "API_VWORLD_CNRDLN"})
+            c.execute(text(ins.format(at="NULL")), {"p": "3" * 19, "n": None, "c": None, "s": None})
+        for p, n, cl, at, src in (("4" * 19, -1, "INDIVIDUAL", "now()", "API_VWORLD_CNRDLN"),
+                                  ("5" * 19, 2, "GUESS", "now()", "API_VWORLD_CNRDLN"),
+                                  ("6" * 19, 2, "INDIVIDUAL", "now()", "SOMEWHERE"),
+                                  ("7" * 19, 2, "INDIVIDUAL", "NULL", None),
+                                  ("8" * 19, None, None, "now()", None)):
+            with pytest.raises(IntegrityError), eng.begin() as c:
+                c.execute(text(ins.format(at=at)), {"p": p, "n": n, "c": cl, "s": src})
+        command.downgrade(cfg, "0009")
+        cols = {c["name"] for c in inspect(eng).get_columns("parcels")}
+        assert not {c for c in cols if c.startswith("parcel_")}
+        with eng.connect() as c:
+            assert c.execute(text("SELECT count(*) FROM parcels")).scalar() == 3
+    finally:
+        eng.dispose()

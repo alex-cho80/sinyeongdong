@@ -23,6 +23,41 @@ export interface Parcel {
   jimok: string | null;
   area_m2: string | number | null;
   source: string;
+  /** (D') 공유지연명정보 reference — counts/class only; a hint, never a calculation input */
+  parcel_co_owner_count?: number | null;
+  parcel_ownership_class?: string | null;
+  parcel_owner_ref_at?: string | null;
+  parcel_owner_ref_source?: string | null;
+}
+
+/** 소유구분 classes (backend app.models.assets.OWNERSHIP_CLASSES) */
+export const OWNERSHIP_CLASS_LABEL: Record<string, string> = {
+  INDIVIDUAL: "개인",
+  CORPORATION: "법인",
+  STATE: "국유지",
+  LOCAL_GOV: "공유지(시·도·군유지)",
+  FOREIGN: "외국인·외국기관",
+  CLAN: "종중",
+  RELIGIOUS: "종교단체",
+  OTHER_GROUP: "기타단체",
+  OTHER: "기타",
+  MIXED: "여러 구분",
+  UNKNOWN: "알 수 없음",
+};
+
+export const isPublicLandClass = (c: string | null | undefined) => c === "STATE" || c === "LOCAL_GOV";
+
+/** "개인 · 공유인 3명" / "확인함 · 자료 없음" / null (never fetched) */
+export function coOwnerRefText(p: Pick<Parcel, "parcel_co_owner_count" | "parcel_ownership_class" | "parcel_owner_ref_at">): string | null {
+  if (!p.parcel_owner_ref_at) return null;
+  if (p.parcel_co_owner_count == null) return "확인함 · 자료 없음";
+  const cls = p.parcel_ownership_class ? (OWNERSHIP_CLASS_LABEL[p.parcel_ownership_class] ?? p.parcel_ownership_class) : "구분 없음";
+  return `${cls} · 공유인 ${p.parcel_co_owner_count}명`;
+}
+
+/** Hint only (never blocks, never changes the owner): 국·공유지 class but a PRIVATE owner. */
+export function ownerKindHint(cls: string | null | undefined, kind: string | null | undefined): string | null {
+  return isPublicLandClass(cls) && kind === "PRIVATE" ? "국·공유지 — 소유자 종류를 공공(PUBLIC)으로 지정하세요 (공유지연명정보 참고)" : null;
 }
 
 export interface Building {

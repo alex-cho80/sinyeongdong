@@ -22,6 +22,7 @@ import {
   METHOD_MAX,
   NOTE_MAX,
   jointMismatchText,
+  coOwnerMismatch,
   jointStale,
   jointText,
   parseJointCounts,
@@ -378,6 +379,11 @@ export function ConsentTable({ caps, editor }: { caps: Capabilities; editor: Edi
               {jointStale(r) && (
                 <p data-testid={`joint-stale-${r.voter_id}`} className="text-xs text-consent-pending-text">
                   전체 인원이 소유자 수({expected}명)와 달라 산정 미반영
+                </p>
+              )}
+              {coOwnerMismatch(r) && (
+                <p data-testid={`co-owner-ref-${r.voter_id}`} className="text-xs text-consent-pending-text">
+                  참고: 공유지연명 공유인 {(r.parcel_co_owner_counts ?? []).join("·")}명 — 소유자 수와 다름(동의율 영향 없음)
                 </p>
               )}
             </div>

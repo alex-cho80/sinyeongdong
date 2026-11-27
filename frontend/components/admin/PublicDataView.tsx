@@ -8,6 +8,7 @@ import { DistrictForm } from "@/components/admin/DistrictForm";
 import { DistrictSyncReport } from "@/components/admin/DistrictSyncReport";
 import { ImportWizard } from "@/components/admin/ImportWizard";
 import { ParcelListStatus } from "@/components/admin/ParcelListStatus";
+import { CoOwnerRefFetch } from "@/components/admin/CoOwnerRefFetch";
 import { ParcelShapeFetch } from "@/components/admin/ParcelShapeFetch";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -278,7 +279,9 @@ export function PublicDataView() {
             connection={pickConnection(list, t.kind)}
             dash={dashOf(t.kind)}
             role={role}
-          />
+          >
+            {t.kind === "LAND_REGISTER" && district ? <CoOwnerRefFetch districtId={district.id} /> : null}
+          </ConnectionCard>
         ))
       )}
 

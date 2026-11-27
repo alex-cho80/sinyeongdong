@@ -744,6 +744,19 @@ describe("co-owner consent counts (I2: exact, never a decimal)", () => {
     await renderView();
     expect(await screen.findByTestId("joint-stale-v-j")).toHaveTextContent("소유자 수(3명)와 달라 산정 미반영");
   });
+
+  it("(D') a parcel 공유지연명 공유인 count that differs is a reference warning only", async () => {
+    setup({ rows: () => [J({ parcel_co_owner_counts: [4] })] });
+    await renderView();
+    expect(await screen.findByTestId("co-owner-ref-v-j")).toHaveTextContent("공유지연명 공유인 4명 — 소유자 수와 다름(동의율 영향 없음)");
+  });
+
+  it("(D') a matching parcel count shows no warning", async () => {
+    setup({ rows: () => [J({ parcel_co_owner_counts: [3] })] });
+    await renderView();
+    await waitFor(() => expect(screen.getAllByRole("row").length).toBeGreaterThan(1));
+    expect(screen.queryByTestId("co-owner-ref-v-j")).toBeNull();
+  });
 });
 
 describe("incomplete co-owner consent in the summary (pre-merge fix 3)", () => {

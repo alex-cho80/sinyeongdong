@@ -515,6 +515,50 @@ def _r_incomplete_joint(db, rows) -> list[dict]:
     return out
 
 
+# ---- (D') 공유지연명 reference (counts only): warnings, never blockers, never a rate input ---------
+PUBLIC_OWNERSHIP_CLASSES = ("STATE", "LOCAL_GOV")  # 국유지 / 시·도·군유지(공유지)
+
+
+def _q_co_owner_mismatch(db):
+    """Active, non-excluded co-owned voter units holding a parcel (LAND asset) whose 공유지연명
+    공유인 count differs from the unit's owner count or its entered joint_total_count."""
+    n = func.jsonb_array_length(VoterUnitRow.owner_ids)
+    c = Parcel.parcel_co_owner_count
+    t = ConsentRecord.joint_total_count
+    land_key = func.concat("LAND:", cast(Parcel.id, String))
+    return (
+        select(VoterUnitRow.voter_id, Parcel.id, Parcel.pnu, Parcel.address, n.label("owner_count"),
+               t, c)
+        .join(Parcel, VoterUnitRow.asset_ids.has_key(land_key))
+        .outerjoin(ConsentRecord, ConsentRecord.voter_id == VoterUnitRow.voter_id)
+        .where(VoterUnitRow.active.is_(True), VoterUnitRow.excluded.is_(False), c.is_not(None),
+               (n > 1) | (c > 1), (n != c) | (t.is_not(None) & (t != c)), scope_sql(db).parcel())
+        .order_by(VoterUnitRow.voter_id, Parcel.pnu)
+    )
+
+
+def _r_co_owner_mismatch(_db, rows) -> list[dict]:
+    return [{"voter_id": vid, "parcel_id": str(pid), "pnu": pnu, "address": addr,
+             "owner_count": int(n), "joint_total_count": t, "co_owner_count": c}
+            for vid, pid, pnu, addr, n, t, c in rows]
+
+
+def _q_public_private(db):
+    private_land_owner = (
+        select(Ownership.id).join(Owner, Owner.id == Ownership.owner_id)
+        .where(Ownership.asset_type == AssetType.LAND, Ownership.asset_id == Parcel.id,
+               Owner.kind == "PRIVATE").exists())
+    return (select(*_PARCEL_COLS, Parcel.parcel_ownership_class)
+            .where(Parcel.parcel_ownership_class.in_(PUBLIC_OWNERSHIP_CLASSES), private_land_owner,
+                   scope_sql(db).parcel())
+            .order_by(Parcel.pnu, Parcel.id))
+
+
+def _r_public_private(db, rows) -> list[dict]:
+    return [{**r, "ownership_class": cls}
+            for r, cls in zip(_parcel_rows(db, [x[:4] for x in rows]), [x[4] for x in rows])]
+
+
 CHECKS: dict[str, Check] = {c.key: c for c in (
     Check("official_list_missing", "편입 필지 목록 없음", "blocker",
           "정비구역 편입 필지 목록(공식 목록)이 없습니다. 목록이 없으면 저장된 모든 자료로 "
@@ -546,6 +590,14 @@ CHECKS: dict[str, Check] = {c.key: c for c in (
           "기준 비율에 못 미쳐 두 동의율 어디에도 들어가지 않는 공유 동의 대상입니다. 공개 화면에는 "
           "'공유자 동의 확인 중'으로 따로 표시됩니다. 동의 관리 화면에서 공유자 동의 수를 입력·확인하세요.",
           _q_incomplete_joint, _r_incomplete_joint),
+    Check("co_owner_count_mismatch", "공유자 수 불일치(공유지연명 참고)", "warning",
+          "토지 공유지연명정보(V-World, 참고용)의 공유인 수가 동의 대상의 소유자 수 또는 입력된 "
+          "공유자 전체 인원과 다릅니다. 참고 경고일 뿐 동의율에는 영향이 없습니다. 등기부로 소유자를 확인하세요.",
+          _q_co_owner_mismatch, _r_co_owner_mismatch),
+    Check("public_land_private_owner", "국·공유지인데 개인 소유자", "warning",
+          "공유지연명정보(참고)의 소유구분이 국유지·공유지인데 토지 소유자가 '개인'으로 지정되어 "
+          "있습니다. 소유자 종류를 '공공'으로 지정해야 하는지 확인하세요(자동으로 바꾸지 않음).",
+          _q_public_private, _r_public_private),
     Check("unclassified_buildings", "주택 유형 미분류", "warning",
           "주택 유형이 확정되지 않은 건축물입니다.",
           lambda db: _buildings(Building.housing_type == HousingType.UNCLASSIFIED,

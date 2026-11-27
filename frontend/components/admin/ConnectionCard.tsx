@@ -39,10 +39,12 @@ interface Props {
   role: Role | undefined;
   /** this kind's row of GET /api/admin/dashboard (the single source of truth for the status) */
   dash?: DashConnection;
+  /** extra section at the bottom of the card (e.g. 공유지연명(참고) on the LAND_REGISTER card) */
+  children?: ReactNode;
 }
 
 /** One tile of the 공공데이터 연계 checklist (or a MOCK connection card). */
-export function ConnectionCard({ kind, number, title, scopeNote, template, connection, role, dash }: Props) {
+export function ConnectionCard({ kind, number, title, scopeNote, template, connection, role, dash, children }: Props) {
   const qc = useQueryClient();
   const headingId = useId();
   const user = role ? { email: "", role } : null;
@@ -287,6 +289,7 @@ export function ConnectionCard({ kind, number, title, scopeNote, template, conne
           <ConnectionLogs connectionId={connection.id} />
         </div>
       )}
+      {children && <div className="mt-4">{children}</div>}
     </section>
   );
 }

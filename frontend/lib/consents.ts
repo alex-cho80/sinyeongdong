@@ -52,6 +52,8 @@ export interface ConsentRow {
   joint_total_count: number | null;
   /** owners in the unit = the expected joint_total_count (persons; persons-vs-shares is open, D4) */
   owner_count: number;
+  /** (D') 공유지연명 공유인 counts of the unit's own LAND assets (reference only) */
+  parcel_co_owner_counts?: number[];
   updated_by: string | null;
   updated_at: string | null;
   version: number;
@@ -552,6 +554,13 @@ export function parseJointCounts(
 }
 
 /** A stored total that is not the unit's owner count never counts (wrong entry or owners changed). */
+/** (D') reference warning: the parcel's 공유인 count differs from the owner count or the entered total */
+export const coOwnerMismatch = (r: Pick<ConsentRow, "parcel_co_owner_counts" | "owner_count" | "joint_total_count">) => {
+  const counts = r.parcel_co_owner_counts ?? [];
+  const coOwned = r.owner_count > 1 || counts.some((c) => c > 1);
+  return coOwned && counts.some((c) => c !== r.owner_count || (r.joint_total_count !== null && c !== r.joint_total_count));
+};
+
 export const jointStale = (r: Pick<ConsentRow, "joint_total_count" | "owner_count">) =>
   r.joint_total_count !== null && typeof r.owner_count === "number" && r.joint_total_count !== r.owner_count;
 

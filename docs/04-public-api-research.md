@@ -94,7 +94,7 @@
 - **미검증**: 정상(데이터 있는) 응답의 JSON 감싸기 구조는 레퍼런스에 없다. 오류 응답에서 최상위 키가 `ladfrlVOList`임은 실측했다. 어댑터는 최상위 `ladfrlVOList` 아래에서 **문서화된 필드 `pnu`를 가진 객체**를 레코드로 인식하고, 문서화된 `totalCount`를 읽는다(새 필드명을 지어내지 않음). 실제 키로 확인 필요.
 - 공유지분 API(15123969): 공식 설명 "하나의 필지의 소유자가 여러명일 경우 취득 주체에 따른 소유자 및 지분" → 소유자 정보 제공, **사용하지 않음**.
 
-## 3a. 공유지연명정보 — V-World `cnrdlnList` (조사만, 구현 보류)
+## 3a. 공유지연명정보 — V-World `cnrdlnList` (공유인 수·소유구분 참고용, 2026-11-28 구현)
 
 - 공식 명칭: 국토교통부_공유지연명정보(속성정보) (data.go.kr 15123969, 제공형태 LINK, 국가공간정보센터). 설명: "토지(임야)대장에 등록된 하나의 필지의 소유자가 여러명일 경우 … 취득 주체에 따른 소유자 및 지분 등 공간정보".
 - 실제 API: V-World 국가중점데이터 API 레퍼런스 **apiNum=77 "공유지연명목록조회"** — https://www.vworld.kr/dtna/dtna_apiSvcFc_s001.do?apiNum=77 (2026-11-27 열람). 요청주소 `https://api.vworld.kr/ned/data/cnrdlnList`. 트래픽 표기 999,999,999/일.
@@ -103,6 +103,7 @@
 - **소유자 성명·주소·지분 필드가 없다.** 공유인마다 일련번호와 소유구분만 온다. 따라서 이 API로는 소유자(이름)·지분을 채울 수 없고, 소유자를 만들려면 이름 없는 자리표시 소유자를 만들어야 한다 — 이는 "소유자를 자동으로 만들지 않는다" 원칙(세대별 동의 입력)과 충돌한다. **구현 보류**(사전 병합 보고서 (D)). 쓸 수 있는 것: 필지별 공유인 수와 소유구분(개인/법인/국·공유 등) — 공유자 수(D4) 검증 참고용.
 - 오류: 토지임야(§3)와 같은 10개 코드(URL_TYPE … UNKNOWN_ERROR). 성공·"자료 없음" 봉투는 실제 키 없이 **미검증**(§3의 `response` 봉투 totalCount 0 패턴과 같을 것으로 추정).
 - 개인정보: 소유구분과 공유인 수는 개인 식별 정보가 아니지만, 공유인일련번호를 필지와 묶으면 소유 관계 정보가 된다 — 쓰게 되면 관리자 전용, 감사는 건수만.
+- **구현(사용자 승인 (D′), 건수만, 2026-11-28)**: `integrations/co_owner.py` — 토지대장(V-World) 연결의 키·도메인을 그대로 쓰고 그 호스트의 `/ned/data/cnrdlnList`를 부른다(연결 테스트 성공 필요). 필지마다 **모든 페이지**(`numOfRows=1000`, 최대 50쪽)를 읽고 `pnu`·`cnrsPsnSn`·`posesnSeCode/Nm`·`totalCount`만 읽어 **공유인 수**(서로 다른 일련번호 수; 일련번호가 없으면 행 수)와 **소유구분 등급**만 만든다. 등급은 이름으로 매핑(개인 INDIVIDUAL, 법인 CORPORATION, 국유지 STATE, 시·도유지·군유지·공유지 LOCAL_GOV, 외국인 FOREIGN, 종중 CLAN, 종교단체 RELIGIOUS, 기타단체 OTHER_GROUP, 일본인·창씨명등 OTHER), 이름이 없을 때만 위 코드표, 그 밖은 UNKNOWN(원래 코드는 실행 결과 `unknown_codes`에만), 한 필지에 구분이 여럿이면 MIXED. 다른 필드(법정동·지번·대장구분·기준일)는 읽지 않는다. 오류·안전장치는 §3과 같다(키/한도 Fatal, SYSTEM_ERROR·5xx·비JSON 200 일시 오류 재시도, 논리 호출 차단기, 최소 간격, DNS 고정). **미검증(실제 키 없음)**: 성공 봉투 — `ladfrlVOList`에 맞춰 `cnrdlnVOList` 또는 최상위 `…VOList` 키 아래 `pnu`를 가진 객체를 레코드로 본다. `response` 봉투 totalCount 0(§3 실측 모양)과 레코드 없는 totalCount 0은 "자료 없음". 그 밖은 최상위 키 이름을 담은 진단 오류. 저장: `parcels.parcel_co_owner_count / parcel_ownership_class / parcel_owner_ref_at / parcel_owner_ref_source=API_VWORLD_CNRDLN`(마이그레이션 0010; 자료 없음이면 확인 시각만, 값은 NULL). 별도 관리자 실행(`POST /api/admin/connections/fetch-co-owner-ref/{district_id}`, 기본 미리 확인)만 — 정기 동기화에 넣지 않음, 소유자를 만들지 않음, 산정 입력이 아님(경고·힌트만: `docs/09` §6).
 
 ## 3b. 연속지적도 — V-World 2D 데이터 API (`req/data`, `LP_PA_CBND_BUBUN`)
 

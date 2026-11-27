@@ -55,7 +55,7 @@ export interface Column {
   label: string;
 }
 
-type Shape = "parcel" | "building" | "unit" | "owner" | "ownership" | "same_name" | "batch" | "joint" | "district";
+type Shape = "parcel" | "building" | "unit" | "owner" | "ownership" | "same_name" | "batch" | "joint" | "district" | "co_owner" | "public_land";
 
 /** Why an AGREE multi-owner unit is in neither rate (backend engine.rates.joint_status). */
 export const JOINT_REASON_LABEL: Record<string, string> = {
@@ -81,6 +81,8 @@ const SHAPE: Record<string, Shape> = {
   import_batches_preview_pending: "batch",
   agree_incomplete_joint: "joint",
   official_list_unconfirmed: "district",
+  co_owner_count_mismatch: "co_owner",
+  public_land_private_owner: "public_land",
 };
 
 const COLUMNS: Record<Shape, Column[]> = {
@@ -127,6 +129,18 @@ const COLUMNS: Record<Shape, Column[]> = {
     { key: "owner_count", label: "현재 소유자 수" },
     { key: "reason", label: "사유" },
   ],
+  co_owner: [
+    { key: "pnu", label: "PNU" },
+    { key: "address", label: "주소" },
+    { key: "owner_count", label: "현재 소유자 수" },
+    { key: "joint_total_count", label: "입력된 전체 인원" },
+    { key: "co_owner_count", label: "공유지연명 공유인 수(참고)" },
+  ],
+  public_land: [
+    { key: "pnu", label: "PNU" },
+    { key: "address", label: "주소" },
+    { key: "ownership_class", label: "소유구분(참고)" },
+  ],
   batch: [
     { key: "kind", label: "종류" },
     { key: "filename", label: "파일" },
@@ -155,7 +169,10 @@ export function linkFor(check: string): { href: string; label: string } {
     case "batch":
       return { href: "/admin/imports", label: "가져오기" };
     case "joint":
+    case "co_owner":
       return { href: "/admin/consents", label: "동의 대상자 관리" };
+    case "public_land":
+      return { href: "/admin/owners", label: "소유자 관리" };
     case "district":
       return { href: "/admin/public-data", label: "공공데이터 연계(정비구역)" };
     default:
