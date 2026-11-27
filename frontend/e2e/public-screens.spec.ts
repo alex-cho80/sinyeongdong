@@ -64,3 +64,22 @@ test("official-capable (synthetic summary)", async ({ page }) => {
   );
   await shoot(page, "official");
 });
+
+test("suppressed (the user's real case: 동의 45, 비동의/보류 5 미만, 미확인 0)", async ({ page }) => {
+  await page.route("**/api/public/summary", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        as_of: "2026-11-28", updated_at: "2026-11-28T02:10:00Z", parcels: 151, buildings: 113,
+        households: 125, households_unknown_buildings: 0, households_zero_buildings: 83, dwellings: 124, dwellings_unknown_buildings: 0,
+        exclusive_units: 148, exclusive_units_buildings: 19, voter_units: null,
+        counts: { agree: 45, agree_incomplete_joint: 0, disagree: { suppressed: true, lt: 5 }, pending: { suppressed: true, lt: 5 }, unknown: 0 },
+        intent_rate: null, official_rate: null, official_status: "PROVISIONAL", target_ratio: null, additional_needed: null,
+        trend: [], by_housing_type: [{ type: "단독주택", count: 83 }, { type: "다세대주택", count: 19 }, { type: "기타", count: { suppressed: true, lt: 5 } }],
+        data_source: "REAL", basis_note: "합성 예시 데이터입니다(스크린숏용).", provisional_reasons: ["편입 필지 목록 미확인 (잠정)"],
+      }),
+    }),
+  );
+  await shoot(page, "suppressed");
+});

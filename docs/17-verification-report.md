@@ -406,3 +406,7 @@ Alembic(스크래치 DB): `upgrade head` → `alembic check` "No new upgrade ope
 (I) 세대수·가구수는 "건축물대장 기준"으로 이름을 바꾸고 0으로 적힌 건축물 수와 안내를 붙였으며, 가져온 전유부(호) 수와 대상 건축물 수를 따로 보여 준다(실제 세대수로 표시하지 않음). 게이트 `GATE_EXIT=0`(백엔드 `1219 passed`, Vitest `411 passed`, 빌드 `73/0`), e2e `46 passed, 4 skipped`.
 
 (J) `/admin` 개편(`docs/design-system/pages/admin-dashboard.md`): 두 동의율 + 잠정 사유(수정 화면 링크), 해야 할 일(실제 상태에서 파생), 관리자 원자료 구성 막대(산정 불가면 비율 숨김), 자료 확보 현황, (I) 세대 지표, 연결 상태 + 최근 작업(건수만, 파일 이름·오류 문구 없음), 빈·로딩·오류 상태. 게이트(`pmf`): `GATE_EXIT=0` — 백엔드 `1221 passed, 1 warning in 197.33s`, Vitest `Tests 417 passed (417)`, 빌드 점검 `73 PASS / 0 FAIL`; 전체 e2e `48 passed, 4 skipped`(`E2E_EXIT=0`).
+
+### 12.6 동/호 표기 · 지번 검색 · 공개 화면 가독성 ((K))
+
+동/호 접미사 중복 수정과 복구 CLI(`fix-unit-labels`), 지번 검색(PNU 본번·부번 정확 일치), 건축물별 머리글(대장 기준 세대수·가구수·전유부 수, 주용도·층수·연면적, 단독주택 안내), 공개 화면의 비율 없음 3상태('아직 자료 없음' / '일부 집계 비공개' / '산정 불가(검증 전)')와 목표 행 조건. 마지막 게이트(`pmf`): `security-checks.sh all` → `GATE_EXIT=0` — 백엔드 `1261 passed, 1 warning in 189.56s`, Vitest `Tests 433 passed (433)`, 빌드 점검 `73 PASS / 0 FAIL`; 전체 e2e `49 passed, 5 skipped`(`E2E_EXIT=0`, 건너뜀 = 기존 1 + 스크린숏 전용 4).

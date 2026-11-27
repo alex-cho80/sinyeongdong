@@ -98,7 +98,11 @@ export const REASON_FIX: Record<string, { text: string; href: string | null; fix
   OFFICIAL_LIST_UNCONFIRMED: { text: "편입 필지 목록이 구청 확인 전입니다", href: "/admin/public-data", fix: "구청 확인 표시" },
   MOCK_DATA_PRESENT: { text: "시험(MOCK) 데이터가 섞여 있습니다", href: "/admin/validation", fix: "시험 데이터 확인" },
   UNVERIFIED_ASSETS: { text: "검증되지 않은 소유 정보가 있습니다", href: "/admin/validation", fix: "소유권 미확인 목록" },
-  PROVISIONAL_POLICY_UNAPPROVED: { text: "산정 정책이 승인되지 않았습니다", href: "/admin/settings", fix: "정책 승인" },
+  PROVISIONAL_POLICY_UNAPPROVED: {
+    text: "산정 정책이 승인되지 않았습니다 (목표 비율은 시스템 설정 → 동의 정책에서 입력)",
+    href: "/admin/settings",
+    fix: "정책 승인",
+  },
   AREA_RULE_NOT_IMPLEMENTED: { text: "면적 요건 판정이 아직 구현되지 않았습니다", href: "/admin/settings", fix: "정책 확인" },
   SNAPSHOT_OUTDATED: { text: "이전 버전에서 계산된 결과입니다 — 재계산하면 최신 기준으로 바뀝니다", href: null, fix: null },
 };

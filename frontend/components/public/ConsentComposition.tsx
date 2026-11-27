@@ -53,7 +53,16 @@ function items(counts: PublicSummary["counts"]): Item[] {
  * number and there is at least one target — a suppressed cell makes the shares unknowable, never 0)
  * and the legend with each count. 미확인 is not 비동의, 보류 is not 미확인: four separate cells.
  */
-export function ConsentComposition({ counts, shares = true }: { counts: PublicSummary["counts"]; shares?: boolean }) {
+export function ConsentComposition({
+  counts,
+  shares = true,
+  wide = false,
+}: {
+  counts: PublicSummary["counts"];
+  shares?: boolean;
+  /** full-width placement: one row on large screens */
+  wide?: boolean;
+}) {
   const list = items(counts);
   // shares=false (the rate itself is undetermined): counts only, no bar and no percentages
   const numeric = shares && list.every((i) => !isSuppressed(i.value));
@@ -79,7 +88,7 @@ export function ConsentComposition({ counts, shares = true }: { counts: PublicSu
             ))}
         </div>
       )}
-      <ul aria-label="동의 현황" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      <ul aria-label="동의 현황" className={`grid grid-cols-2 gap-2 sm:grid-cols-3 ${wide ? (list.length > 4 ? "lg:grid-cols-5" : "lg:grid-cols-4") : ""}`}>
         {list.map(({ key, label, value, Icon, note }) => {
           const s = share(value);
           return (

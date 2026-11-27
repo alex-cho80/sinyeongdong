@@ -65,11 +65,12 @@ test("mobile 375px has no horizontal scroll", async ({ page }) => {
 
 // The two state tests are explicit about the DB state they need and SKIP (visibly, with a reason)
 // when the database is in the other state; run once empty and once after seed_public_mock.py.
-test("shows 산정 불가 and the 없음 banner on an empty database", async ({ page }) => {
+test("shows 아직 자료 없음 and the 없음 banner on an empty database", async ({ page }) => {
   const data = await openWithSummary(page);
   test.skip(data.data_source !== "NONE", `needs an empty e2e database (data_source is ${data.data_source}); run before seed_public_mock.py`);
   await expect(page.getByRole("status", { name: "데이터 안내" })).toContainText("집계 대상 데이터가 아직 없습니다");
-  await expect(page.getByText("산정 불가").first()).toBeVisible();
+  await expect(page.getByText("아직 자료 없음").first()).toBeVisible(); // (K) the empty state, never 0%
+  await expect(page.getByTestId("target-row")).toHaveCount(0); // no approved target on an empty DB
   await expect(page.getByRole("progressbar")).toHaveCount(0);
   await expect(page.getByText(/(^|\s)0(\.0)?%/)).toHaveCount(0);
 });
@@ -96,7 +97,7 @@ test("numbers shown come from the API response", async ({ page }) => {
   await expect(units).toContainText(data.exclusive_units == null ? "—" : fmt(data.exclusive_units));
   const intentCard = page.locator("section", { has: page.getByRole("heading", { name: "의사 확인 기준 동의율", exact: true }) });
   if (data.intent_rate === null) {
-    await expect(intentCard).toContainText("산정 불가");
+    await expect(intentCard).toContainText(/아직 자료 없음|일부 집계 비공개|산정 불가/);
   } else {
     await expect(intentCard).toContainText(`${(Math.round(data.intent_rate * 1000) / 10).toFixed(1)}%`);
   }

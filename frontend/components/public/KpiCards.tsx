@@ -95,7 +95,7 @@ export function KpiCards({ data }: { data: PublicSummary }) {
             <p className="mt-0.5 text-xs text-pub-muted">{formatNumber(unknown!)}건 미확인</p>
           )}
           {note && (
-            <p className="mt-1.5 flex gap-1 text-xs leading-snug text-pub-muted">
+            <p className="mt-1.5 flex gap-1 text-sm leading-snug text-pub-muted">
               <Info aria-hidden="true" className="mt-px h-3.5 w-3.5 shrink-0" />
               <span>{note}</span>
             </p>

@@ -24,6 +24,20 @@ States: loading skeletons in the final layout; **empty DB** → "아직 집계�
 hero (the legend keeps its real zeros, no bar, no %); **provisional** → 잠정 chip + reasons box;
 **official** → 공식 chip + target marker.
 
+## (K) Readability pass — three states for a missing rate (2026-11-28)
+
+A missing rate is never "0%" and never just "산정 불가":
+- **아직 자료 없음** — no consent target yet (empty DB) + the empty-state panel.
+- **일부 집계 비공개** — a cell below 5 is hidden, so the rate is withheld ("5 미만 구간이 있어 비율을 표시하지
+  않습니다."); the visible count stays prominent ("동의 확인 45건"); hidden cells stay "5 미만".
+- **산정 불가(검증 전)** — official not computable yet (unverified / list not confirmed).
+
+The 목표 동의 비율 row and the 동의 기준 marker appear only when an approved policy has a target. The two rate
+cards sit side by side (balanced height); the composition is its own full-width "동의 현황" card (one legend
+row on large screens). Body text 16px (`text-base`, `max-w-prose` in the guide), numerals larger, shorter
+definitions on the cards; the explanations live in "현황 읽는 법". Admin: only the 정책 승인 reason says
+"목표 비율은 시스템 설정 → 동의 정책에서 입력".
+
 ## Checks
 
 - Text contrast >= 4.5:1 (ink 19.3, muted 7.2, accent 5.7 on #F8FAFC); segments >= 3:1 non-text.
@@ -37,4 +51,5 @@ hero (the legend keeps its real zeros, no bar, no %); **provisional** → 잠정
 |---|---|---|---|
 | Empty DB (seeder clear) | ![](../screens/public-empty-375.png) | ![](../screens/public-empty-768.png) | ![](../screens/public-empty-1280.png) |
 | Provisional, synthetic MOCK seed (`e2e/seed_public_mock.py`) | ![](../screens/public-provisional-375.png) | ![](../screens/public-provisional-768.png) | ![](../screens/public-provisional-1280.png) |
+| Suppressed — the user's case (동의 45, 비동의/보류 5 미만, 미확인 0), synthetic | ![](../screens/public-suppressed-375.png) | ![](../screens/public-suppressed-768.png) | ![](../screens/public-suppressed-1280.png) |
 | Official-capable, synthetic summary (page.route) | ![](../screens/public-official-375.png) | ![](../screens/public-official-768.png) | ![](../screens/public-official-1280.png) |

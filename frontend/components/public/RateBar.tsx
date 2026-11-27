@@ -24,9 +24,30 @@ interface Props {
   variant?: "hero" | "card";
   children?: ReactNode;
   className?: string;
+  /** (K) headline when there is no figure (default "산정 불가"): e.g. "아직 자료 없음", "일부 집계 비공개" */
+  nullHeadline?: string;
+  /** (K) a visible count shown under a missing rate (e.g. "동의 확인 45건") — never a hidden cell */
+  highlight?: ReactNode;
+  /** (K) public page: body text >= 16px */
+  large?: boolean;
 }
 
-export function RateBar({ label, basis, rate: rawRate, status, reason, footer, target, variant = "card", children, className }: Props) {
+export function RateBar({
+  label,
+  basis,
+  rate: rawRate,
+  status,
+  reason,
+  footer,
+  target,
+  variant = "card",
+  children,
+  className,
+  nullHeadline = "산정 불가",
+  highlight,
+  large = false,
+}: Props) {
+  const body = large ? "text-base" : "text-sm";
   // an UNAVAILABLE status means "cannot be computed": a stray number must never be shown
   const rate = status === "UNAVAILABLE" ? null : rawRate;
   const id = `rate-${label.replace(/[^0-9A-Za-z가-힣]+/g, "-")}`;
@@ -49,12 +70,13 @@ export function RateBar({ label, basis, rate: rawRate, status, reason, footer, t
         </h2>
         {chip && <span className={cn("rounded-full border px-3 py-0.5 text-sm font-semibold", chip.cls)}>{chip.text}</span>}
       </div>
-      <p className="mt-1 text-sm leading-relaxed text-pub-muted">{basis}</p>
+      <p className={cn("mt-1 leading-relaxed text-pub-muted", body)}>{basis}</p>
 
       {rate === null || pct === null ? (
         <div className="mt-4">
-          <p className={cn("font-bold text-pub-muted", hero ? "text-4xl" : "text-3xl")}>산정 불가</p>
-          {reason && <p className="mt-1.5 text-sm leading-relaxed text-pub-muted">{reason}</p>}
+          <p className={cn("font-bold text-pub-muted", hero ? "text-4xl" : "text-3xl")}>{nullHeadline}</p>
+          {reason && <p className={cn("mt-1.5 leading-relaxed text-pub-muted", body)}>{reason}</p>}
+          {highlight && <div className="mt-3">{highlight}</div>}
         </div>
       ) : (
         <div className="mt-4">
@@ -88,11 +110,11 @@ export function RateBar({ label, basis, rate: rawRate, status, reason, footer, t
               </div>
             )}
           </div>
-          {reason && <p className="mt-2 text-sm leading-relaxed text-pub-muted">{reason}</p>}
+          {reason && <p className={cn("mt-2 leading-relaxed text-pub-muted", body)}>{reason}</p>}
         </div>
       )}
       {children && <div className="mt-5">{children}</div>}
-      {footer && <div className="mt-4 border-t border-pub-border pt-3 text-sm text-pub-muted">{footer}</div>}
+      {footer && <div className={cn("mt-4 border-t border-pub-border pt-3 text-pub-muted", body)}>{footer}</div>}
     </section>
   );
 }

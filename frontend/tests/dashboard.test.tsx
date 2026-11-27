@@ -210,6 +210,7 @@ describe("(J) admin dashboard redesign", () => {
     expect(list).toHaveTextContent("구청 확인 전");
     expect(list).toHaveTextContent("검증되지 않은 소유 정보가 있습니다");
     expect(list).toHaveTextContent("산정 정책이 승인되지 않았습니다");
+    expect(list).toHaveTextContent("목표 비율은 시스템 설정 → 동의 정책에서 입력"); // (K) where the target comes from
     expect(list).toHaveTextContent("임시 소유자 2명");
     expect(within(list).getByRole("link", { name: /정책 승인/ })).toHaveAttribute("href", "/admin/settings");
     expect(within(list).getByRole("link", { name: /소유자 관리/ })).toHaveAttribute("href", "/admin/owners");
