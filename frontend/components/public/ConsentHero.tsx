@@ -6,8 +6,6 @@ import {
   formatTargetPercent,
   targetAriaText,
   isSuppressed,
-  assignedRateLine,
-  lowerBoundCaption,
   populationBasis,
   POPULATION_TITLE,
   type OfficialStatus,
@@ -206,14 +204,6 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
         {basis}
         {officialRate !== null && intentRate !== null && <span className="font-normal"> · 의사 확인 기준 {formatPercent(intentRate)}</span>}
       </p>
-      {lowerBound !== null && typeof unassigned === "number" && (
-        <div className="mt-1 space-y-0.5 text-base text-pub-muted">
-          <p data-testid={`lower-bound-caption-${pop}`}>{lowerBoundCaption(unassigned)}</p>
-          {intentRate !== null && data.voter_units !== null && (
-            <p data-testid={`assigned-rate-${pop}`}>{assignedRateLine(data.voter_units, intentRate, formatPercent)}</p>
-          )}
-        </div>
-      )}
       {figure === null && typeof unassigned === "number" && unassigned > 0 && (
         <p data-testid={`unassigned-only-${pop}`} className="mt-1 text-base text-pub-muted">
           소유자 미지정 {formatNumber(unassigned)}곳 · 소유자가 확인된 곳이 아직 없습니다
