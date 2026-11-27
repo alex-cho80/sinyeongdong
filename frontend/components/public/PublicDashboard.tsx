@@ -142,7 +142,7 @@ function Details({ data }: { data: PublicSummary }) {
       <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-xl border border-pub-border bg-pub-surface px-5 py-3 text-pub-ink transition-colors duration-200 hover:bg-pub-bg motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
         <span className="min-w-0">
           <span className="block text-base font-bold sm:text-lg">자세한 현황 보기</span>
-          <span className="block text-sm text-pub-muted">건물·토지 동의 현황 · 대상 규모 · 추이 · 건축물 유형</span>
+          <span className="block text-sm text-pub-muted">건물·토지 동의 현황 · 대상 규모 · 추이</span>
         </span>
         <ChevronDown
           aria-hidden="true"

@@ -201,7 +201,7 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
       </div>
       {figure === null && typeof unassigned === "number" && unassigned > 0 && (
         <p data-testid={`unassigned-only-${pop}`} className="mt-2 text-base text-pub-muted">
-          소유자 미지정 {formatNumber(unassigned)}곳 · 소유자가 확인된 곳이 아직 없습니다
+          소유자 미지정 {formatNumber(unassigned)}곳{state !== "withheld" && " · 소유자가 확인된 곳이 아직 없습니다"}
         </p>
       )}
       {unassignedHidden && figure !== null && (

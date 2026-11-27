@@ -568,6 +568,19 @@ describe("(H) public redesign", () => {
     expect(l).not.toHaveTextContent(/(^|\s)0(\.0)?%/);
   });
 
+  it("(S) rate withheld by the small-cell rule: the unassigned count shows, but it never claims that no owner is known", async () => {
+    mockSummary({
+      ...base, voter_units: null, status: "PROVISIONAL", intent_rate: null, rate_all: null, unassigned_assets: 108,
+      counts: { agree: 116, agree_incomplete_joint: 0, disagree: 16, pending: { suppressed: true, lt: 5 }, unknown: { suppressed: true, lt: 5 } },
+    });
+    renderPage();
+    const b = await screen.findByTestId("hero-BUILDING");
+    expect(within(b).getByTestId("hero-headline")).toHaveTextContent("일부 집계 비공개");
+    const note = within(b).getByTestId("unassigned-only-BUILDING");
+    expect(note).toHaveTextContent("소유자 미지정 108곳");
+    expect(note).not.toHaveTextContent("소유자가 확인된 곳이 아직 없습니다");
+  });
+
   it("header: 주거환경개선지구 해제 동의현황 and the link-only note (no reading guide any more)", async () => {
     mockSummary(base);
     renderPage();
