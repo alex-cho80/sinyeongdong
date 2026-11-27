@@ -77,6 +77,10 @@ docker compose --profile e2e run --rm --build e2e      # E2E
 
 `frontend/tests/public.test.tsx` "(K) …"(사용자 사례 '일부 집계 비공개'·보이는 동의 45건·숨긴 칸 유지·0% 없음, 목표 행·표시선은 목표가 있을 때만, `rateStates` 4가지) + 기존 단언 4건을 세 상태 문구로 갱신(의도 유지), `frontend/tests/dashboard.test.tsx`(관리자 정책 안내 문구), `e2e/public.spec.ts`(빈 DB '아직 자료 없음'·목표 행 없음), `e2e/public-screens.spec.ts`(suppressed 상태 추가, 4상태 × 375/768/1280).
 
+## 3.3i 목표 동의율 설정/수정 (N)
+
+`backend/tests/api/test_policy_target_edit.py`(수정 = 새 버전·이전 버전 불변, 변경 사유 감사 기록·목록 표시·공백/501자 거부·500자 보존, `expected_latest_version` 불일치 409·아무것도 안 만듦, 없는 `based_on_version` 422, 면적 요건 승인 불가 유지, 초안 역할(ADMIN 가능)·승인 SUPER_ADMIN만·CSRF, 사유 없는 기존 계약 불변), 기존 `test_policy_approve.py`·`test_admin_consents.py` 그대로 통과. `frontend/tests/target-rate.test.tsx`(퍼센트 표시 '= 75%'/'≈ 66.67%', 정수 퍼센트만 분수 변환·33.3 거부, 이상/초과 예시, 빈 상태·미리 채움 없음, 필수 항목 검증, 면적 요건 경고·승인 버튼 비활성, 저장 후 승인 두 번째 확인·요청 본문, 이전 버전 값 표시·차이 강조·변경 안내, 409, 대기 중 초안 승인, 대시보드 요약·역할별 링크). `e2e/settings.spec.ts` "목표 동의율 (N) …"(대화상자로 수정·승인 → 버전 2, `/api/public/summary`의 `target_ratio` 0.75, 대시보드 요약, 375px 넘침 없음). 화면: `docs/design-system/screens/settings-target-*.png`.
+
 ## 3.4 공유지연명 참고값 (D′, 0010)
 
 `backend/tests/integration/test_co_owner.py`(문서 출력표 모양의 손 fixture: 일련번호 중복 제거·문서화된 요청 변수, 전체 페이지 읽기, 다른 PNU 무시·MIXED, 자료 없음 3종, 소유구분 이름→등급 16종, 오류 코드 매핑·키 제거, 비JSON·503 일시 오류·알 수 없는 형태 진단, 401·잘못된 PNU), `tests/integration/test_co_owner_ref.py`(미리 확인 무기록·감사, 저장·멱등·소유자 미생성·감사에 PNU·일련번호 없음, **추가 필드 미저장**, UNKNOWN 원 코드 보고, 연결 테스트 필요, 재시도·Fatal 중단·차단기), `tests/api/test_co_owner_ref_api.py`(권한·CSRF·기본 미리 확인·404·토지 API 필드), `tests/api/test_co_owner_checks.py`(불일치 경고·동의율 불변·입력 전체 인원 불일치·자료 없음 무경고·국공유지 개인 소유자), `tests/integration/test_migration.py::test_0010_*`, `frontend/tests/co-owner-ref.test.tsx`(실행 화면, 힌트·경고 로직, 검증 목록 열, 토지 목록 열·대화상자, 소유 정보 대화상자 힌트), `frontend/tests/consent-table.test.tsx` "(D′) …".
