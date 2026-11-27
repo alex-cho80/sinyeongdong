@@ -61,7 +61,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend pyt
 
 `python -m app.cli recalc`(또는 개발 스택 `make recalc`): 동의 대상 단위를 다시 만들고 동의율을 재산정합니다(감사 로그 기록). 산정 엔진이 바뀐 버전을 배포한 뒤 한 번 실행하세요. 더 이상 만들어지지 않는 단위는 지우지 않고 비활성으로 남겨 재검토 목록에 표시합니다.
 
-> **주의:** 이번 버전은 동의 대상 식별번호(`voter_id`) 생성 방식과 산정 범위가 바뀌었습니다. 이전 버전에서 동의를 입력한 DB에서 `recalc`를 실행하면 기존 단위가 모두 비활성이 되고 새 단위가 `미확인`으로 시작합니다 — **기존 동의 기록은 자동으로 옮겨지지 않습니다.** 또한 `recalc` 전까지는 이전 버전이 만든 OFFICIAL 스냅샷이 그대로 공개됩니다. 실행 전 `docs/15` §8을 읽으세요.
+> **주의:** 이번 버전은 동의 대상 식별번호(`voter_id`) 생성 방식과 산정 범위가 바뀌었습니다. 이전 버전에서 동의를 입력한 DB에서 `recalc`를 실행하면 기존 단위가 모두 비활성이 되고 새 단위가 `미확인`으로 시작합니다 — **기존 동의 기록은 자동으로 옮겨지지 않습니다.** 이전 버전이 만든 스냅샷(`blockers` 키 없음)은 `recalc` 전까지 **잠정**으로 표시됩니다(공식 동의율 없음). 실행 전 `docs/15` §8을 읽으세요.
 
 ### 백업·복구
 
@@ -75,7 +75,7 @@ TARGET_DB=consent_restore_check scripts/restore.sh backups/<파일>.dump   # 다
 
 ## 환경변수
 
-전체 목록과 기본값은 `.env.example`과 `docs/15` §11. 필수: `POSTGRES_USER/PASSWORD/DB`, `DATABASE_URL`, `APP_SECRET_KEY`, `CONNECTION_ENC_KEY`. 주요 선택: `APP_ENV`, `PUBLIC_MIN_CELL`, `PUBLIC_CACHE_SECONDS`, `PUBLIC_RATE_LIMIT`, `PUBLIC_RATE_WINDOW_S`, `FORWARDED_ALLOW_IPS`, `SESSION_TTL_MINUTES`, `PENDING_SESSION_TTL_MINUTES`, `IMPORT_PREVIEW_TTL_DAYS`, `FEATURE_MAP`, `APP_SUBNET`, `FRONTEND_IP`, `FRONTEND_E2E_IP`, `FRONTEND_PORT`, `NEXT_PROXY_TIMEOUT_MS`, `NEXT_PUBLIC_SITE_TITLE`, `BACKUP_DIR`. `APP_ENV=test`는 비밀값 검사를 건너뛰므로 테스트 외에는 쓰지 마세요. `CONNECTION_ENC_KEY`·`APP_SECRET_KEY` 교체 영향은 `docs/15` §6.
+전체 목록과 기본값은 `.env.example`과 `docs/15` §11. 필수: `POSTGRES_USER/PASSWORD/DB`, `DATABASE_URL`, `APP_SECRET_KEY`, `CONNECTION_ENC_KEY`. 주요 선택: `APP_ENV`, `PUBLIC_MIN_CELL`, `PUBLIC_CACHE_SECONDS`, `PUBLIC_RATE_LIMIT`, `PUBLIC_RATE_WINDOW_S`, `FORWARDED_ALLOW_IPS`, `SESSION_TTL_MINUTES`, `PENDING_SESSION_TTL_MINUTES`, `IMPORT_PREVIEW_TTL_DAYS`, `FEATURE_MAP`, `APP_SUBNET`, `FRONTEND_IP`, `FRONTEND_E2E_IP`, `FRONTEND_PORT`, `NEXT_PROXY_TIMEOUT_MS`, `NEXT_PUBLIC_SITE_TITLE`, `BACKUP_DIR`. `APP_ENV=test`는 비밀값 검사를 건너뛰므로 테스트 외에는 쓰지 마세요. `CONNECTION_ENC_KEY`·`APP_SECRET_KEY` 교체 영향은 `docs/15` §6. `CONNECTION_ENC_KEY`를 바꿀 때는 `python -m app.cli reencrypt-secrets`(기본 dry run, `--apply`로 적용; 키는 `REENCRYPT_OLD_KEY`/`REENCRYPT_NEW_KEY` 환경변수)로 연락처·API 키를 재암호화합니다(`docs/15` §6.1).
 
 ## 프런트엔드 테스트 상세
 

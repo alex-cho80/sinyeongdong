@@ -34,7 +34,12 @@
 ## 3. 동의율 (`engine/rates.py::compute_rates`)
 
 - **분모** = 제외되지 않은 활성 단위 수. 0도 허용(비율은 `null`).
-- **공유 단위 기준**: 구성원이 2명 이상인 단위는 `joint_agree_count / joint_total_count ≥ 정책 공유자 비율`(기본 3/4, 정확한 분수 비교)일 때만 동의로 센다. 기록이 없으면 세지 않는다(`JOINT_BELOW_THRESHOLD`). 이 조건은 **의사 확인 기준 동의 수에도 적용**된다 — 공유 단위를 "동의"로 바꿔도 공유자 수를 입력하기 전에는 두 동의율 모두에 들어가지 않는다(공개 `counts.agree`에는 들어감). 인원 기준인지 지분 기준인지는 확인 필요(D4).
+- **공유 단위 기준**(`engine/rates.py::joint_status`): 구성원이 2명 이상인 단위는 아래를 모두 만족할 때만 동의로 센다. 이 조건은 **의사 확인 기준 동의 수에도 적용**된다.
+  - 공유자 동의 수가 입력돼 있다 — 없으면 `JOINT_COUNTS_MISSING`.
+  - `joint_total_count`가 **단위의 현재 소유자 수(인원)와 같다** — 다르면 `JOINT_COUNT_STALE`(입력 오류이거나, 재구성으로 구성원이 바뀐 뒤 남은 옛 값). 입력 시에는 API가 422 `joint_total_count_mismatch`(+`expected_total`)로 거부하고(R6), 이미 저장된 값이 나중에 어긋나면 조용히 세지 않고 "공유자 동의 확인 중"으로 분류해 검증 목록에 올린다.
+  - `joint_agree_count / joint_total_count ≥ 정책 공유자 비율`(기본 3/4, 정확한 분수 비교) — 못 미치면 `JOINT_BELOW_THRESHOLD`.
+  - 인원 기준인지 지분 기준인지는 확인 필요(**D4**, 미결) — 현재는 인원(소유자 수) 기준이다.
+- **공유자 동의 확인 중**(`agree_incomplete_joint`): 위 조건을 못 채운 "동의" 공유 단위 수(사유별 `incomplete_joint_by_reason`). 두 동의율 어디에도 들어가지 않으며, 아래 §3.1처럼 따로 센다.
 - **의사 확인 기준 동의 수** = AGREE + 공유 기준 충족.
 - **공식 동의 수** = 위 + `document_verified=true`.
 - **잠정(provisional)** 조건 — 하나라도 해당하면 공식 동의율은 `null`:
@@ -44,11 +49,19 @@
 - **목표 판정·추가 필요 수**(승인 정책이고 잠정이 아닐 때만): 이상(GTE) `ceil(목표×분모)`, 초과(GT) `floor(목표×분모)+1`에서 공식 동의 수를 뺀 값(0 이상). 잠정이면 `target_reached`·`additional_needed`는 `null`("달성"으로 보이지 않게).
 - 목표 비율과 이상/초과 여부는 코드에 없다. Super Admin이 정책에 입력·승인한 값만 쓴다(기본값 없음). 승인 정책이 없을 때 엔진은 목표 없는 `PROVISIONAL_POLICY`(공유자 3/4)를 쓴다.
 
-공개 상태: 스냅샷 없음 또는 분모 0 → `UNAVAILABLE`, 잠정 → `PROVISIONAL`, 그 외 `OFFICIAL`(`api/public.py`).
+공개 상태: 스냅샷 없음 또는 분모 0 → `UNAVAILABLE`, 잠정 → `PROVISIONAL`, 그 외 `OFFICIAL`(`api/public.py`). 차단 사유 키(`blockers`)가 없는 **이전 버전 스냅샷은 잠정으로 읽는다**(공식 동의율 `null`, 사유 `SNAPSHOT_OUTDATED`, R3 — `consent_service.effective_result`).
+
+### 3.1 집계 칸과 동의율의 일치 (사전 병합 수정 3)
+
+> **Ruling:** 공개 `counts.agree`는 의사 확인 기준 동의율의 분자(`intent_agree`)와 같다. "동의"로 입력됐지만 공유자 동의가 성립하지 않은 공유 단위는 `counts.agree`에 넣지 않고 별도 칸 `counts.agree_incomplete_joint`("공유자 동의 확인 중 n건")로 보인다. 상태를 합치지 않는다 — 미회신 ≠ 비동의, 보류 ≠ 미확인이고, 이 칸은 비동의·미확인으로 옮기지 않으며 0%로 대신하지도 않는다. 검증되지 않은 것은 공식 동의율에 절대 들어가지 않는다. 다섯 칸(동의, 공유자 동의 확인 중, 비동의, 보류, 미확인)의 합은 언제나 분모다.
+
+- 공개: 이 칸도 다른 칸과 같은 소규모 칸 숨김(`PUBLIC_MIN_CELL`, 보완 숨김 포함)을 따른다. 0이면 카드를 표시하지 않는다.
+- 관리자: `counts_by_intent`는 입력된 의사 그대로(AGREE에 이 단위 포함)이고, 동의 요약·대시보드 스냅샷·산정 내보내기에 `agree_incomplete_joint`를 따로 보인다. 데이터 검증 화면 `agree_incomplete_joint` 목록이 단위별 사유(미입력/인원 불일치/기준 미달)를 보여 준다.
+- 이 키가 없는 이전 스냅샷은 `AGREE − intent_agree`로 계산한다(정확히 같은 값).
 
 ## 4. 산정 근거(explain)
 
-`GET /api/admin/consents/{voter_id}/explain`: `EXCLUDED_WHEREABOUTS_UNKNOWN`, `JOINT_BELOW_THRESHOLD`, `INTENT_ONLY` + `DOCUMENT_NOT_VERIFIED`, `INCLUDED`와 단위 사유(`CO_OWNERSHIP_MERGED` 등).
+`GET /api/admin/consents/{voter_id}/explain`: `EXCLUDED_WHEREABOUTS_UNKNOWN`, `JOINT_COUNTS_MISSING` / `JOINT_COUNT_STALE` / `JOINT_BELOW_THRESHOLD`, `INTENT_ONLY` + `DOCUMENT_NOT_VERIFIED`, `INCLUDED`와 단위 사유(`CO_OWNERSHIP_MERGED` 등).
 
 ## 5. 소유권 미확인 (잠정 규칙 v0, `services/data_checks.py`)
 
@@ -75,7 +88,7 @@
 | 2 | PUBLIC/PRIVATE 분리 | 같은 자산을 공유해도 별도 단위 | 행정기관 확인. |
 | 3 | 시행령 제33조 적용 여부 | 이 구역 사업 유형에 그대로 적용 | 행정기관 확인(설계서 §11-3). |
 | 4 | 과보수 | 전유부 있는 건축물은 전유부 소유권 필요 | 건물 전체 소유 인정 방식 확인. |
-| 5 | 공유자 동의 기준 | 인원 수 비교, `joint_total_count`가 실제 구성원 수와 일치하는지 검사하지 않음(R6) | 인원/지분 기준 확인(D4). |
+| 5 | 공유자 동의 기준 | 인원 수 비교. `joint_total_count`는 단위의 소유자 수와 같아야 한다(R6 수정: 입력 422, 어긋난 저장값은 `JOINT_COUNT_STALE`로 미반영) | 인원/지분 기준 확인(D4, 미결). |
 | 6 | **지상권자 대표 1인** | **모델링 안 됨**(지상권 데이터 구조 없음) | Phase 2/3 또는 확인 후 설계(D2). |
 | 7 | **필지 분할·합병 이력** | 모델링 안 됨. 분할·합병은 필지 수정/추가로만 반영, 이력 없음 | Phase 3(D2). |
 | 8 | 면적 기준 동의율 | 미구현, 승인 거부 | Phase 2. |

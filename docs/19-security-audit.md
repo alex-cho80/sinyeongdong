@@ -150,7 +150,7 @@ Semgrep 은 `docker run --rm -v "$PWD:/src:ro" -w /src semgrep/semgrep semgrep s
 | 6 | 정보 | **`APP_ENV=test`는 비밀값 검사를 건너뜀** | `config.py`의 `_require_secrets`는 `app_env != "test"`일 때만 필수·placeholder·길이 검사를 한다. `/docs`도 `test`에서 열린다. 운영에서 `test`를 쓰면 placeholder 키로 기동된다 → 운영 override는 `production`을 고정하며, 문서(`docs/15` §11)에 금지로 기재. 코드 가드는 없다. |
 | 7 | 저 | **슈퍼관리자 잠금 전에 요청자 역할을 읽음** | `PATCH /api/super/users/{id}`는 의존성(`require_role(SUPER_ADMIN)`)에서 요청자 역할을 확인한 **뒤에** 활성 SUPER_ADMIN 행을 `ORDER BY id`로 잠근다(I10 교착 수정). 그래서 방금 강등된 요청자의 동시 요청이 역할 검사를 통과할 수 있는 짧은 창이 있다. "활성 슈퍼관리자 0명"은 잠금 안의 검사가 막는다. |
 | 8 | 저 | **TOTP 재사용 경쟁 조건** | `mfa_verify`는 `last_totp_step`을 읽고 쓸 때 사용자 행을 잠그지 않는다(`SELECT … FOR UPDATE` 없음, R9). 같은 코드로 두 요청이 거의 동시에 오면 둘 다 통과할 수 있다. 공격자가 비밀번호와 실시간 코드를 모두 가져야 하는 상황에 한정. |
-| 9 | 정보 | 키 교체 도구 없음 | `CONNECTION_ENC_KEY` 단일 Fernet(MultiFernet 없음), 연락처 재암호화 도구 없음, `APP_SECRET_KEY` 교체 시 전원 MFA 재등록. `docs/15` §6. |
+| 9 | 정보 | 키 교체 | `CONNECTION_ENC_KEY`: 단일 Fernet(MultiFernet 없음). **사전 병합 수정으로** 재암호화 CLI `python -m app.cli reencrypt-secrets`(dry run 기본, `--apply`는 한 트랜잭션, 감사는 건수만)가 생겼고, 키가 맞지 않는 연락처는 500 대신 `contact_unreadable`로 표시된다(`docs/15` §6.1, `docs/17` §9). 승인 대기 중인 가져오기 미리보기의 암호화 연락처는 재암호화 대상이 아니다. `APP_SECRET_KEY` 교체 시 전원 MFA 재등록(도구 없음). |
 | 10 | 정보 | 백업 파일 | 개인정보 포함, `restore.sh`는 단일 트랜잭션 아님. `docs/15` §7. |
 | 11 | 정보 | `/api/health/db` | DB 장애 시 예외 응답(500) 그대로, `postgis` 값은 쿼리 성공 시 항상 true(Task 1 기록). 익명 공개. |
 | 12 | 정보 | 공개 집계 시간 추론(D1) | 캐시 60초 + 분 단위 `updated_at`이지만, 페이지를 지켜보면 단일 변경을 1분 안팎으로 알 수 있다. 일 단위 공개 모드 없음. |

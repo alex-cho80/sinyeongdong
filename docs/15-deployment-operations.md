@@ -109,13 +109,31 @@ WHERE b.id = r.id;
 - **계정 잠금 피해 복구**: 계정별 잠금(10회/15분, IP 무관)은 이메일만 아는 사람이 계속 실패시켜 정상 사용자를 막을 수 있다(victim lockout, 의도한 트레이드오프 — `docs/19` 후속 과제). 15분을 기다리거나, 급하면 **백엔드를 재시작**한다: `docker compose -f docker-compose.yml -f docker-compose.prod.yml restart backend`. 감사로그에서 실패 출처를 확인한다. 이 복구 절차는 코드에서 도출했으며 운영에서 실행해 보지는 않았다.
 - 구역 동기화는 요청 안에서 최대 1800초 동기로 돈다. 그동안 그 워커를 점유한다.
 
-## 6. 키 교체 (⚠ 교체 도구 없음, 절차 미검증)
+## 6. 키 교체 (`CONNECTION_ENC_KEY`는 재암호화 CLI 있음, `APP_SECRET_KEY`는 도구 없음)
 
 | 키 | 쓰는 곳 | 교체하면 |
 |---|---|---|
-| `CONNECTION_ENC_KEY` | 공공 API 인증키(`api_connections.key_encrypted`), **소유자 연락처**(`owners.contact_encrypted`), 가져오기 미리보기의 암호화 연락처 | 단일 Fernet 키다(MultiFernet 없음). 기존 암호문을 읽을 수 없게 된다. API 키는 `stored_key_unreadable`로 표시되므로 화면에서 "키 교체"로 다시 입력하면 된다. **연락처는 복구 수단이 없다** — 코드상 소유자 조회의 복호화 실패를 처리하지 않으므로 ADMIN의 소유자 목록 조회가 오류가 날 수 있다(코드 열람, 미실행). 교체가 꼭 필요하면 이전 키로 복호화 → 새 키로 재암호화하는 일회성 스크립트가 먼저 있어야 한다(미제공). |
+| `CONNECTION_ENC_KEY` | 공공 API 인증키(`api_connections.key_encrypted`), **소유자 연락처**(`owners.contact_encrypted`), 가져오기 미리보기의 암호화 연락처 | 단일 Fernet 키다(MultiFernet 없음). 재암호화 없이 바꾸면 기존 암호문을 읽을 수 없다. 그래도 화면이 500으로 끝나지 않는다: API 키는 목록에서 `****`, 시험·동기화는 `stored_key_unreadable`(화면에서 "키 교체"로 다시 입력), **소유자 연락처는 `contact: null` + `contact_unreadable: true`로 내려가 화면에 "연락처를 복호화할 수 없음 — 암호키 확인"으로 표시**되고 암호문은 응답에 넣지 않으며, 조회는 감사 `owner.contact_unreadable`(건수만)로 남는다(테스트 `test_owner_contact_unreadable_after_key_change_never_500s`, `test_connection_key_under_old_enc_key_never_500s`). **교체 절차는 아래 재암호화 CLI를 쓴다.** |
 | `APP_SECRET_KEY` | MFA 비밀값 암호화 키(HKDF `mfa-secret`), CSRF HMAC 키(HKDF `csrf-token`) | 모든 사용자의 **MFA 등록이 무효**(비밀값 복호화 불가)가 되고 기존 세션의 CSRF 토큰도 맞지 않는다. 슈퍼관리자도 로그인할 수 없으므로, 교체와 함께 DB에서 MFA를 초기화해야 한다 — 화면의 "MFA 재설정"과 같은 동작: `UPDATE users SET mfa_secret_encrypted = NULL, mfa_enrolled = false; DELETE FROM sessions;` 그러면 각 사용자가 다음 로그인 때 다시 등록한다(신뢰 기반 등록이므로 비밀번호도 함께 재설정 권장). 운영(`APP_ENV`≠dev/test)에서는 32자 이상이어야 기동한다. |
 | DB 비밀번호 | `POSTGRES_PASSWORD`, `DATABASE_URL` | 일반 PostgreSQL 절차. 기존 볼륨은 `POSTGRES_PASSWORD` 변경만으로 바뀌지 않는다(`ALTER USER` 필요). |
+
+### 6.1 `CONNECTION_ENC_KEY` 교체 — `reencrypt-secrets`
+
+```bash
+# 0) 백업(§7). 1) .env의 CONNECTION_ENC_KEY를 새 키로 바꾸고 backend 재기동.
+# 2) 미리보기(dry run, 기본값): 바꿀 건수만 출력, 아무것도 쓰지 않음
+docker compose exec -e REENCRYPT_OLD_KEY='<이전 키>' -e REENCRYPT_NEW_KEY='<새 키>' backend \
+  python -m app.cli reencrypt-secrets
+# 3) 적용(한 트랜잭션, 감사 secrets.reencrypt — 건수만 기록)
+docker compose exec -e REENCRYPT_OLD_KEY='<이전 키>' -e REENCRYPT_NEW_KEY='<새 키>' backend \
+  python -m app.cli reencrypt-secrets --apply
+```
+
+- 대상: `owners.contact_encrypted`, `api_connections.key_encrypted`. 새 키로 이미 읽히는 값은 건드리지 않는다(재실행 안전).
+- 두 키 어느 쪽으로도 읽히지 않는 값이 하나라도 있으면 `--apply`는 **아무것도 바꾸지 않고** 종료 코드 2로 끝난다. 그 값을 지우거나 다시 입력한 뒤 재실행하거나, `--allow-unreadable`로 그 값만 그대로 두고 나머지를 바꾼다.
+- 키는 `--old-key/--new-key` 인자로도 줄 수 있지만 셸 기록·프로세스 목록에 남으므로 환경변수(`REENCRYPT_OLD_KEY`/`REENCRYPT_NEW_KEY`)를 권장한다. 값·키는 출력·감사에 남지 않는다.
+- **범위 밖**: 승인 대기 중인 가져오기 미리보기(`import_batches.parsed_rows`의 암호화 연락처)는 바꾸지 않는다. 교체 전에 대기 중인 소유자 가져오기를 승인하거나 폐기하고, 교체 후에는 미리보기를 다시 만든다(옛 미리보기를 승인하면 그 연락처는 "복호화할 수 없음"으로 보인다). MFA 비밀값은 `APP_SECRET_KEY`로 암호화되므로 이 도구와 무관하다.
+- 검증: `backend/tests/api/test_cli_reencrypt.py`(dry run 무변경, 적용·감사, 읽을 수 없는 값이 있으면 전부 거부, 잘못된/같은 키 거부, 환경변수 입력). 운영 DB에서의 실행은 아직 없다.
 
 ## 7. 백업 · 복구
 
@@ -143,7 +161,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend pyt
 >
 > 실행 전 확인: `SELECT intent, count(*) FROM consent_records GROUP BY intent;` — UNKNOWN 외 값이 있으면 위원회와 일정을 정하고 먼저 백업한다.
 
-> **경고 — recalc 전까지 옛 OFFICIAL 스냅샷이 그대로 보인다.** 공개 상태는 최신 스냅샷의 `provisional` 값만 본다. 이전 버전이 만든 스냅샷(차단 사유 `blockers` 키 없음)은 편입 필지 목록 누락·MOCK 데이터 같은 새 차단 조건을 모르므로, **배포 후 recalc(또는 첫 데이터 변경)가 실행될 때까지 OFFICIAL로 남는다**(R3). 배포 직후 바로 recalc를 실행한다.
+> **참고 — 옛 스냅샷은 recalc 전까지 잠정으로 보인다(R3 수정).** 이전 버전이 만든 스냅샷(차단 사유 `blockers` 키 없음)은 편입 필지 목록 누락·MOCK 데이터 같은 차단 조건을 모른 채 `provisional`을 정했으므로, 공개 화면·관리자 대시보드·동의 요약은 이를 **잠정**(공식 동의율 `null`, 목표 판정 없음, 사유 `SNAPSHOT_OUTDATED`)으로 읽는다(`consent_service.effective_result`, 테스트 `backend/tests/api/test_legacy_snapshot.py`). 배포 직후 recalc를 실행해야 최신 기준의 결과가 나온다.
 
 ## 9. HTTPS · Secure 쿠키
 

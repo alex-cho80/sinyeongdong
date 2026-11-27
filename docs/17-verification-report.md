@@ -1,6 +1,6 @@
 # 17. 검증 보고서 (Phase 1)
 
-작성: 2026-11-27 · 코드 기준 커밋 `4ed0885`(이후 커밋은 문서·`.env.example` 주석만) · 실행 환경: WSL2 Linux 6.18, Docker 29.1.3, Compose 2.40.3, 백엔드 이미지 `python:3.12-slim`, 프론트 `node:22-alpine`, Playwright `v1.65.1-noble`.
+작성: 2026-11-27 · 코드 기준 커밋 `4ed0885`(이후 커밋은 문서·`.env.example` 주석만) · **사전 병합 수정 라운드(코드 변경 포함)의 항목·재실행 결과는 §9** — §1~§2의 수치는 그 이전 실행 · 실행 환경: WSL2 Linux 6.18, Docker 29.1.3, Compose 2.40.3, 백엔드 이미지 `python:3.12-slim`, 프론트 `node:22-alpine`, Playwright `v1.65.1-noble`.
 
 모든 실행은 개발 스택(compose 프로젝트 `phase1-mvp`, 포트 3100)과 분리된 **자체 compose 프로젝트 `d17b`**(서브넷 `10.89.47.0/24`)에서 했고, 끝난 뒤 `down -v`로 지웠다. 개발 스택은 중지·초기화·마이그레이션하지 않았다. 합성 데이터만 사용했다.
 
@@ -195,12 +195,12 @@ Phase 1 범위의 화면·API·엔진·권한·가져오기/내보내기·지도
 
 | # | 내용 | 영향 |
 |---|---|---|
-| R1 | 동의 가져오기 `_apply_consents`의 잠금 순서가 advisory lock과 다름(`approve_batch` 시작에서 `acquire_lock` 필요) | 동시 편집과 가져오기 승인이 겹치면 교착 가능성(드묾) |
+| R1 | ~~동의 가져오기 `_apply_consents`의 잠금 순서가 advisory lock과 다름~~ **수정됨(§9)** — 승인·롤백이 맨 앞에서 `acquire_lock` | 실제 연결 2개로 Postgres `deadlock detected`를 재현한 뒤 수정: `b/integration/test_import_lock_order.py` 2건 |
 | R2 | 원장(`progress.md`)의 이월 목록에 R1, R3–R13만 있고 R2는 없다. 다른 기록에서도 찾지 못함 — 확인 필요 | — |
-| R3 | 이전 버전 스냅샷(`blockers` 키 없음)은 recalc 전까지 OFFICIAL로 취급 | 배포 직후 recalc 필수(`docs/15` §8) |
+| R3 | ~~이전 버전 스냅샷(`blockers` 키 없음)은 recalc 전까지 OFFICIAL로 취급~~ **수정됨(§9)** — 잠정으로 읽음(`SNAPSHOT_OUTDATED`) | `b/api/test_legacy_snapshot.py` 4건. 배포 후 recalc는 여전히 필요(최신 기준 결과) |
 | R4 | 동기화 경로가 `after_data_change` 전에 커밋 | 동기화 중 오류 시 데이터와 스냅샷이 잠시 어긋날 수 있음 |
 | R5 | 마이그레이션 0003이 기존 비율에서 공유자 인원 수를 만들어 냄 | 기존 공유 단위의 인원 수가 실제와 다를 수 있음 → 재확인 |
-| R6 | `joint_total_count`를 단위의 실제 소유자 수와 대조하지 않음 | 잘못 입력해도 통과(D4와 연관) |
+| R6 | ~~`joint_total_count`를 단위의 실제 소유자 수와 대조하지 않음~~ **수정됨(§9)** — 입력 422, 어긋난 저장값은 `JOINT_COUNT_STALE`(미반영) | `b/api/test_joint_counts.py`. 인원/지분 기준(D4)은 여전히 미결 |
 | R7 | 공개 `_housing`(유형별)·`_data_source`가 산정 범위를 따르지 않음 | 편입 목록 밖 건물이 유형 집계·시험 데이터 배너에 영향 |
 | R8 | 관리자 대시보드의 `unclassified_buildings`·`unmatched_parcels`·`counts_by_source`가 범위 미적용 | 대시보드 수치가 산정 범위와 다를 수 있음 |
 | R9 | TOTP 재사용 경쟁(`mfa_verify`에 행 잠금 없음) | 같은 코드 동시 2회 사용 가능(좁은 창) |
@@ -243,7 +243,7 @@ Phase 1 범위의 화면·API·엔진·권한·가져오기/내보내기·지도
 | T14 | cancelQueries, revert 덮어쓰기, 409 재조회 범위 | 해결(I11) | — |
 | flake | 낙관적 delta 순간 −1 가능, 진행 중 비율은 서버값 | 미해결(원장) | 순간 표시 |
 | T15A | 타일 05 연결 선택과 백엔드 선택 불일치, FEATURE_MAP 꺼짐 시 잘못된 사유, 유형 확정이 선택 즉시 실행(메모 유실·되돌리기 없음), 보고서 문구, 포커스 복귀, 대시보드 오류 시 무한 "확인 중" | 미해결(원장) | UX |
-| T15B | 읽기 전용/검토자 가져오기 안내 문구 오류, tablist roving tabindex, 가져오기 안내가 SPEC 수작업 복사, 빈 페이지 pager, 연락처 마스킹 `02-1234-5678` → `021-****-5678`(앞자리 오류·한 자리 노출), 전유부 검색 한계 | 미해결(원장; 마스킹 결함은 코드 확인 — `frontend/lib/people.ts::maskContact`) | 관리자 화면 마스킹이 일부 숫자를 더 노출(연락처는 AD/SA만 봄) |
+| T15B | 읽기 전용/검토자 가져오기 안내 문구 오류, tablist roving tabindex, 가져오기 안내가 SPEC 수작업 복사, 빈 페이지 pager, 연락처 마스킹 `02-1234-5678` → `021-****-5678`(앞자리 오류·한 자리 노출), 전유부 검색 한계 | 마스킹 결함은 **해결(§9, `f/owners.test.tsx` "maskContact(…)")**, 나머지 미해결(원장) | — |
 | T15C | 역할 변경 확인 대화상자 없음, 감사로그 길이 미절단, 이력 작성자 필터 없음, 이력 `verification_reset` 키 | 미해결(원장) | 실수로 역할 승격 가능 |
 | T15C | 비밀번호 변경 강제, 강등 교착, MFA TOFU 문구, nav, (추정) | 해결(fix wave) | — |
 | T16 | 디바운스 최대 대기 없음, 툴팁 재렌더, 상세 재조회 실패 시 409, 연결 없음 채우기 대비 낮음 | 미해결(원장) | UX |
@@ -254,6 +254,55 @@ Phase 1 범위의 화면·API·엔진·권한·가져오기/내보내기·지도
 
 ## 8. 이 보고서 작성 중 발견한 사항 (코드 수정 안 함)
 
-- `CONNECTION_ENC_KEY`는 API 키뿐 아니라 **소유자 연락처**도 암호화한다. `api/admin_people.py`의 연락처 복호화는 키 불일치(`InvalidToken`)를 처리하지 않으므로, 키를 바꾸면 ADMIN/SUPER_ADMIN의 소유자 목록·상세 조회가 오류로 끝날 가능성이 있다(코드 열람, 실행 확인 안 함). 키 교체 절차·재암호화 도구가 없다(`docs/15` §6).
+- ~~`CONNECTION_ENC_KEY`는 API 키뿐 아니라 **소유자 연락처**도 암호화한다. `api/admin_people.py`의 연락처 복호화는 키 불일치(`InvalidToken`)를 처리하지 않으므로, 키를 바꾸면 ADMIN/SUPER_ADMIN의 소유자 목록·상세 조회가 오류로 끝날 가능성이 있다.~~ **확인 후 수정됨(§9)**: 테스트로 500(`InvalidToken`)을 재현했고, 이제 `contact_unreadable`로 표시되며 재암호화 CLI가 있다(`docs/15` §6.1).
 - compose의 backend `environment: FORWARDED_ALLOW_IPS: ${FRONTEND_IP}`가 `.env`의 같은 변수보다 우선하므로, TLS 프록시 주소를 추가하려면 `.env`가 아니라 compose 파일을 바꿔야 한다(`docs/15` §4).
 - 원 요구서의 docs 01~17 목록·엔티티 23종 원문이 저장소에 없어 대조하지 못했다(`docs/01` §2, `docs/02` §9).
+
+
+## 9. 사전 병합 수정 라운드 (2026-11-27, `8332232` 이후)
+
+병합 전 6개 항목만 고쳤다(그 밖의 지적은 고치지 않음). 각 항목은 실패하는 테스트를 먼저 쓰고 실패를 확인한 뒤 수정했다. 실행은 개발 스택(`phase1-mvp`, 포트 3100)과 분리된 자체 프로젝트 `pmf`(단위 실행, `10.89.61.0/24`)·`pmfsec`(릴리스 게이트·E2E, `10.89.62.0/24`)에서 했고 끝난 뒤 `down -v`로 지웠다. 새 마이그레이션은 없다(0001/0002 동결 유지, 0006 불필요).
+
+| # | 항목 | 수정 전 확인 | 수정 | 테스트 |
+|---|---|---|---|---|
+| 1 | `CONNECTION_ENC_KEY` 불일치 시 소유자 목록·상세 500 | 실행으로 확인: `InvalidToken` → 500. API 키 경로는 이미 처리됨(회귀 테스트 추가) | `contact: null` + `contact_unreadable: true`(암호문 미노출), 감사 `owner.contact_unreadable`(건수만), 화면 "연락처를 복호화할 수 없음 — 암호키 확인". 재암호화 CLI `reencrypt-secrets`(dry run 기본, `--apply` 한 트랜잭션, 둘 다 못 읽는 값이 있으면 전부 거부) | `b/api/test_admin_people.py::test_owner_contact_unreadable_after_key_change_never_500s`, `::test_owner_with_unreadable_contact_can_be_given_a_new_one`, `b/api/test_connections.py::test_connection_key_under_old_enc_key_never_500s`, `b/api/test_cli_reencrypt.py`(5), `f/owners.test.tsx` "pre-merge fix 1: …" |
+| 2 | `maskContact("02-1234-5678")` → `021-****-5678` | Vitest로 실패 확인 | 지역·통신사 번호(서울 `02`, 그 외 3자리) + `****` + 끝 4자리. 0으로 시작하지 않는 9~11자리는 끝 4자리만. 이전보다 많이 보이는 경우 없음 | `f/owners.test.tsx` "maskContact(%s) -> %s" 12건, "maskContact never shows more digits than area code + last 4" |
+| 3 | 공유자 수 없는 "동의" 공유 단위가 두 동의율 어디에도 없는데 공개 `counts.agree`에는 포함 | 코드·테스트로 확인 | 공개 `counts.agree` = 의사 확인 기준 분자, 별도 칸 `agree_incomplete_joint`("공유자 동의 확인 중", 같은 소규모 칸 숨김), 관리자 요약·대시보드·산정 내보내기·검증 목록 `agree_incomplete_joint`. 상태 합치기·가짜 0% 없음(`docs/09` §3.1 Ruling) | `b/engine/test_rates.py::test_agree_without_joint_counts_is_in_neither_rate_but_reported_separately`, `b/api/test_joint_counts.py::test_public_counts_agree_matches_rate_numerator`, `::test_public_incomplete_joint_cell_is_small_cell_suppressed`, `::test_public_legacy_snapshot_derives_incomplete_from_raw_counts`, `::test_agree_without_counts_is_separate_everywhere`, `::test_validation_lists_below_threshold_too`, `f/public.test.tsx`·`f/dashboard.test.tsx`·`f/consent-table.test.tsx`·`f/history-validation.test.tsx` "pre-merge fix 3…" |
+| 4 (R1) | 가져오기 승인/롤백의 잠금 순서 역전 | 실제 연결 2개로 Postgres `deadlock detected` 재현(승인·롤백 모두) | `approve_batch`·`rollback_batch` 맨 앞에서 `acquire_lock`(advisory → 배치 → 레코드) | `b/integration/test_import_lock_order.py::test_approve_takes_advisory_lock_before_consent_row_lock`, `::test_rollback_takes_advisory_lock_before_consent_row_lock` |
+| 5 (R3) | `blockers` 키 없는 옛 OFFICIAL 스냅샷을 그대로 공개 | 테스트로 실패 확인 | `consent_service.effective_result`: 키 없으면 잠정, 공식 동의율·목표 판정 `null`, 사유 `SNAPSHOT_OUTDATED`(공개·대시보드·요약·내보내기 공통) | `b/api/test_legacy_snapshot.py`(4), `f/dashboard.test.tsx` "R3: …" |
+| 6 (R6) | 3인 공유 단위에 "1/1" 입력 통과 | 테스트로 실패 확인 | 입력 시 `joint_total_count` = 단위 소유자 수(422 `joint_total_count_mismatch` + `expected_total`), 행에 `owner_count`, 화면에 "전체 n명"·숫자만 입력하면 분모 기본값, 재구성 후 어긋난 저장값은 `JOINT_COUNT_STALE`(미반영 → 항목 3으로 분류, 검증 목록). 인원/지분(D4)은 미결 | `b/api/test_joint_counts.py::test_joint_total_must_equal_owner_count`, `::test_rows_carry_owner_count`, `::test_owner_set_change_makes_stored_total_stale`, `::test_consent_import_cannot_set_joint_counts`, `::test_import_apply_path_enforces_owner_count`, `b/engine/test_rates.py::test_joint_total_not_matching_owner_count_is_stale_and_never_counts`, `f/consent-table.test.tsx` "R6: …" 4건 |
+
+### 9.1 이번 라운드 실행 결과 (원문 발췌)
+
+```bash
+SEC_PROJECT=pmfsec APP_SUBNET=10.89.62.0/24 FRONTEND_IP=10.89.62.10 FRONTEND_E2E_IP=10.89.62.11 FRONTEND_PORT=3962 \
+  scripts/security-checks.sh all          # EXIT=0
+APP_SUBNET=10.89.62.0/24 FRONTEND_IP=10.89.62.10 FRONTEND_E2E_IP=10.89.62.11 FRONTEND_PORT=3962 \
+  docker compose -p pmfsec --profile e2e run --rm --build e2e
+```
+
+백엔드(저장소 마운트, `REQUIRE_REPO_SCAN=1`, "SKIPPED" 배너 없음):
+
+```
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+972 passed, 1 warning in 158.14s (0:02:38)
+```
+
+프론트엔드(Vitest + `tsc --noEmit`, tsc 오류 없음):
+
+```
+ Test Files  24 passed (24)
+      Tests  335 passed (335)
+```
+
+빌드 점검: 양성 대조 PASS, `16/16 checks passed`, 빌드 단계 PASS 73 / FAIL 0, `EXIT=0`.
+
+E2E(건너뜀 1건은 기존과 같은 `public.spec.ts:76` MOCK 시드 전용, 설계상):
+
+```
+  1 skipped
+  43 passed (3.7m)
+EXIT=0
+```
+
+수치 변화: 백엔드 945 → 972(+27, 새 테스트), Vitest 309 → 335(+26).
