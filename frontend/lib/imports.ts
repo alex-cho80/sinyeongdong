@@ -52,7 +52,6 @@ export const CONFLICT_REASONS: Record<string, string> = {
   has_consent_history: "동의 이력이 있음",
   owner_has_consent_history: "소유자의 동의 이력이 있음",
 };
-
 /** Rollback 409 with a conflict list -> the list, otherwise null. */
 export function rollbackConflicts(e: unknown): { count: number; items: RollbackConflict[] } | null {
   if (!(e instanceof ApiError) || e.status !== 409) return null;
@@ -86,7 +85,11 @@ const FIXED: Record<string, string> = {
   "only an APPROVED batch can be rolled back": "승인된 가져오기만 되돌릴 수 있습니다.",
   "data changed since preview; run the preview again": "미리보기 이후 데이터가 바뀌었습니다. 파일을 다시 올려 주세요.",
   "import not found": "가져오기 기록을 찾을 수 없습니다. 미리보기는 7일 후 삭제됩니다.",
-  too_many_previews: "미리보기가 너무 많습니다. 열려 있는 미리보기(최대 5개)를 승인하거나 폐기한 뒤 다시 시도하세요.",
+  roster_changed: "미리보기 이후 자산·소유자 정보가 바뀌어 미리보기를 다시 계산했습니다. 바뀐 내용을 확인한 뒤 다시 승인하세요.",
+  roster_decisions_required: "같은 이름의 기존 소유자가 있는 행이 있습니다. '기존 소유자 사용' 또는 '새 소유자로 등록'을 고른 뒤 승인하세요.",
+  "decisions are only valid for owner_roster": "명부 가져오기에서만 선택할 수 있습니다.",
+  "not an owner_roster import": "명부 가져오기가 아닙니다.",
+  too_many_previews:"미리보기가 너무 많습니다. 열려 있는 미리보기(최대 5개)를 승인하거나 폐기한 뒤 다시 시도하세요.",
 };
 
 export function importErrorMessage(e: unknown): string {

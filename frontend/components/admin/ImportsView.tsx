@@ -96,7 +96,7 @@ export function ImportsView() {
               연락처(contact) 열은 관리자만 사용할 수 있습니다. 파일에 이 열이 있으면 모든 행이 오류로 처리되므로, 올리기 전에 열을 삭제하세요.
             </p>
           )}
-          {kind !== "owners" && (
+          {kind !== "owners" && kind !== "owner_roster" && (
             <p data-testid="contact-note" className="text-xs text-muted-foreground">
             소유자 가져오기 외에는 contact 열을 넣지 마세요. 해당 열이 있으면 모든 행이 오류로 처리되며 승인할 수 없습니다.
             </p>
@@ -112,7 +112,7 @@ export function ImportsView() {
             key={kind}
             kind={kind}
             label={spec.label}
-            columns={cols.map((c) => c.name)}
+            columns={cols.map((c) => (c.key ? { value: c.key, label: c.name } : c.name))}
           />
         </section>
       </div>
