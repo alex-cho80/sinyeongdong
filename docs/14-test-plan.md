@@ -77,6 +77,10 @@ docker compose --profile e2e run --rm --build e2e      # E2E
 
 `frontend/tests/public.test.tsx` "(K) …"(사용자 사례 '일부 집계 비공개'·보이는 동의 45건·숨긴 칸 유지·0% 없음, 목표 행·표시선은 목표가 있을 때만, `rateStates` 4가지) + 기존 단언 4건을 세 상태 문구로 갱신(의도 유지), `frontend/tests/dashboard.test.tsx`(관리자 정책 안내 문구), `e2e/public.spec.ts`(빈 DB '아직 자료 없음'·목표 행 없음), `e2e/public-screens.spec.ts`(suppressed 상태 추가, 4상태 × 375/768/1280).
 
+## 3.3i 공개 화면 한 개의 히어로 ((M))
+
+`backend/tests/api/test_public.py` "(M) …"(승인 정책 목표는 상태와 무관하게 `target`으로, 미승인·목표 없음·스냅샷 없음은 null, `target_ratio`·`additional_needed`는 공식일 때만 그대로; 하한 기본 꺼짐, 사용자 사례 45%, 숨김 없음·동의 숨김·UNAVAILABLE은 null; 작은 칸 전수 조합으로 하한 = 공개 칸만의 함수·실제 비율 이하·"5 미만" 표시 기준 이하·5의 배수, 사용자 사례 화면의 숨긴 칸 모호성 유지). `frontend/tests/public.test.tsx` "(M) …"(달성 동의율 = 의사 확인 기준·잠정 / 공식은 OFFICIAL+숫자만, 잠정 공식 수치 미표시, 목표 '4분의 3 이상'·75%·초과, 목표 없음 → 한 줄 안내, 표시선은 목표+수치일 때만, '목표까지 n%p'·도달은 공식만, 잠정은 판정 없음, 하한 '45% 이상'은 비공개 상태에서만, `<details>` '자세한 현황 보기'가 히어로 뒤에 있고 모바일 접힘·데스크톱 펼침·토글 유지) — 기존 단언은 같은 의도로 히어로 기준으로 갱신(두 카드 → 한 히어로). `e2e/public.spec.ts`(375px 접힘·44px 요약·Enter로 열림·가로 스크롤 없음, 1280px 펼침, MOCK 시드의 승인 목표 3/4 표시선·판정 없음), `e2e/public-screens.spec.ts`(empty / provisional / official-target / no-target / suppressed / suppressed-band × 375/768/1280).
+
 ## 3.4 공유지연명 참고값 (D′, 0010)
 
 `backend/tests/integration/test_co_owner.py`(문서 출력표 모양의 손 fixture: 일련번호 중복 제거·문서화된 요청 변수, 전체 페이지 읽기, 다른 PNU 무시·MIXED, 자료 없음 3종, 소유구분 이름→등급 16종, 오류 코드 매핑·키 제거, 비JSON·503 일시 오류·알 수 없는 형태 진단, 401·잘못된 PNU), `tests/integration/test_co_owner_ref.py`(미리 확인 무기록·감사, 저장·멱등·소유자 미생성·감사에 PNU·일련번호 없음, **추가 필드 미저장**, UNKNOWN 원 코드 보고, 연결 테스트 필요, 재시도·Fatal 중단·차단기), `tests/api/test_co_owner_ref_api.py`(권한·CSRF·기본 미리 확인·404·토지 API 필드), `tests/api/test_co_owner_checks.py`(불일치 경고·동의율 불변·입력 전체 인원 불일치·자료 없음 무경고·국공유지 개인 소유자), `tests/integration/test_migration.py::test_0010_*`, `frontend/tests/co-owner-ref.test.tsx`(실행 화면, 힌트·경고 로직, 검증 목록 열, 토지 목록 열·대화상자, 소유 정보 대화상자 힌트), `frontend/tests/consent-table.test.tsx` "(D′) …".

@@ -233,6 +233,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend pyt
 | `PUBLIC_MIN_CELL` | 5 | 작은 집계 임계 |
 | `PUBLIC_CACHE_SECONDS` | 60 | 공개 요약 캐시 |
 | `PUBLIC_RATE_LIMIT` / `PUBLIC_RATE_WINDOW_S` | 60 / 60 | 캐시 미스만 클라이언트별 계산 |
+| `PUBLIC_RATE_BAND_ENABLED` | false | 작은 셀로 비율을 숨길 때 공개 칸만으로 계산한 하한 "n% 이상"(5%p 단위)을 공개 (`docs/12` §3a) |
 | `FORWARDED_ALLOW_IPS` | 코드 `127.0.0.1`, compose는 `FRONTEND_IP` | `*` 금지 |
 | `SESSION_TTL_MINUTES` / `PENDING_SESSION_TTL_MINUTES` | 60 / 5 | 세션 |
 | `IMPORT_PREVIEW_TTL_DAYS` | 7 | 미리보기 보존 |
