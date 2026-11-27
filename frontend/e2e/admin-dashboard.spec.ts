@@ -31,7 +31,7 @@ test("empty database: designed empty states, work queue, no personal data", asyn
   await seeder("clear"); // removes the role users too: the always-present e2e super admin logs in
   const ctx = await contextFor(browser, SUPER);
   const page = await ctx.newPage();
-  for (const w of [375, 1280]) {
+  for (const w of [375, 768, 1280]) {
     await open(page, w);
     await expect(page.getByTestId("work-queue")).toContainText("목록 등록 필요");
     await expect(page.getByTestId("snapshot-empty")).toBeVisible();
@@ -46,14 +46,22 @@ test("working state: rates, reasons with fix links, composition and coverage", a
   await seeder("seed");
   const ctx = await contextFor(browser, ADMIN_ROLE);
   const page = await ctx.newPage();
-  for (const w of [375, 1280]) {
+  for (const w of [375, 768, 1280]) {
     await open(page, w);
     const snap = page.getByTestId("snapshot");
     await expect(snap).toBeVisible();
     // (0012) one card per rate: 건물 동의율 and 토지 동의율
     await expect(snap.getByTestId("dash-rate-BUILDING")).toBeVisible();
     await expect(snap.getByTestId("dash-rate-LAND")).toBeVisible();
-    await expect(snap.getByTestId("land-target-missing")).toHaveCount(0); // no approved policy yet: a different reason
+    // no approved policy yet: each card lists its own reasons, each with the screen that fixes it
+    for (const pop of ["BUILDING", "LAND"] as const) {
+      const card = snap.getByTestId(`dash-rate-${pop}`);
+      await expect(card.getByText(/^(잠정|미확정)$/)).toBeVisible(); // 미확정 when the seed has no unit of that population
+      await expect(card.getByTestId(`rate-blockers-${pop}`).getByRole("link", { name: /정책 승인/ })).toHaveAttribute("href", "/admin/settings");
+      await expect(card.getByTestId(`rate-table-${pop}`)).toBeVisible();
+      await expect(card.getByTestId(`rate-blockers-${pop}`)).not.toContainText("토지 목표 동의율이 없어"); // a different reason
+    }
+    await expect(page.getByTestId("target-summary")).toBeVisible();
     // no owner names / contact on the dashboard (the seeder's owners are "소유자 A", "소유자 B" …)
     await expect(page.locator("main")).not.toContainText(/소유자 [A-Z](?![A-Za-z])/);
     await expect(page.locator("main")).not.toContainText(/010-\d{3,4}-\d{4}/);
@@ -61,3 +69,57 @@ test("working state: rates, reasons with fix links, composition and coverage", a
   }
   await ctx.close();
 });
+
+/**
+ * (0012) states no seeder can produce (an approved policy, a confirmed list and verified assets are needed
+ * for OFFICIAL): the real dashboard response with a synthetic latest_snapshot (page.route). Synthetic only.
+ */
+const rate = (population: "BUILDING" | "LAND", over: Record<string, unknown>) => ({
+  population, denominator: population === "BUILDING" ? 268 : 96, voter_units: null, excluded_units: 0,
+  counts_by_result: population === "BUILDING" ? { AGREE: 172, DISAGREE: 31, PENDING: 22, UNKNOWN: 43 } : { AGREE: 41, DISAGREE: 12, PENDING: 9, UNKNOWN: 34 },
+  intent_agree: population === "BUILDING" ? 172 : 41, intent_rate: population === "BUILDING" ? 172 / 268 : 41 / 96,
+  official_agree: null, official_rate: null, agree_unverified: null, provisional: true, reasons: [], target: null,
+  target_reached: null, additional_needed: null, joint_units: 4, joint_partial: 1, ...over,
+});
+const T_B = { num: 3, den: 4, op: "GTE" };
+const T_L = { num: 3, den: 10, op: "GTE" }; // synthetic screenshot value, never a product default
+
+for (const [state, building, land] of [
+  ["official-both",
+    rate("BUILDING", { provisional: false, official_agree: 164, official_rate: 164 / 268, target: T_B, target_reached: false, additional_needed: 37 }),
+    rate("LAND", { provisional: false, official_agree: 38, official_rate: 38 / 96, target: T_L, target_reached: true, additional_needed: 0 })],
+  ["land-target-missing",
+    rate("BUILDING", { provisional: false, official_agree: 164, official_rate: 164 / 268, target: T_B, target_reached: false, additional_needed: 37 }),
+    rate("LAND", { reasons: ["LAND_TARGET_NOT_SET"] })],
+] as const) {
+  test(`synthetic ${state}: verdict only for OFFICIAL, targets per rate`, async ({ browser }) => {
+    const ctx = await contextFor(browser, ADMIN_ROLE);
+    const page = await ctx.newPage();
+    await page.route("**/api/admin/dashboard", async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      body.latest_snapshot = {
+        as_of: "2026-11-27", created_at: "2026-11-27T05:40:00Z", policy_version: 3, provisional: land.provisional,
+        building_rate: building, land_rate: land, unverified_asset_count: 0, blockers: [], reasons: land.reasons,
+      };
+      await route.fulfill({ response: res, json: body });
+    });
+    for (const w of [375, 768, 1280]) {
+      await open(page, w);
+      const b = page.getByTestId("dash-rate-BUILDING");
+      await expect(b.getByText("공식", { exact: true })).toBeVisible();
+      await expect(b.getByTestId("rate-verdict-BUILDING")).toContainText("목표까지 37단위 더 필요");
+      await expect(b.getByTestId("target-marker")).toContainText("목표 75%");
+      const l = page.getByTestId("dash-rate-LAND");
+      if (state === "official-both") {
+        await expect(l.getByTestId("rate-verdict-LAND")).toContainText("목표 30% 이상 (10분의 3) 도달");
+      } else {
+        await expect(l.getByText("잠정", { exact: true })).toBeVisible();
+        await expect(l.getByTestId("target-marker")).toHaveCount(0);
+        await expect(l.getByTestId("rate-blockers-LAND").getByRole("link", { name: /토지 목표 입력/ })).toHaveAttribute("href", "/admin/settings#target-rate");
+      }
+      await shoot(page, state);
+    }
+    await ctx.close();
+  });
+}

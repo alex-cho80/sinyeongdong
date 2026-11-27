@@ -195,7 +195,7 @@ function Details({ data }: { data: PublicSummary }) {
               </h2>
               <p className="mt-1 text-base text-pub-muted">
                 {POPULATION_BASIS[r.population]} · 동의 대상 <CountValue value={r.voter_units} />
-                {r.population === "LAND" ? "명(단위)" : "단위"}
+                {r.voter_units === null ? "" : r.population === "LAND" ? "명(단위)" : "단위"}
               </p>
               <p className="text-sm text-pub-muted">미확인은 비동의가 아니며, 보류와도 다릅니다.</p>
               <div className="mt-4">

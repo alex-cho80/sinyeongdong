@@ -145,10 +145,10 @@ function RateTable({ rate, title }: { rate: DashRate; title: string }) {
           <th scope="col" className="py-1.5 pr-2 font-semibold">
             구분
           </th>
-          <th scope="col" className="py-1.5 pr-2 text-right font-semibold">
+          <th scope="col" className="whitespace-nowrap py-1.5 pr-2 text-right font-semibold">
             단위
           </th>
-          <th scope="col" className="py-1.5 text-right font-semibold">
+          <th scope="col" className="whitespace-nowrap py-1.5 text-right font-semibold">
             비율
           </th>
         </tr>
@@ -177,7 +177,7 @@ function RateTable({ rate, title }: { rate: DashRate; title: string }) {
           <th scope="row" className="py-1.5 pr-2 font-medium">
             공유 기준 미달 <span className="font-normal text-pub-muted">(위 칸에 포함)</span>
           </th>
-          <td className="py-1.5 pr-2 text-right" data-testid={`snapshot-joint-partial-${rate.population}`}>
+          <td className="whitespace-nowrap py-1.5 pr-2 text-right" data-testid={`snapshot-joint-partial-${rate.population}`}>
             {(rate.joint_partial ?? 0) > 0 ? (
               <Link href="/admin/validation" className="font-semibold text-primary underline-offset-4 hover:underline">
                 {formatNumber(rate.joint_partial!)}건
@@ -186,7 +186,7 @@ function RateTable({ rate, title }: { rate: DashRate; title: string }) {
               cell(rate.joint_partial)
             )}
           </td>
-          <td className="py-1.5 text-right text-pub-muted">{rate.joint_units != null ? `공유 단위 ${formatNumber(rate.joint_units)}` : ""}</td>
+          <td className="whitespace-nowrap py-1.5 text-right text-pub-muted">{rate.joint_units != null ? `공유 단위 ${formatNumber(rate.joint_units)}` : ""}</td>
         </tr>
       </tbody>
     </table>
