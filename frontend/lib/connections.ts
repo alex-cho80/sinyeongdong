@@ -167,6 +167,19 @@ export function connectionErrorMessage(e: unknown): string {
 const PROVIDER_RULES: { re: RegExp; text: string }[] = [
   { re: /quota_exceeded|OVER_REQUEST_LIMIT|LIMITED_NUMBER_OF_SERVICE_REQUESTS/i, text: "일일 호출 한도를 초과했습니다. 내일 다시 시도하거나 한도 증설을 신청하세요." },
   { re: /E0014/i, text: "개발용 승인키가 만료되었습니다. 운영 승인키를 발급받아 입력하세요." },
+  {
+    re: /domain_mismatch|INVALID_DOMAIN/i,
+    text: "V-World에 등록한 도메인과 달라요. 연결 설정의 도메인(domain)을 인증키 발급 때 입력한 서비스 URL과 똑같이 맞추세요(예: localhost).",
+  },
+  {
+    // official V-World table: INCORRECT_KEY also covers "발급 시 입력한 도메인이 다를 경우"
+    re: /INCORRECT_KEY/i,
+    text: "인증키가 거부되었습니다. 키와 활용 신청 승인 상태를 확인하세요. V-World는 인증키 발급 때 등록한 도메인과 다를 때도 이 오류를 보내므로 연결 설정의 도메인도 확인하세요.",
+  },
+  {
+    re: /unrecognized_(response|error)|malformed_response/i,
+    text: "제공 기관의 응답을 해석하지 못했습니다. 아래 상세 내용(응답 상태와 항목 이름만 담긴 진단 정보)을 개발팀에 전달하세요.",
+  },
   { re: /auth_failed|E0001|INCORRECT_KEY|\b401\b|SERVICE_KEY_IS_NOT_REGISTERED/i, text: "인증키가 거부되었습니다. 키와 활용 신청 승인 상태를 확인하세요." },
   { re: /forbidden|\b403\b/i, text: "접근이 거부되었습니다. 활용 신청 승인 여부와 (V-World는) 등록한 도메인을 확인하세요." },
   { re: /timeout|timed out/i, text: "제공 기관 서버가 응답하지 않았습니다. 잠시 후 다시 시도하세요." },

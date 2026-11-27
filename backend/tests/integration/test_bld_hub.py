@@ -384,3 +384,25 @@ def test_title_rate_interval_and_test_connection():
     assert BldHubAdapter().min_interval_s >= 0.5
     r = _adapter(srv).test_connection(_cfg())
     assert r.ok is True and RAW_KEY not in r.message
+
+
+# ---- follow-up: unreadable error/response shapes give a safe diagnostic, never "?" ------------
+@pytest.mark.parametrize(
+    ("body", "expect"),
+    [
+        ({"OpenAPI_ServiceResponse": {"cmmMsgHeader": {"errMsg": f"SERVICE ERROR {RAW_KEY}"}}},
+         ["unrecognized_error", "http=200", "cmmMsgHeader=[errMsg]", "errMsg="]),
+        ({"response": {"header": {"resultMsg": "?"}, "body": {}}},
+         ["unrecognized_error", "header=[resultMsg]"]),
+        ({"something": {"else": 1}}, ["malformed_response:no_header", "keys=[something]"]),
+    ],
+)
+def test_unreadable_shapes_surface_a_safe_diagnostic(body, expect):
+    srv = FakeServer()
+    srv.route("/getBrTitleInfo", body)
+    with pytest.raises(AdapterError) as ei:
+        _title(_adapter(srv))
+    msg = str(ei.value)
+    for e in expect:
+        assert e in msg, (e, msg)
+    assert RAW_KEY not in msg and ENC_KEY not in msg and "?: " not in msg

@@ -7,9 +7,13 @@ Spec: docs/04-public-api-research.md §3. Endpoint (admin-configured), documente
 Owner-related outputs (``posesnSeCode``/``posesnSeCodeNm`` 소유구분, ``cnrsPsnCo`` 공유인수)
 and any other unknown field are never read: only pnu, 법정동명+지번, 지목명, 면적 are mapped.
 
-The success envelope is not documented (only the error one was observed:
-``{"ladfrlVOList": {"error":..., "message":...}}``); records are recognised as objects
-under ``ladfrlVOList`` that carry the documented ``pnu`` field.
+The success envelope is not documented (only the error one was observed, again live on
+2026-11-27 with a bogus key: ``{"ladfrlVOList": {"error": "INVALID_KEY", "message": ...}}``);
+records are recognised as objects under ``ladfrlVOList`` that carry the documented ``pnu``
+field. A BLANK/null ``error`` is not an error (a real key answered with one present and
+empty, which used to surface as ``request_rejected:?``). Errors are also read from dict
+shapes and the V-World ``response.status == "ERROR"`` envelope (defensive, unverified);
+anything unreadable raises a SAFE diagnostic (``common.response_diagnostic``).
 """
 
 from __future__ import annotations
@@ -24,11 +28,39 @@ from app.integrations.base import (
     TestResult,
     TransientAdapterError,
 )
-from app.integrations.common import BaseHttpAdapter, d, provider_error, s, valid_pnu
+from app.integrations.common import (
+    BaseHttpAdapter,
+    d,
+    find_provider_error,
+    provider_error,
+    raise_unrecognised,
+    s,
+    valid_pnu,
+)
 
 ROOT = "ladfrlVOList"
-_FATAL = {"INVALID_KEY", "INCORRECT_KEY", "UNAVAILABLE_KEY", "OVER_REQUEST_LIMIT"}
+# Official error table (apiNum=128): INVALID_KEY 등록되지 않은 인증키, INCORRECT_KEY 인증키 정보가
+# 올바르지 않음(예: 발급 시 입력한 도메인이 다를 경우), UNAVAILABLE_KEY 일시 사용 불가,
+# OVER_REQUEST_LIMIT 일일 제한량 초과, SYSTEM_ERROR / UNKNOWN_ERROR (level 3). Key and quota
+# errors are Fatal: a district sync never keeps calling with a refused key.
+_AUTH = {"INVALID_KEY", "INCORRECT_KEY", "UNAVAILABLE_KEY"}
+_QUOTA = {"OVER_REQUEST_LIMIT"}
 _TRANSIENT = {"SYSTEM_ERROR", "UNKNOWN_ERROR"}
+
+
+def _classify(code: str | None, text: str | None, conn: ConnectionConfig):
+    c = (code or "").upper()
+    if c in _QUOTA or "REQUEST_LIMIT" in c or "QUOTA" in c:
+        return provider_error(FatalAdapterError, "quota_exceeded", code, text, conn)
+    t = (text or "").lower()
+    if "DOMAIN" in c or (c not in _AUTH and ("domain" in t or "도메인" in t)):
+        # not in the official table (there INCORRECT_KEY covers a domain mismatch); defensive
+        return provider_error(AdapterError, "domain_mismatch", code or "DOMAIN", text, conn)
+    if c in _AUTH or "EXPIRED" in c or c.endswith("_KEY"):
+        return provider_error(FatalAdapterError, "auth_failed", code, text, conn)
+    if c in _TRANSIENT:
+        return provider_error(TransientAdapterError, "service_error", code, text, conn)
+    return provider_error(AdapterError, "request_rejected", code, text, conn)
 SAMPLE_PNU = "1111010100100890025"  # the official reference sample value
 
 
@@ -63,18 +95,19 @@ class LandRegisterAdapter(BaseHttpAdapter):
         if domain:
             params["domain"] = domain
         data = self._get_json(conn, conn.endpoint, params)
+        signal, code, text = find_provider_error(data, ROOT)
+        if signal:
+            if not code:
+                raise_unrecognised(data, self._last_status, conn, "unrecognized_error")
+            raise _classify(code, text, conn)
         root = data.get(ROOT) if isinstance(data, dict) else None
         if root is None:
-            raise AdapterError("malformed_response:no_root")
-        if isinstance(root, dict) and "error" in root:
-            code = s(root.get("error")) or "?"
-            msg = root.get("message")
-            if code in _FATAL:
-                raise provider_error(FatalAdapterError, "auth_or_quota", code, msg, conn)
-            if code in _TRANSIENT:
-                raise provider_error(TransientAdapterError, "service_error", code, msg, conn)
-            raise provider_error(AdapterError, "request_rejected", code, msg, conn)
-        for rec in _records(root):
+            raise_unrecognised(data, self._last_status, conn, "malformed_response:no_root")
+        records = _records(root)
+        if not records and not (isinstance(root, dict) and "totalCount" in root):
+            # neither an error, nor records, nor the documented totalCount: say what came back
+            raise_unrecognised(data, self._last_status, conn, "unrecognized_response")
+        for rec in records:
             if s(rec.get("pnu")) == pnu:
                 return ParcelDTO(
                     pnu=pnu,

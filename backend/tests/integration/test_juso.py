@@ -171,3 +171,23 @@ def _adapter_items():
     srv = FakeServer()
     srv.route("addrLinkApi.do", load("juso_ok.json"))
     return _adapter(srv).search(_cfg(), "시험동", 1, 10).items
+
+
+# ---- follow-up: unreadable shapes give a safe diagnostic --------------------------------------
+@pytest.mark.parametrize(
+    ("body", "expect"),
+    [
+        ({"results": {"common": {"errorMessage": f"bad {KEY}"}}},
+         ["unrecognized_error", "common=[errorMessage]", "errorMessage="]),
+        ({"error": {"msg": "x"}}, ["malformed_response:no_results_common", "keys=[error]"]),
+    ],
+)
+def test_juso_unreadable_shapes_surface_a_safe_diagnostic(body, expect):
+    srv = FakeServer()
+    srv.route("addrLinkApi.do", body)
+    with pytest.raises(AdapterError) as ei:
+        _adapter(srv).search(_cfg(), "시험동", 1, 10)
+    msg = str(ei.value)
+    for e in expect:
+        assert e in msg, (e, msg)
+    assert KEY not in msg

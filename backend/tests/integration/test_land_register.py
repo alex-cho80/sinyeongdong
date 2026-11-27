@@ -52,6 +52,107 @@ def test_domain_param_is_sent_only_when_configured():
     assert srv.params()["domain"] == "https://consent.example"
 
 
+# ---- follow-up: robust error parsing + safe diagnostic (a real key answered "request_rejected:?")
+# Verified shapes (live, bogus key, 2026-11-27): {"ladfrlVOList": {"error": "INVALID_KEY",
+# "message": "등록되지 않은 인증키입니다."}}. The success envelope is undocumented; the other
+# shapes below are defensive (V-World 2.0 `response.status == "ERROR"` envelope, dict errors).
+REC = load("land_with_owner_fields.json")["ladfrlVOList"]["ladfrlVOList"][0]
+
+
+@pytest.mark.parametrize("blank", ["", None, "  "])
+def test_blank_error_field_in_a_success_envelope_is_not_an_error(blank):
+    srv = FakeServer()
+    srv.route("ladfrlList", {"ladfrlVOList": {"ladfrlVOList": [REC], "error": blank,
+                                              "message": blank, "totalCount": "1"}})
+    dto = _adapter(srv).fetch_land(_cfg(), PNU_A)
+    assert dto is not None and dto.pnu == PNU_A
+    srv.route("ladfrlList", {"ladfrlVOList": {"ladfrlVOList": [], "error": blank, "totalCount": "0"}})
+    assert _adapter(srv).fetch_land(_cfg(), PNU_A) is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"ladfrlVOList": {"error": "INCORRECT_KEY", "message": f"bad {KEY}"}},  # verified shape
+        {"ladfrlVOList": {"error": {"code": "INCORRECT_KEY", "text": f"bad {KEY}"}}},
+        {"ladfrlVOList": {"error": {"level": "2", "code": "INCORRECT_KEY", "msg": "x"}}},
+        {"response": {"status": "ERROR", "error": {"level": "2", "code": "INCORRECT_KEY",
+                                                   "text": f"bad {KEY}"}}},
+        {"error": "INCORRECT_KEY", "message": "top level"},
+    ],
+)
+def test_error_shapes_are_recognised_and_key_errors_are_fatal_auth(body):
+    srv = FakeServer()
+    srv.route("ladfrlList", body)
+    with pytest.raises(FatalAdapterError) as ei:
+        _adapter(srv).fetch_land(_cfg(), PNU_A)
+    assert str(ei.value).startswith("auth_failed:INCORRECT_KEY")
+    assert KEY not in str(ei.value)
+
+
+@pytest.mark.parametrize("code", ["INVALID_KEY", "UNAVAILABLE_KEY", "EXPIRED_KEY", "KEY_EXPIRED"])
+def test_key_codes_are_fatal_auth_failed(code):
+    srv = FakeServer()
+    srv.route("ladfrlList", {"ladfrlVOList": {"error": {"code": code, "text": "t"}}})
+    with pytest.raises(FatalAdapterError) as ei:
+        _adapter(srv).fetch_land(_cfg(), PNU_A)
+    assert str(ei.value).startswith(f"auth_failed:{code}")
+
+
+def test_quota_code_is_fatal_quota_exceeded():
+    srv = FakeServer()
+    srv.route("ladfrlList", {"response": {"status": "ERROR",
+                                          "error": {"code": "OVER_REQUEST_LIMIT", "text": "t"}}})
+    with pytest.raises(FatalAdapterError) as ei:
+        _adapter(srv).fetch_land(_cfg(), PNU_A)
+    assert str(ei.value).startswith("quota_exceeded:OVER_REQUEST_LIMIT")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"ladfrlVOList": {"error": "INVALID_DOMAIN", "message": "x"}},
+        {"ladfrlVOList": {"error": {"code": "E99", "text": "등록된 도메인(domain)과 다릅니다"}}},
+    ],
+)
+def test_domain_mismatch_is_a_non_fatal_domain_error(body):
+    srv = FakeServer()
+    srv.route("ladfrlList", body)
+    with pytest.raises(AdapterError) as ei:
+        _adapter(srv).fetch_land(_cfg(domain="localhost"), PNU_A)
+    assert type(ei.value) is AdapterError
+    assert str(ei.value).startswith("domain_mismatch:")
+
+
+@pytest.mark.parametrize(
+    ("body", "expect"),
+    [
+        # error signal present but unparseable
+        ({"ladfrlVOList": {"error": ["?"], "detail": {"reason": f"denied {KEY}"}}},
+         ["http=200", "keys=[ladfrlVOList]", "ladfrlVOList=[detail,error]", "error=list", "reason="]),
+        # blank error, no records, no totalCount: nothing recognisable
+        ({"ladfrlVOList": {"error": "", "message": ""}},
+         ["http=200", "ladfrlVOList=[error,message]"]),
+        # V-World status=ERROR without a code
+        ({"response": {"status": "ERROR", "detail": f"x {KEY} y"}},
+         ["http=200", "keys=[response]", "response=[detail,status]", "status='ERROR'"]),
+        # no known root at all
+        ({"result": {"msg": f"something {KEY}", "secretish": 1}},
+         ["http=200", "keys=[result]", "result=[msg,secretish]", "msg="]),
+    ],
+)
+def test_unrecognised_shapes_give_a_safe_diagnostic(body, expect):
+    srv = FakeServer()
+    srv.route("ladfrlList", body)
+    with pytest.raises(AdapterError) as ei:
+        _adapter(srv).fetch_land(_cfg(), PNU_A)
+    msg = str(ei.value)
+    assert type(ei.value) is AdapterError and "?" not in msg.split(":")[1][:2]
+    for e in expect:
+        assert e in msg, (e, msg)
+    assert KEY not in msg and len(msg) <= 400
+
+
 def test_localhost_domain_param_is_sent_unchanged():
     srv = FakeServer()
     srv.route("ladfrlList", load("land_with_owner_fields.json"))

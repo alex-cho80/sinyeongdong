@@ -65,6 +65,7 @@ class BaseHttpAdapter:
     ) -> None:
         self._transport = transport
         self._limiter = MinIntervalLimiter(min_interval_s, sleep, now)
+        self._last_status: int | None = None
 
     @property
     def min_interval_s(self) -> float:
@@ -79,6 +80,7 @@ class BaseHttpAdapter:
             )
         except HttpStatusError as e:
             raise map_http_error(e, conn) from None
+        self._last_status = resp.status_code  # for response_diagnostic only
         try:
             return resp.json()
         except ValueError:
@@ -142,6 +144,98 @@ def provider_error(
 
     msg = scrub(str(message or ""), [conn.api_key, normalize_key(conn.api_key)])[:200]
     return cls(f"{label}:{code}: {msg}".rstrip(": "))
+
+
+# ---- provider error shapes ------------------------------------------------------------------
+_CODE_KEYS = ("code", "errorCode", "error_code", "errCode", "resultCode")
+_TEXT_KEYS = ("text", "message", "msg", "errorMessage", "errMsg", "resultMsg")
+_ERRISH = re.compile(r"(?i)err|msg|message|status|code|text|level|result|reason|fault|detail")
+DIAG_VALUE_MAX = 120
+
+
+def _first(node: dict, keys: tuple[str, ...]) -> str | None:
+    for k in keys:
+        v = node.get(k)
+        if isinstance(v, str | int) and not isinstance(v, bool) and s(v):
+            return s(v)
+    return None
+
+
+def _error_in(node) -> tuple[bool, str | None, str | None]:
+    """(error signal?, code, text) for ONE node. A blank/null ``error`` is no signal (a
+    success envelope may carry empty error/message fields)."""
+    if not isinstance(node, dict):
+        return False, None, None
+    env_error = str(node.get("status") or "").strip().upper() == "ERROR"
+    e = node.get("error")
+    if isinstance(e, str) and e.strip():
+        return True, e.strip(), _first(node, _TEXT_KEYS)
+    if isinstance(e, dict) and e:
+        return True, _first(e, _CODE_KEYS), _first(e, _TEXT_KEYS) or _first(node, _TEXT_KEYS)
+    if e not in (None, [], {}) and not isinstance(e, str):
+        return True, None, None  # e.g. a list: an error, but not one we can read
+    if env_error:
+        return True, _first(node, _CODE_KEYS), _first(node, _TEXT_KEYS)
+    return False, None, None
+
+
+def find_provider_error(data, *roots: str) -> tuple[bool, str | None, str | None]:
+    """Error signal from a provider JSON body: the V-World ``response.status == "ERROR"``
+    envelope, each named root object, then the top level. Codes/texts may be flat strings
+    or nested dicts (``code``/``level``/``text``/``message``/``msg``)."""
+    if not isinstance(data, dict):
+        return False, None, None
+    nodes = [data.get("response")] + [data.get(r) for r in roots] + [data]
+    for n in nodes:
+        found = _error_in(n)
+        if found[0]:
+            return found
+    return False, None, None
+
+
+def _diag_value(v, secrets: list[str]) -> str:
+    from app.integrations.redact import scrub
+
+    if v is None:
+        return "null"
+    if isinstance(v, bool | int | float):
+        return repr(v)
+    if isinstance(v, str):
+        return repr(scrub(v, secrets)[:DIAG_VALUE_MAX])
+    if isinstance(v, dict):
+        return "{" + ",".join(sorted(scrub(str(k), secrets)[:40] for k in v)[:12]) + "}"
+    return type(v).__name__
+
+
+def response_diagnostic(data, status: int | None, conn: ConnectionConfig) -> str:
+    """SAFE description of an unrecognised response: HTTP status, top-level key names, the
+    key names of nested objects and the short scrubbed values of error-ish fields. Never
+    the raw body, never the key."""
+    from app.integrations.redact import scrub
+
+    secrets = [conn.api_key, normalize_key(conn.api_key)]
+    name = lambda k: scrub(str(k), secrets)[:40]  # noqa: E731
+    parts = [f"http={status if status is not None else '?'}"]
+    if not isinstance(data, dict):
+        parts.append(f"type={type(data).__name__}")
+        return " ".join(parts)
+    parts.append("keys=[" + ",".join(sorted(name(k) for k in data)[:12]) + "]")
+    values: list[str] = []
+
+    def errish(node: dict, depth: int) -> None:
+        for k, v in node.items():
+            if isinstance(v, dict) and depth < 2:
+                parts.append(f"{name(k)}=[" + ",".join(sorted(name(x) for x in v)[:12]) + "]")
+                errish(v, depth + 1)
+            elif _ERRISH.search(str(k)) or isinstance(v, list):
+                values.append(f"{name(k)}={_diag_value(v, secrets)}")
+
+    errish(data, 0)
+    return " ".join(parts + values[:10])[:300]
+
+
+def raise_unrecognised(data, status: int | None, conn: ConnectionConfig, label: str) -> None:
+    raise AdapterError(f"{label}: {response_diagnostic(data, status, conn)}")
 
 
 def s(v) -> str | None:

@@ -5,7 +5,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DistrictSyncReport } from "@/components/admin/DistrictSyncReport";
 import { PublicDataView } from "@/components/admin/PublicDataView";
 import { setCsrfToken } from "@/lib/api";
-import { validateDomain } from "@/lib/connections";
+import { describeProviderError, validateDomain } from "@/lib/connections";
+
+// follow-up: V-World error shapes (backend land_register._classify / common.response_diagnostic)
+describe("describeProviderError (V-World)", () => {
+  it("a domain mismatch says the registered domain differs", () => {
+    expect(describeProviderError("AdapterError: domain_mismatch:INVALID_DOMAIN: x (localhost)")).toMatch(/^V-World에 등록한 도메인과 달라요/);
+  });
+  it("INCORRECT_KEY keeps the key guidance and also points at the domain", () => {
+    const t = describeProviderError("FatalAdapterError: auth_failed:INCORRECT_KEY: 인증키 정보가 올바르지 않습니다.");
+    expect(t).toContain("인증키가 거부되었습니다");
+    expect(t).toContain("도메인");
+  });
+  it("an unrecognised response asks to pass on the diagnostic, not a security message", () => {
+    const t = describeProviderError("AdapterError: unrecognized_response: http=200 keys=[ladfrlVOList] ladfrlVOList=[error,message] domain='localhost'");
+    expect(t).toContain("응답을 해석하지 못했습니다");
+    expect(t).not.toContain("보안 정책");
+  });
+  it("quota stays the quota message", () => {
+    expect(describeProviderError("FatalAdapterError: quota_exceeded:OVER_REQUEST_LIMIT: x")).toContain("일일 호출 한도");
+  });
+});
 import { json, stubFetch, type Call } from "./admin-mock";
 
 // V-World development keys are registered with service URL `localhost`: the bare name is the only

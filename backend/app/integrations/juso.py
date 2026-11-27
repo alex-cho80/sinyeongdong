@@ -20,7 +20,14 @@ from app.integrations.base import (
     TestResult,
     TransientAdapterError,
 )
-from app.integrations.common import BaseHttpAdapter, as_list, i, provider_error, s
+from app.integrations.common import (
+    BaseHttpAdapter,
+    as_list,
+    i,
+    provider_error,
+    raise_unrecognised,
+    s,
+)
 
 MAX_PAGE_SIZE = 100  # not documented; conservative cap
 
@@ -82,8 +89,10 @@ class JusoAdapter(BaseHttpAdapter):
         results = data.get("results") if isinstance(data, dict) else None
         common = results.get("common") if isinstance(results, dict) else None
         if not isinstance(common, dict):
-            raise AdapterError("malformed_response:no_results_common")
+            raise_unrecognised(data, self._last_status, conn, "malformed_response:no_results_common")
         code = s(common.get("errorCode")) or ""
+        if not code:
+            raise_unrecognised(data, self._last_status, conn, "unrecognized_error")
         if code != "0":
             msg = common.get("errorMessage")
             if code in _FATAL:

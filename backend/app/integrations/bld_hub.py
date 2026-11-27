@@ -20,7 +20,16 @@ from app.integrations.base import (
     TestResult,
     TransientAdapterError,
 )
-from app.integrations.common import BaseHttpAdapter, as_list, d, i, provider_error, s, valid_pnu
+from app.integrations.common import (
+    BaseHttpAdapter,
+    as_list,
+    d,
+    i,
+    provider_error,
+    raise_unrecognised,
+    s,
+    valid_pnu,
+)
 
 TITLE_OP = "getBrTitleInfo"
 ATTACHED_OP = "getBrAtchJibunInfo"
@@ -109,14 +118,19 @@ class BldHubAdapter(BaseHttpAdapter):
         gw = data.get("OpenAPI_ServiceResponse")
         if isinstance(gw, dict):
             hdr = gw.get("cmmMsgHeader") or {}
-            self._raise_for(s(hdr.get("returnReasonCode")) or "?", hdr.get("errMsg"), conn)
+            gw_code = s(hdr.get("returnReasonCode")) if isinstance(hdr, dict) else None
+            if not gw_code:
+                raise_unrecognised(data, self._last_status, conn, "unrecognized_error")
+            self._raise_for(gw_code, hdr.get("errMsg"), conn)
         root = data.get("response", data)
         header = root.get("header") if isinstance(root, dict) else None
         if not isinstance(header, dict):
-            raise AdapterError("malformed_response:no_header")
+            raise_unrecognised(data, self._last_status, conn, "malformed_response:no_header")
         code = s(header.get("resultCode")) or ""
-        if not code or set(code) != {"0"}:
-            self._raise_for(code or "?", header.get("resultMsg"), conn)
+        if not code:
+            raise_unrecognised(data, self._last_status, conn, "unrecognized_error")
+        if set(code) != {"0"}:
+            self._raise_for(code, header.get("resultMsg"), conn)
         body = root.get("body") or {}
         items_obj = body.get("items") if isinstance(body, dict) else None
         raw = as_list(items_obj.get("item")) if isinstance(items_obj, dict) else []
