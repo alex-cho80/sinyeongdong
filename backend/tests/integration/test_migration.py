@@ -127,3 +127,37 @@ def test_0003_converts_decimal_ratios_to_fractions_and_back(mig_db):
                                   "WHERE voter_id = 'V-1'")).scalar() == "0.666667"
     finally:
         eng.dispose()
+
+
+# ---- 0006: parcel list source + confirmation status ------------------------------------------
+def test_0006_existing_lists_become_unconfirmed_and_downgrade_is_clean(mig_db):
+    from sqlalchemy.exc import IntegrityError
+
+    cfg = _cfg(mig_db)
+    command.upgrade(cfg, "0005")
+    eng = create_engine(mig_db)
+    try:
+        with eng.begin() as c:
+            c.execute(text("INSERT INTO districts (id, name) VALUES (gen_random_uuid(), '구역')"))
+            c.execute(text("INSERT INTO parcels (id, pnu) VALUES (gen_random_uuid(), '1111018200100010000')"))
+            c.execute(text("INSERT INTO district_parcels (id, district_id, parcel_id) "
+                           "SELECT gen_random_uuid(), d.id, p.id FROM districts d, parcels p"))
+        command.upgrade(cfg, "0006")
+        with eng.connect() as c:
+            row = c.execute(text("SELECT parcel_list_status, parcel_list_source, "
+                                 "parcel_list_confirmed_at FROM districts")).one()
+            assert tuple(row) == ("UNCONFIRMED", None, None)
+        for bad in ("UPDATE districts SET parcel_list_status = 'MAYBE'",
+                    "UPDATE districts SET parcel_list_status = 'CONFIRMED'"):  # no note/date
+            with pytest.raises(IntegrityError), eng.begin() as c:
+                c.execute(text(bad))
+        with eng.begin() as c:
+            c.execute(text("UPDATE districts SET parcel_list_status = 'CONFIRMED', "
+                           "parcel_list_confirmed_at = now(), parcel_list_confirm_note = '공문 1'"))
+        command.downgrade(cfg, "0005")
+        cols = {c["name"] for c in inspect(eng).get_columns("districts")}
+        assert not {c for c in cols if c.startswith("parcel_list_")}
+        with eng.connect() as c:
+            assert c.execute(text("SELECT count(*) FROM district_parcels")).scalar() == 1
+    finally:
+        eng.dispose()

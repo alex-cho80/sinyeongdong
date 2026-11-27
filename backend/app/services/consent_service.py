@@ -383,7 +383,8 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
             "voter_units": len(units),
             "excluded_units": sum(1 for u in units if u.excluded),
             "ownerships_by_source": by_source,
-            "official_list": scope.official_list,
+            # {present, source, status, confirmed_at} of the 편입 필지 목록
+            "official_list": data_checks.official_list_info(db, scope),
             # None until the official list exists (the check does not apply yet)
             "ownerships_outside_scope": data_checks.ownerships_outside_scope_count(db, scope),
         },
@@ -438,6 +439,14 @@ SUMMARY_KEYS = (
 
 
 SNAPSHOT_OUTDATED = "SNAPSHOT_OUTDATED"
+
+
+def official_list_of(data_source: dict | None) -> dict:
+    """The snapshot's list info as a dict; snapshots before migration 0006 stored a bool."""
+    v = (data_source or {}).get("official_list")
+    if isinstance(v, dict):
+        return v
+    return {"present": bool(v), "source": None, "status": None, "confirmed_at": None}
 
 
 def agree_incomplete_joint_of(res: dict) -> int:

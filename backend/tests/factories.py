@@ -63,13 +63,25 @@ def unit(db, b, ho, **kw):
     return u
 
 
-def official_list(db, *parcels, area=None):
-    """Create the district (if needed) and list ``parcels`` as 편입 필지."""
+def official_list(db, *parcels, area=None, confirmed=True):
+    """Create the district (if needed) and list ``parcels`` as 편입 필지.
+
+    ``confirmed`` (default True: these tests model a list the 구청 has confirmed) records the
+    confirmation; pass False to keep the list UNCONFIRMED (blocker OFFICIAL_LIST_UNCONFIRMED)."""
+    from datetime import UTC, datetime
+
     d = db.scalars(select(District).limit(1)).first()
     if d is None:
         d = District(name="신영동 정비구역", boundary_status="UNAVAILABLE")
         db.add(d)
         db.flush()
+    if confirmed:
+        d.parcel_list_status = "CONFIRMED"
+        d.parcel_list_confirmed_at = datetime.now(UTC)
+        d.parcel_list_confirm_note = "시험: 구청 확인 공문"
+    else:
+        d.parcel_list_status = "UNCONFIRMED"
+        d.parcel_list_confirmed_at = d.parcel_list_confirm_note = None
     for p in parcels:
         db.add(DistrictParcel(district_id=d.id, parcel_id=p.id, included_area_m2=area))
     db.flush()

@@ -35,6 +35,7 @@ from app.models import (
     Building,
     BuildingUnit,
     ConsentRecord,
+    District,
     DistrictBoundary,
     DistrictParcel,
     HousingType,
@@ -45,6 +46,7 @@ from app.models import (
     Source,
     VoterUnitRow,
 )
+from app.models.assets import PARCEL_LIST_CONFIRMED, PARCEL_LIST_UNCONFIRMED
 from app.services.scope import (
     OFFICIAL_LIST_MISSING,
     OUTSIDE_DISTRICT,
@@ -145,12 +147,49 @@ def has_mock_in_scope(db: Session, s: ScopeSql | None = None) -> bool:
     return bool(db.scalar(select(exists(_mock_rows(s).subquery().select()))))
 
 
+OFFICIAL_LIST_UNCONFIRMED = "OFFICIAL_LIST_UNCONFIRMED"
+
+
+def _listed_districts():
+    """Districts that have at least one 편입 필지 (their list exists)."""
+    return exists().where(DistrictParcel.district_id == District.id)
+
+
+def unconfirmed_list_where():
+    return _listed_districts() & (District.parcel_list_status != PARCEL_LIST_CONFIRMED)
+
+
+def official_list_info(db: Session, s: ScopeSql | None = None) -> dict:
+    """Snapshot/export view of the list: present?, source, status, confirmed_at. With several
+    listed districts the status is CONFIRMED only when every list is confirmed."""
+    s = s or scope_sql(db)
+    if not s.official_list:
+        return {"present": False, "source": None, "status": None, "confirmed_at": None}
+    rows = db.execute(
+        select(District.parcel_list_source, District.parcel_list_status,
+               District.parcel_list_confirmed_at)
+        .where(_listed_districts()).order_by(District.created_at, District.id)
+    ).all()
+    confirmed = all(st == PARCEL_LIST_CONFIRMED for _src, st, _at in rows)
+    sources = [src for src, _st, _at in rows if src]
+    dates = [at for _src, _st, at in rows if at is not None]
+    return {
+        "present": True,
+        "source": "; ".join(sources) or None,
+        "status": PARCEL_LIST_CONFIRMED if confirmed else PARCEL_LIST_UNCONFIRMED,
+        "confirmed_at": max(dates).isoformat() if confirmed and dates else None,
+    }
+
+
 def blocker_codes(db: Session, s: ScopeSql | None = None) -> list[str]:
     """Data-level reasons that force the result provisional (never a count)."""
     s = s or scope_sql(db)
     out: list[str] = []
     if not s.official_list:
         out.append(OFFICIAL_LIST_MISSING)
+    elif db.scalar(select(exists().where(unconfirmed_list_where()))):
+        # the list exists but the 구청 has not confirmed it: never an official result
+        out.append(OFFICIAL_LIST_UNCONFIRMED)
     if has_mock_in_scope(db, s):
         out.append(MOCK_DATA_PRESENT)
     return out
@@ -419,6 +458,22 @@ def _r_mock(_db, rows) -> list[dict]:
     return [{"kind": k, "id": i, "label": label} for k, i, label in rows]
 
 
+# ---- unconfirmed 편입 필지 목록 ----------------------------------------------------------------
+def _q_unconfirmed_list(_db):
+    n = (select(func.count(DistrictParcel.id))
+         .where(DistrictParcel.district_id == District.id).scalar_subquery())
+    return (
+        select(District.id, District.name, District.parcel_list_source, n.label("parcel_count"))
+        .where(unconfirmed_list_where())
+        .order_by(District.created_at, District.id)
+    )
+
+
+def _r_unconfirmed_list(_db, rows) -> list[dict]:
+    return [{"district_id": str(i), "district_name": name, "parcel_list_source": src,
+             "parcel_count": int(n)} for i, name, src, n in rows]
+
+
 # ---- incomplete co-owner consent (pre-merge fixes 3 / 6) --------------------------------------
 def _q_incomplete_joint(db):
     """Active, non-excluded multi-owner units marked AGREE whose co-owner consent does not count:
@@ -465,6 +520,10 @@ CHECKS: dict[str, Check] = {c.key: c for c in (
           "정비구역 편입 필지 목록(공식 목록)이 없습니다. 목록이 없으면 저장된 모든 자료로 "
           "잠정 집계만 하며 공식 동의율은 산정하지 않습니다.",
           _q_list_missing, _r_list_missing),
+    Check("official_list_unconfirmed", "구청 확인 전 편입 필지 목록", "blocker",
+          "편입 필지 목록이 있지만 구청 확인이 기록되지 않았습니다. 확인 전에는 공식 동의율을 "
+          "산정하지 않고 잠정으로만 보입니다. 구청 확인 후 슈퍼관리자가 '구청 확인 표시'를 하세요.",
+          _q_unconfirmed_list, _r_unconfirmed_list),
     Check("mock_data_present", "시험(MOCK) 데이터 포함", "blocker",
           "산정 대상에 시험용(MOCK) 데이터가 섞여 있습니다. 시험 데이터가 있으면 공식 동의율을 "
           "산정하지 않습니다. 실제 자료로 바꾸거나 지우세요.",

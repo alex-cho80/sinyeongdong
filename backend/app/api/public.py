@@ -67,6 +67,15 @@ BASIS_NOTE = (
     "공식(잠정) 동의율 = 승인된 정책과 검증된 동의서 기준으로 산정하며, "
     "정책 미승인·소유권 미확인 상태이면 산정 불가 또는 잠정 값입니다."
 )
+# Why a result is 잠정, in words (data-level blockers only; never a count). A status that is
+# not established is said as such, never shown as 0% (docs/09).
+PROVISIONAL_REASON_TEXT = {
+    "OFFICIAL_LIST_MISSING": "편입 필지 목록 없음 (잠정)",
+    "OFFICIAL_LIST_UNCONFIRMED": "편입 필지 목록 미확인 (잠정)",
+    "MOCK_DATA_PRESENT": "시험 데이터 포함 (잠정)",
+    "AREA_RULE_NOT_IMPLEMENTED": "면적 요건 판정 미구현 (잠정)",
+    "SNAPSHOT_OUTDATED": "재계산 전 이전 결과 (잠정)",
+}
 SUPPRESSION_NOTE = " 일부 집계는 개인 식별 방지를 위해 표시하지 않습니다."
 
 _cache: tuple[float, dict] | None = None
@@ -247,6 +256,8 @@ def build_summary(db: Session) -> dict:
         by_housing_type=_housing(db, min_cell),
         data_source=_data_source(db),
         basis_note=note,
+        provisional_reasons=[PROVISIONAL_REASON_TEXT[b] for b in (res.get("blockers") or [])
+                             if b in PROVISIONAL_REASON_TEXT] if status == "PROVISIONAL" else [],
     ).model_dump(mode="json")
 
 

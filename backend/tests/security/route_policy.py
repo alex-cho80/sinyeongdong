@@ -103,6 +103,9 @@ POLICY: dict[tuple[str, str], Policy] = {
     ("GET", "/api/admin/districts"): _s(ALL5),
     ("POST", "/api/admin/districts"): _s(ADMIN_SET, True),
     ("PUT", "/api/admin/districts/{district_id}"): _s(ADMIN_SET, True),
+# recording / withdrawing the 구청's confirmation of the 편입 필지 목록 (gates OFFICIAL)
+("PUT", "/api/admin/districts/{district_id}/parcel-list/confirm"): _s(SUPER_ONLY, True),
+("PUT", "/api/admin/districts/{district_id}/parcel-list/unconfirm"): _s(SUPER_ONLY, True),
     # ---- GIS -------------------------------------------------------------------
     ("GET", "/api/admin/gis/status"): _s(ALL5),
     ("GET", "/api/admin/gis/parcels.geojson"): _s(ALL5),

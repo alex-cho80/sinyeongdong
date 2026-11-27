@@ -21,6 +21,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base, IdTimestampMixin, SourceMixin, enum_check, source_check, str_enum
 
 
+PARCEL_LIST_UNCONFIRMED = "UNCONFIRMED"
+PARCEL_LIST_CONFIRMED = "CONFIRMED"
+
+
 class HousingType(str, Enum):
     DETACHED = "DETACHED"
     MULTI_HOUSEHOLD = "MULTI_HOUSEHOLD"
@@ -40,6 +44,28 @@ class District(IdTimestampMixin, Base):
     change_notice: Mapped[str | None] = mapped_column(Text)
     boundary_status: Mapped[str] = mapped_column(
         String(30), default="UNKNOWN", server_default="UNKNOWN", nullable=False
+    )
+    # 편입 필지 목록 (DistrictParcel rows of this district): where it came from and whether
+    # the 구청 confirmed it. UNCONFIRMED keeps every result provisional
+    # (OFFICIAL_LIST_UNCONFIRMED); a new list import resets it (migration 0006).
+    parcel_list_source: Mapped[str | None] = mapped_column(String(500))
+    parcel_list_status: Mapped[str] = mapped_column(
+        String(12), default=PARCEL_LIST_UNCONFIRMED, server_default=PARCEL_LIST_UNCONFIRMED,
+        nullable=False,
+    )
+    parcel_list_confirmed_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
+    )
+    parcel_list_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    parcel_list_confirm_note: Mapped[str | None] = mapped_column(String(500))
+
+    __table_args__ = (
+        CheckConstraint(
+            "parcel_list_status IN ('UNCONFIRMED', 'CONFIRMED')", name="parcel_list_status"),
+        CheckConstraint(
+            "parcel_list_status = 'UNCONFIRMED' OR (parcel_list_confirmed_at IS NOT NULL "
+            "AND parcel_list_confirm_note IS NOT NULL)",
+            name="parcel_list_confirmation"),
     )
 
 

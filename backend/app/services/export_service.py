@@ -165,6 +165,10 @@ def _calculation(db: Session) -> Report:
             out.append([f"counts_by_intent.{k}", v])
         out.append(["reasons", "; ".join(s.get("reasons") or [])])
         out.append(["blockers", "; ".join(s.get("blockers") or [])])
+        snap = svc.latest_snapshot(db)
+        info = svc.official_list_of((snap.result or {}).get("data_source") if snap else None)
+        for k in ("present", "source", "status", "confirmed_at"):
+            out.append([f"official_list.{k}", info.get(k)])
     # spec 7 items 2-3 (live, same scope); empty value = unknown, never 0
     for k, v in data_checks.area_metrics(db).items():
         out.append([f"area.{k}", v])

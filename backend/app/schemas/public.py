@@ -59,3 +59,5 @@ class PublicSummary(BaseModel):
     by_housing_type: list[HousingBucket]
     data_source: Literal["MOCK", "REAL", "MIXED", "NONE"]
     basis_note: str
+    # Korean reasons a PROVISIONAL result is not official (e.g. 편입 필지 목록 미확인 (잠정))
+    provisional_reasons: list[str] = []

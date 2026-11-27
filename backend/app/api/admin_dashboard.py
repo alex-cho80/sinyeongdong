@@ -33,7 +33,7 @@ from app.models import (
 from app.security.crypto import decrypt
 from app.security.rbac import Role, require_role
 from app.services import data_checks
-from app.services.consent_service import effective_result, latest_snapshot
+from app.services.consent_service import effective_result, latest_snapshot, official_list_of
 
 router = APIRouter(prefix="/api/admin", tags=["admin-dashboard"])
 
@@ -130,6 +130,8 @@ def _latest_snapshot(db: Session) -> dict | None:
         "unverified_asset_count": ds.get("unverified_asset_count"),
         "blockers": r.get("blockers"),
         "reasons": r.get("reasons"),
+        # {present, source, status, confirmed_at}; older snapshots stored only a boolean
+        "official_list": official_list_of(ds),
     }
 
 
