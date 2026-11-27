@@ -687,7 +687,7 @@ def test_column_map_and_missing_required_column(sclient, login_as, up):
     r = up(csrf, "parcels", c, column_map={"필지번호": "pnu", "주소": "address"})
     assert r.status_code == 201, r.text
     s = r.json()["summary"]
-    assert s["valid"] == 2 and s["ignored_columns"] == 1
+    assert s["valid"] == 2 and s["ignored_columns"] == ["지목"]  # names, shown by the wizard
     assert up(csrf, "parcels", c).status_code == 422  # pnu column not found
     assert up(csrf, "parcels", c, column_map={"필지번호": "nonsense"}).status_code == 422
     assert up(csrf, "parcels", c, column_map={"필지번호": "pnu", "주소": "pnu"}).status_code == 422

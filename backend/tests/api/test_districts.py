@@ -48,10 +48,13 @@ def mk_district(db, name="테스트구역"):
     return d
 
 
-def upload(sclient, csrf, content, district_id=None, kind="district_parcels", filename="d.csv"):
+def upload(sclient, csrf, content, district_id=None, kind="district_parcels", filename="d.csv",
+           source="시험 목록"):
     data = {"kind": kind}
     if district_id is not None:
         data["district_id"] = str(district_id)
+    if kind == "district_parcels" and source is not None:
+        data["parcel_list_source"] = source  # required since the list source/status feature
     return sclient.post(
         IMP, files={"file": (filename, content, "text/csv")}, data=data, headers={H: csrf}
     )
@@ -162,7 +165,7 @@ def test_district_parcels_requires_district_id(sclient, login_as, db_session):
     # and is not a file column
     r = upload(sclient, csrf, csv_bytes(["district_id", "pnu"], [[d.id, pnu(1)]]), d.id)
     assert r.status_code == 201, r.text
-    assert r.json()["summary"]["ignored_columns"] == 1
+    assert r.json()["summary"]["ignored_columns"] == ["district_id"]
 
 
 def test_district_parcels_preview_writes_nothing(sclient, login_as, db_session):

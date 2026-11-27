@@ -232,6 +232,148 @@ def test_confirm_refused_for_an_empty_list_and_unknown_district(sclient, as_role
     assert r.status_code == 404
 
 
+# ---- list import: 출처 + status reset + rollback -----------------------------------------------
+# The user's draft file layout (편입필지_목록_초안_구청미확인.csv): pnu,법정동,지번,지목,면적_m2,출처,구청확인.
+# The zone spans 신영동 (1111018600) and 구기동 (1111018200).
+USER_HEADER = "pnu,법정동,지번,지목,면적_m2,출처,구청확인"
+SINYOUNG = "1111018600102140000"
+GUGI = "1111018200100150000"
+FILE_SOURCE = "네이버 지적도 + 토지대장 API (자체 작성)"
+
+
+def _user_csv(*pnus, source=FILE_SOURCE) -> bytes:
+    rows = [USER_HEADER] + [
+        f"{p},{'구기동' if p.startswith('1111018200') else '신영동'},{int(p[11:15])},대,123.4,{source},N"
+        for p in pnus]
+    return ("\n".join(rows) + "\n").encode("utf-8")
+
+
+def _district(db, name="신영동 정비구역"):
+    d = District(name=name)
+    db.add(d)
+    db.commit()
+    return d
+
+
+def _upload(sclient, csrf, d, content, source=None):
+    data = {"kind": "district_parcels", "district_id": str(d.id)}
+    if source is not None:
+        data["parcel_list_source"] = source
+    return sclient.post(IMP, files={"file": ("편입필지.csv", content, "text/csv")},
+                        data=data, headers={H: csrf})
+
+
+def _approve(sclient, csrf, bid):
+    return sclient.post(f"{IMP}/{bid}/approve", json={"skip_error_rows": False}, headers={H: csrf})
+
+
+def _rollback(sclient, csrf, bid, force=False):
+    return sclient.post(f"{IMP}/{bid}/rollback", json={"force_partial": force}, headers={H: csrf})
+
+
+def test_users_draft_csv_imports_with_form_source_and_stubs(sclient, as_role, db_session):
+    d = _district(db_session)
+    csrf = as_role()
+    r = _upload(sclient, csrf, d, _user_csv(SINYOUNG, GUGI), source="  자체 작성 초안(구청 미확인)  ")
+    assert r.status_code == 201, r.text
+    s = r.json()["summary"]
+    assert s["valid"] == 2 and s["error_rows"] == 0, s
+    # every extra column is reported by name (visible note); 면적_m2 is NOT mapped to 편입면적
+    assert s["ignored_columns"] == ["법정동", "지번", "지목", "면적_m2", "출처", "구청확인"]
+    assert s["columns"] == ["pnu"]
+    assert s["parcel_list_source"] == "자체 작성 초안(구청 미확인)"  # the form value wins
+    assert s["parcel_list_source_from"] == "form"
+    r = _approve(sclient, csrf, r.json()["id"])
+    assert r.status_code == 200, r.text
+    db_session.expire_all()
+    pnus = set(db_session.scalars(select(Parcel.pnu)))
+    assert {SINYOUNG, GUGI} <= pnus  # Parcel stubs created for the FK (구기동 included)
+    areas = db_session.scalars(select(DistrictParcel.included_area_m2)).all()
+    assert len(areas) == 2 and all(a is None for a in areas)
+    dd = db_session.get(District, d.id)
+    assert dd.parcel_list_source == "자체 작성 초안(구청 미확인)"
+    assert dd.parcel_list_status == "UNCONFIRMED"
+
+
+def test_source_is_prefilled_from_the_file_when_the_form_is_empty(sclient, as_role, db_session):
+    d = _district(db_session)
+    csrf = as_role()
+    for form in (None, "", "   "):
+        r = _upload(sclient, csrf, d, _user_csv(SINYOUNG), source=form)
+        assert r.status_code == 201, r.text
+        s = r.json()["summary"]
+        assert s["parcel_list_source"] == FILE_SOURCE and s["parcel_list_source_from"] == "file"
+        sclient.post(f"{IMP}/{r.json()['id']}/discard", headers={H: csrf})
+
+
+def test_source_is_required(sclient, as_role, db_session):
+    d = _district(db_session)
+    csrf = as_role()
+    r = _upload(sclient, csrf, d, f"pnu\n{SINYOUNG}\n".encode())
+    assert r.status_code == 422 and r.json()["detail"] == "parcel_list_source_required"
+    r = _upload(sclient, csrf, d, _user_csv(SINYOUNG, source=""), source="")
+    assert r.status_code == 422 and r.json()["detail"] == "parcel_list_source_required"
+    r = _upload(sclient, csrf, d, _user_csv(SINYOUNG), source="x" * 501)
+    assert r.status_code == 422
+    # only the list import takes a source
+    r = sclient.post(IMP, files={"file": ("p.csv", f"pnu\n{SINYOUNG}\n".encode(), "text/csv")},
+                     data={"kind": "parcels", "parcel_list_source": "x"}, headers={H: csrf})
+    assert r.status_code == 422
+
+
+def _confirm(sclient, csrf, d, note="구청 공문 2026-1"):
+    r = sclient.put(f"{D}/{d.id}/parcel-list/confirm", json={"note": note}, headers={H: csrf})
+    assert r.status_code == 200, r.text
+
+
+def test_a_new_list_import_resets_the_confirmation(sclient, as_role, db_session):
+    d = _district(db_session)
+    csrf = as_role()
+    _approve(sclient, csrf, _upload(sclient, csrf, d, _user_csv(SINYOUNG), source="A").json()["id"])
+    _confirm(sclient, csrf, d)
+    bid = _upload(sclient, csrf, d, _user_csv(GUGI), source="B").json()["id"]
+    assert _approve(sclient, csrf, bid).status_code == 200
+    db_session.expire_all()
+    dd = db_session.get(District, d.id)
+    assert (dd.parcel_list_status, dd.parcel_list_source) == ("UNCONFIRMED", "B")
+    assert dd.parcel_list_confirmed_at is None and dd.parcel_list_confirm_note is None
+    assert dd.parcel_list_confirmed_by is None
+    assert OFFICIAL_LIST_UNCONFIRMED in svc.latest_snapshot(db_session).result["blockers"]
+    approvals = db_session.scalars(select(AuditLog).where(AuditLog.action == "import.approve")).all()
+    assert sorted(a.detail["parcel_list_source"] for a in approvals) == ["A", "B"]
+    assert all(a.detail["parcel_list_reset"] is True for a in approvals)
+
+
+def test_rollback_restores_the_previous_source_and_confirmation(sclient, as_role, db_session):
+    d = _district(db_session)
+    csrf = as_role()
+    _approve(sclient, csrf, _upload(sclient, csrf, d, _user_csv(SINYOUNG), source="A").json()["id"])
+    _confirm(sclient, csrf, d, note="공문 A")
+    db_session.expire_all()
+    before = db_session.get(District, d.id).parcel_list_confirmed_at
+    bid = _upload(sclient, csrf, d, _user_csv(GUGI), source="B").json()["id"]
+    _approve(sclient, csrf, bid)
+    assert _rollback(sclient, csrf, bid).status_code == 200
+    db_session.expire_all()
+    dd = db_session.get(District, d.id)
+    assert (dd.parcel_list_source, dd.parcel_list_status) == ("A", "CONFIRMED")
+    assert dd.parcel_list_confirm_note == "공문 A" and dd.parcel_list_confirmed_at == before
+
+
+def test_rollback_after_a_later_confirmation_leaves_the_list_unconfirmed(sclient, as_role, db_session):
+    d = _district(db_session)
+    csrf = as_role()
+    _approve(sclient, csrf, _upload(sclient, csrf, d, _user_csv(SINYOUNG), source="A").json()["id"])
+    bid = _upload(sclient, csrf, d, _user_csv(GUGI), source="B").json()["id"]
+    _approve(sclient, csrf, bid)
+    _confirm(sclient, csrf, d, note="공문 B")  # confirms the list WITH the B rows
+    assert _rollback(sclient, csrf, bid).status_code == 200
+    db_session.expire_all()
+    dd = db_session.get(District, d.id)
+    # the list changed again since that confirmation: it must be confirmed anew
+    assert dd.parcel_list_status == "UNCONFIRMED" and dd.parcel_list_confirmed_at is None
+
+
 def test_confirm_twice_is_409(sclient, as_role, db_session):
     d = _listed_district(db_session, confirmed=True)
     r = sclient.put(f"{D}/{d.id}/parcel-list/confirm", json={"note": "x"}, headers={H: as_role()})

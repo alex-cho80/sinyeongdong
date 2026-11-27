@@ -58,6 +58,7 @@ from app.models import (
     VoterUnitRow,
 )
 from app.config import get_settings
+from app.models.assets import PARCEL_LIST_UNCONFIRMED
 from app.models.system import BatchStatus
 from app.schemas.admin import (
     PNU,
@@ -301,8 +302,12 @@ def _known(kind: str) -> set[str]:
     return s["required"] | s["optional"] | FORBIDDEN | {CONTACT}
 
 
+IGNORED_NAME_MAX = 50
+IGNORED_LIST_MAX = 30
+
+
 def map_columns(kind: str, headers: list[str], column_map: dict[str, str] | None):
-    """-> ([(index, canonical)], number of ignored columns)."""
+    """-> ([(index, canonical)], names of the ignored header cells, in file order)."""
     known = _known(kind)
     cmap = {clean_text(k): v for k, v in (column_map or {}).items()}
     for v in cmap.values():
@@ -310,14 +315,15 @@ def map_columns(kind: str, headers: list[str], column_map: dict[str, str] | None
             raise ImportRejected(422, "column_map refers to an unknown column")
     used: dict[str, int] = {}
     cols: list[tuple[int, str]] = []
-    ignored = 0
+    ignored: list[str] = []
     for i, h in enumerate(headers):
         h = clean_text(h)
         if not h:
             continue
         target = cmap.get(h) or (_norm_header(h) if _norm_header(h) in known else None)
         if target is None:
-            ignored += 1
+            if len(ignored) < IGNORED_LIST_MAX:
+                ignored.append(h[:IGNORED_NAME_MAX])
             continue
         if target in used:
             raise ImportRejected(422, f"column '{target}' is given more than once")
@@ -694,9 +700,30 @@ def _check_against_db(
             seen.add(vid)
 
 
+SOURCE_MAX = 500
+_SOURCE_HEADERS = {"출처", "source", "parcel_list_source"}
+
+
+def _source_from_file(table: list[list[str]]) -> str | None:
+    """Distinct non-empty values of a 출처/source column (the form value wins over this)."""
+    if not table:
+        return None
+    idx = [i for i, h in enumerate(table[0]) if clean_text(str(h)).lower() in _SOURCE_HEADERS]
+    if not idx:
+        return None
+    seen: list[str] = []
+    for row in table[1:]:
+        for i in idx:
+            v = clean_text(str(row[i])) if i < len(row) else ""
+            if v and v not in seen:
+                seen.append(v)
+    return "; ".join(seen)[:SOURCE_MAX] or None
+
+
 def create_preview(
     db: Session, actor: User, kind: str, filename: str | None, data: bytes,
     column_map: dict | None, can_contact: bool, district_id: uuid.UUID | None = None,
+    parcel_list_source: str | None = None,
 ) -> ImportBatch:
     if kind == "district_parcels":
         if district_id is None:
@@ -705,6 +732,11 @@ def create_preview(
             raise ImportRejected(404, "district not found")
     elif district_id is not None:
         raise ImportRejected(422, "district_id is only valid for district_parcels")
+    elif parcel_list_source is not None:
+        raise ImportRejected(422, "parcel_list_source is only valid for district_parcels")
+    form_source = clean_text(parcel_list_source or "")
+    if len(form_source) > SOURCE_MAX:
+        raise ImportRejected(422, "parcel_list_source is too long (max 500)")
     name = display_filename(filename)
     purge_expired(db)
     open_previews = db.scalar(
@@ -717,6 +749,14 @@ def create_preview(
     entries, summary = build_preview(db, kind, table, column_map, can_contact, district_id)
     if district_id is not None:
         summary["district_id"] = str(district_id)
+    if kind == "district_parcels":
+        # 편입 필지 목록 출처: required; the form value wins, else the file's 출처 column
+        file_source = _source_from_file(table)
+        source = form_source or file_source
+        if not source:
+            raise ImportRejected(422, "parcel_list_source_required")
+        summary["parcel_list_source"] = source
+        summary["parcel_list_source_from"] = "form" if form_source else "file"
     batch = ImportBatch(
         kind=kind, filename=name, status=BatchStatus.PREVIEW, summary=summary,
         parsed_rows=entries, created_by=actor.id,
@@ -903,6 +943,62 @@ def _apply_district_parcels(db, batch, actor, rows, undo: dict):
     }
 
 
+_LIST_FIELDS = ("parcel_list_source", "parcel_list_status", "parcel_list_confirmed_by",
+                "parcel_list_confirmed_at", "parcel_list_confirm_note")
+
+
+def _list_state(d: District) -> dict:
+    return {
+        "parcel_list_source": d.parcel_list_source,
+        "parcel_list_status": d.parcel_list_status,
+        "parcel_list_confirmed_by": str(d.parcel_list_confirmed_by) if d.parcel_list_confirmed_by else None,
+        "parcel_list_confirmed_at": d.parcel_list_confirmed_at.isoformat() if d.parcel_list_confirmed_at else None,
+        "parcel_list_confirm_note": d.parcel_list_confirm_note,
+    }
+
+
+def _reset_parcel_list(db: Session, district_id: uuid.UUID, source: str | None) -> dict:
+    """A changed list must be confirmed again: set the new source, status UNCONFIRMED, clear
+    the confirmation. Returns {"before", "after"} for the rollback."""
+    d = db.scalars(select(District).where(District.id == district_id).with_for_update()).one()
+    before = _list_state(d)
+    d.parcel_list_source = source
+    d.parcel_list_status = PARCEL_LIST_UNCONFIRMED
+    d.parcel_list_confirmed_by = None
+    d.parcel_list_confirmed_at = None
+    d.parcel_list_confirm_note = None
+    db.flush()
+    return {"district_id": str(district_id), "before": before, "after": _list_state(d)}
+
+
+def _restore_parcel_list(db: Session, undo_list: dict | None) -> str:
+    """Rollback of a list import: restore the previous source/status when the district is
+    still exactly as that approval left it; otherwise (e.g. confirmed since) leave it
+    UNCONFIRMED — the rollback changes the list again, so it must be re-confirmed."""
+    if not undo_list:
+        return "none"
+    d = db.scalars(select(District).where(District.id == uuid.UUID(undo_list["district_id"]))
+                   .with_for_update()).first()
+    if d is None:
+        return "none"
+    if _list_state(d) == undo_list["after"]:
+        b = undo_list["before"]
+        d.parcel_list_source = b["parcel_list_source"]
+        d.parcel_list_status = b["parcel_list_status"]
+        d.parcel_list_confirmed_by = uuid.UUID(b["parcel_list_confirmed_by"]) if b["parcel_list_confirmed_by"] else None
+        d.parcel_list_confirmed_at = datetime.fromisoformat(b["parcel_list_confirmed_at"]) if b["parcel_list_confirmed_at"] else None
+        d.parcel_list_confirm_note = b["parcel_list_confirm_note"]
+        outcome = "restored"
+    else:
+        d.parcel_list_status = PARCEL_LIST_UNCONFIRMED
+        d.parcel_list_confirmed_by = None
+        d.parcel_list_confirmed_at = None
+        d.parcel_list_confirm_note = None
+        outcome = "unconfirmed"
+    db.flush()
+    return outcome
+
+
 def _apply_consents(db, batch, actor, rows, undo: dict):
     entries = []
     applied = unchanged = skipped = 0
@@ -1030,6 +1126,11 @@ def approve_batch(db: Session, batch_id: uuid.UUID, actor: User, skip_error_rows
             counts = _apply_consents(db, batch, actor, valid, undo)
         elif kind == "district_parcels":
             counts = _apply_district_parcels(db, batch, actor, valid, undo)
+            undo["parcel_list"] = _reset_parcel_list(
+                db, uuid.UUID((batch.summary or {})["district_id"]),
+                (batch.summary or {}).get("parcel_list_source"))
+            counts["parcel_list_source"] = (batch.summary or {}).get("parcel_list_source")
+            counts["parcel_list_reset"] = True
             undo["fp"] = {
                 str(o.id): fingerprint(o) for o in _created_rows(db, kind, batch.id)}
         else:
@@ -1275,6 +1376,7 @@ def rollback_batch(db: Session, batch_id: uuid.UUID, actor: User, force_partial:
                 db.execute(delete(Parcel).where(Parcel.id.in_(chunk)))
             db.flush()
             removed = len(rm_links) + len(rm_stubs)
+            list_outcome = _restore_parcel_list(db, (batch.undo or {}).get("parcel_list"))
         else:
             rows = _created_rows(db, batch.kind, batch.id)
             conflicts, removable = _conflicts_for(db, batch, rows)
@@ -1286,6 +1388,8 @@ def rollback_batch(db: Session, batch_id: uuid.UUID, actor: User, force_partial:
             "removed": removed, "conflicts": conflicts[:ERROR_CAP],
             "conflict_count": len(conflicts), "forced": bool(conflicts),
         }
+        if batch.kind == "district_parcels":
+            report["parcel_list"] = list_outcome
         batch.status = BatchStatus.ROLLED_BACK
         batch.summary = {**(batch.summary or {}), "rollback": report}
         write_audit(

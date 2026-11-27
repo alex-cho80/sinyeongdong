@@ -233,7 +233,7 @@ def test_consent_import_cannot_set_joint_counts(sclient, admin, db_session):
                      data={"kind": "consents"}, headers={H: admin})
     assert r.status_code == 201, r.text
     s = r.json()["summary"]
-    assert s["ignored_columns"] == 2
+    assert s["ignored_columns"] == ["joint_agree_count", "joint_total_count"]
     assert not {"joint_agree_count", "joint_total_count"} & set(s["columns"])
     r = sclient.post(f"/api/admin/imports/{r.json()['id']}/approve", json={}, headers={H: admin})
     assert r.status_code == 200, r.text
