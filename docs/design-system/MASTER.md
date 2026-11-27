@@ -9,8 +9,9 @@
 >   **Pretendard**, self-hosted from `frontend/public/fonts/pretendard/` (author's unmodified
 >   KS X 1001 subsets, 400/600/700 woff2, SIL OFL 1.1 — `LICENSE.txt` beside it; the licence reserves
 >   the font name, so we never subset/alter the files ourselves). Never `@import` Google Fonts.
-> - **Scope:** only the public dashboard (`/`) uses these tokens (`pub-*` Tailwind colours,
->   `font-public`); the admin screens keep their current tokens until a later round.
+> - **Scope:** the public dashboard (`/`) uses these tokens (`pub-*` Tailwind colours, `font-public`);
+>   since item J the admin 종합 대시보드 (`/admin`) uses the `pub-*` colours too (system font; see
+>   `pages/admin-dashboard.md`). Other admin screens keep their current tokens.
 > - **Consent colours:** green `#007A5E` 동의, blue `#0369A1` 공유자 동의 확인 중, vermillion `#C2410C`
 >   비동의, ochre `#A16207` 보류, slate `#64748B` 미확인 — each >= 3:1 on white and each with its own
 >   pattern (solid / 45° stripes / -45° stripes / dots / grid) and a text label; colour is never alone.

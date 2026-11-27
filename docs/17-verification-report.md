@@ -400,3 +400,9 @@ Alembic(스크래치 DB): `upgrade head` → `alembic check` "No new upgrade ope
 사용자 Ruling에 따라 소유자 없는 호에서도 동의 선택이 동작한다(확인 후 그 호의 임시 소유자 "… 소유자(미확인)"를 만들고 같은 동작에서 동의 저장). 산정은 소유자 기준 그대로이며 임시 소유자의 소유 정보는 미검증이라 공식 동의율이 나오지 않는다(테스트). 이름 확정은 voter_id·동의 유지, 실제 소유자로 바꾸면 동의 대상이 새로 만들어져 다시 입력(자동 이월 없음 — 실제 소유자가 다른 자산도 가질 수 있음). 관리자 일괄 생성(개수 확인), 소유자 관리 필터·배지, 검증 경고, 대시보드 숫자. 동의서 검토자는 원래 동의 상태를 입력하지 못하므로 임시 소유자도 만들 수 없다. 알려진 한계: 같은 사람의 여러 호가 명부 확보 전까지 따로 잡힌다(`docs/09` §3.3). 이전 단언 중 "소유자 없으면 선택 비활성"을 가정한 것(단위 2·e2e 2)은 새 규칙으로 갱신.
 
 게이트(`pmf`): `security-checks.sh all` → `GATE_EXIT=0` — 백엔드 `1214 passed, 1 warning in 184.21s`, Vitest `Tests 408 passed (408)`, tsc 통과, 빌드 점검 `73 PASS / 0 FAIL`; 전체 e2e `46 passed, 4 skipped`(`E2E_EXIT=0`); 마이그레이션 왕복 head `0011`, `alembic check` "No new upgrade operations detected."
+
+### 12.5 정직한 세대 지표 ((I)) · 관리자 종합 대시보드 개편 ((J))
+
+(I) 세대수·가구수는 "건축물대장 기준"으로 이름을 바꾸고 0으로 적힌 건축물 수와 안내를 붙였으며, 가져온 전유부(호) 수와 대상 건축물 수를 따로 보여 준다(실제 세대수로 표시하지 않음). 게이트 `GATE_EXIT=0`(백엔드 `1219 passed`, Vitest `411 passed`, 빌드 `73/0`), e2e `46 passed, 4 skipped`.
+
+(J) `/admin` 개편(`docs/design-system/pages/admin-dashboard.md`): 두 동의율 + 잠정 사유(수정 화면 링크), 해야 할 일(실제 상태에서 파생), 관리자 원자료 구성 막대(산정 불가면 비율 숨김), 자료 확보 현황, (I) 세대 지표, 연결 상태 + 최근 작업(건수만, 파일 이름·오류 문구 없음), 빈·로딩·오류 상태. 게이트(`pmf`): `GATE_EXIT=0` — 백엔드 `1221 passed, 1 warning in 197.33s`, Vitest `Tests 417 passed (417)`, 빌드 점검 `73 PASS / 0 FAIL`; 전체 e2e `48 passed, 4 skipped`(`E2E_EXIT=0`).

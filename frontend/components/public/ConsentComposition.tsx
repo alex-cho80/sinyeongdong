@@ -53,9 +53,10 @@ function items(counts: PublicSummary["counts"]): Item[] {
  * number and there is at least one target — a suppressed cell makes the shares unknowable, never 0)
  * and the legend with each count. 미확인 is not 비동의, 보류 is not 미확인: four separate cells.
  */
-export function ConsentComposition({ counts }: { counts: PublicSummary["counts"] }) {
+export function ConsentComposition({ counts, shares = true }: { counts: PublicSummary["counts"]; shares?: boolean }) {
   const list = items(counts);
-  const numeric = list.every((i) => !isSuppressed(i.value));
+  // shares=false (the rate itself is undetermined): counts only, no bar and no percentages
+  const numeric = shares && list.every((i) => !isSuppressed(i.value));
   const total = numeric ? list.reduce((s, i) => s + (i.value as number), 0) : 0;
   const share = (v: Count) => (numeric && total > 0 && !isSuppressed(v) && v > 0 ? v / total : null);
   const summary = list

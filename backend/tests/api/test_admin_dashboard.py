@@ -274,3 +274,53 @@ def test_dashboard_household_metrics_are_register_figures_plus_imported_units(sc
     assert h == {"households": 6, "households_unknown_buildings": 0, "households_zero_buildings": 1,
                  "dwellings": None, "dwellings_unknown_buildings": 1,
                  "exclusive_units": 2, "exclusive_units_buildings": 1}
+
+
+# ---- (J) work queue, coverage and recent activity (counts only, no personal data) -----------------
+def test_dashboard_coverage_work_and_recent_activity(sclient, login_as, db_session):
+    from datetime import UTC, datetime, timedelta
+
+    from app.models import AssetType, BuildingUnit, ImportBatch, Owner
+    from tests import factories as f
+
+    o = f.owner(db_session, "홍길동")
+    p1 = f.parcel(db_session, "1" * 19, o)
+    p2 = f.parcel(db_session, "2" * 19)
+    p1.geom = "SRID=4326;MULTIPOLYGON(((127 37,127.001 37,127.001 37.001,127 37.001,127 37)))"
+    f.official_list(db_session, p1, p2, confirmed=False)
+    named = f.building(db_session, "W-1", p1, name="가빌라")
+    f.building(db_session, "W-2", p2)
+    u1 = BuildingUnit(building_id=named.id, ho="101")
+    u2 = BuildingUnit(building_id=named.id, ho="102")
+    db_session.add_all([u1, u2])
+    db_session.flush()
+    f.own(db_session, o, AssetType.UNIT, u1)
+    db_session.add(Owner(display_name="임시 101호 소유자(미확인)", is_provisional=True))
+    c = _conn(db_session, ServiceKind.ADDRESS)
+    now = datetime.now(UTC)
+    db_session.add(ApiSyncLog(connection_id=c.id, started_at=now - timedelta(minutes=5), finished_at=now,
+                              ok=False, fetched=12, error="auth_failed:401 key=SECRET"))
+    db_session.add(ImportBatch(kind="owners", filename="홍길동_명부.xlsx", status="APPROVED",
+                               summary={"rows": 10, "valid": 9, "errors": [{"row": 3, "value": "010-1234-5678"}]}))
+    db_session.commit()
+    login_as("READ_ONLY")
+    body = sclient.get("/api/admin/dashboard").json()
+    assert body["coverage"] == {"parcels": 2, "parcels_with_geom": 1, "buildings": 2, "buildings_named": 1,
+                                "units": 2, "unit_buildings": 1, "owners": 2, "owners_provisional": 1}
+    w = body["work"]
+    assert w["parcel_list_status"] == "UNCONFIRMED" and w["units_without_owner"] == 1
+    assert isinstance(w["validation_warnings"], int) and isinstance(w["validation_blockers"], int)
+    (s,) = body["recent_activity"]["syncs"]
+    assert (s["service_kind"], s["ok"], s["fetched"]) == ("ADDRESS", False, 12) and "error" not in s
+    (i,) = body["recent_activity"]["imports"]
+    assert (i["kind"], i["status"], i["rows"], i["valid"]) == ("owners", "APPROVED", 10, 9)
+    text = str(body)
+    assert "홍길동" not in text and "SECRET" not in text and "filename" not in str(i)  # no personal data / files / secrets
+
+
+def test_dashboard_work_list_missing_and_empty_activity(sclient, login_as):
+    login_as()
+    body = sclient.get("/api/admin/dashboard").json()
+    assert body["work"]["parcel_list_status"] == "MISSING"
+    assert body["recent_activity"] == {"syncs": [], "imports": []}
+    assert body["coverage"]["parcels"] == 0 and body["coverage"]["units"] == 0

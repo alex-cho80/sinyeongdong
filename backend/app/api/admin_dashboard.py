@@ -20,6 +20,11 @@ from app.db import get_session
 from app.integrations.redact import scrub
 from app.models import (
     ApiConnection,
+    AssetType,
+    BatchStatus,
+    BuildingUnit,
+    ImportBatch,
+    Ownership,
     ApiSyncLog,
     Building,
     BuildingParcel,
@@ -34,6 +39,7 @@ from app.models import (
 from app.security.crypto import decrypt
 from app.security.rbac import Role, require_role
 from app.services import data_checks
+from app.services.scope import scope_sql
 from app.services.consent_service import effective_result, latest_snapshot, official_list_of
 
 router = APIRouter(prefix="/api/admin", tags=["admin-dashboard"])
@@ -136,6 +142,59 @@ def _latest_snapshot(db: Session) -> dict | None:
     }
 
 
+def _coverage(db: Session) -> dict:
+    """In-scope data coverage: parcel shapes, building names, imported 호, owners (counts only)."""
+    s = scope_sql(db)
+    parcels, with_geom = db.execute(
+        select(func.count(), func.count().filter(Parcel.geom.is_not(None))).select_from(Parcel)
+        .where(s.parcel())).one()
+    buildings, named = db.execute(
+        select(func.count(), func.count().filter(func.length(func.btrim(Building.name)) > 0))
+        .select_from(Building).where(s.building())).one()
+    units, unit_buildings = data_checks.household_units(db, s)
+    owners, provisional = db.execute(
+        select(func.count(), func.count().filter(Owner.is_provisional.is_(True))).select_from(Owner)).one()
+    return {"parcels": int(parcels), "parcels_with_geom": int(with_geom), "buildings": int(buildings),
+            "buildings_named": int(named), "units": int(units or 0), "unit_buildings": unit_buildings,
+            "owners": int(owners), "owners_provisional": int(provisional)}
+
+
+def _work(db: Session) -> dict:
+    """Inputs of the "해야 할 일" checklist; the screen derives the items from these counts."""
+    s = scope_sql(db)
+    if not s.official_list:
+        status = "MISSING"
+    else:
+        status = "UNCONFIRMED" if db.scalar(select(exists().where(data_checks.unconfirmed_list_where()))) \
+            else "CONFIRMED"
+    has_owner = exists().where(Ownership.asset_type == AssetType.UNIT, Ownership.asset_id == BuildingUnit.id)
+    no_owner = db.scalar(select(func.count()).select_from(BuildingUnit).where(s.unit(), ~has_owner)) or 0
+    checks = data_checks.summary(db)
+    total = lambda sev: sum(c["count"] or 0 for c in checks if c["severity"] == sev)  # noqa: E731
+    return {"parcel_list_status": status, "units_without_owner": int(no_owner),
+            "validation_warnings": total("warning"), "validation_blockers": total("blocker")}
+
+
+def _recent_activity(db: Session) -> dict:
+    """Last 5 sync runs and imports: kinds, times, outcome and counts — never file names, error
+    texts or row values (an import summary may echo cells)."""
+    syncs = [
+        {"service_kind": kind.value, "started_at": log.started_at, "finished_at": log.finished_at,
+         "ok": log.ok, "fetched": log.fetched}
+        for log, kind in db.execute(
+            select(ApiSyncLog, ApiConnection.service_kind)
+            .join(ApiConnection, ApiConnection.id == ApiSyncLog.connection_id)
+            .order_by(ApiSyncLog.started_at.desc(), ApiSyncLog.id).limit(5))
+    ]
+    imports = []
+    for b in db.scalars(select(ImportBatch).order_by(ImportBatch.created_at.desc(), ImportBatch.id).limit(5)):
+        summ = b.summary if isinstance(b.summary, dict) else {}
+        num = lambda k: summ.get(k) if isinstance(summ.get(k), int) else None  # noqa: E731
+        imports.append({"kind": b.kind, "status": BatchStatus(b.status).value, "created_at": b.created_at,
+                        "rows": num("rows"), "valid": num("valid")})
+    return {"syncs": syncs, "imports": imports}
+
+
 @router.get("/dashboard")
 def dashboard(_: User = Depends(READ), db: Session = Depends(get_session)) -> dict:
     parcels, buildings = _by_source(db, Parcel), _by_source(db, Building)
@@ -164,4 +223,8 @@ def dashboard(_: User = Depends(READ), db: Session = Depends(get_session)) -> di
         "area": data_checks.area_metrics(db),
         # (I) register 세대수/가구수 (NOT actual households) + imported 전유 호, same rules as public
         "households": data_checks.household_metrics(db),
+        # (J) the dashboard's work queue, data coverage and recent activity (counts only)
+        "coverage": _coverage(db),
+        "work": _work(db),
+        "recent_activity": _recent_activity(db),
     }

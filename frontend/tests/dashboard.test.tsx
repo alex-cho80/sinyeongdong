@@ -194,3 +194,79 @@ describe("(I) household metrics on the admin dashboard", () => {
     expect(screen.getByTestId("stat-units")).toHaveTextContent("호 목록을 가져온 건축물 19개 기준");
   });
 });
+
+describe("(J) admin dashboard redesign", () => {
+  const W = { parcel_list_status: "UNCONFIRMED", units_without_owner: 140, validation_warnings: 3, validation_blockers: 1 };
+  const COV = { parcels: 151, parcels_with_geom: 120, buildings: 113, buildings_named: 30, units: 148, unit_buildings: 19, owners: 12, owners_provisional: 2 };
+  const ACT = {
+    syncs: [{ service_kind: "BUILDING_REGISTER", started_at: "2026-11-27T05:00:00Z", finished_at: "2026-11-27T05:03:00Z", ok: false, fetched: 42 }],
+    imports: [{ kind: "owners", status: "APPROVED", created_at: "2026-11-27T06:00:00Z", rows: 10, valid: 9 }],
+  };
+  const FULL = { ...DASH, work: W, coverage: COV, recent_activity: ACT, provisional_owners: 2 };
+
+  it("reasons in plain Korean, each linking to the screen that fixes it (incl. provisional owners)", async () => {
+    setup({ ...FULL, latest_snapshot: { ...SNAP, blockers: ["OFFICIAL_LIST_UNCONFIRMED"], reasons: ["UNVERIFIED_ASSETS", "PROVISIONAL_POLICY_UNAPPROVED", "OFFICIAL_LIST_UNCONFIRMED"] } });
+    const list = await screen.findByTestId("snapshot-blockers");
+    expect(list).toHaveTextContent("구청 확인 전");
+    expect(list).toHaveTextContent("검증되지 않은 소유 정보가 있습니다");
+    expect(list).toHaveTextContent("산정 정책이 승인되지 않았습니다");
+    expect(list).toHaveTextContent("임시 소유자 2명");
+    expect(within(list).getByRole("link", { name: /정책 승인/ })).toHaveAttribute("href", "/admin/settings");
+    expect(within(list).getByRole("link", { name: /소유자 관리/ })).toHaveAttribute("href", "/admin/owners");
+    expect(list).not.toHaveTextContent(/UNVERIFIED_ASSETS|PROVISIONAL_POLICY_UNAPPROVED/);
+  });
+
+  it("해야 할 일 is derived from real state, open items first, state in words", async () => {
+    setup(FULL);
+    const q = await screen.findByTestId("work-queue");
+    expect(q).toHaveTextContent("6건 남음"); // connections, list, 호, 유형, 검증, 임시 소유자
+    const items = within(q).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("공공데이터 연결 시험");
+    expect(items[0]).toHaveTextContent("2개 연결 확인 필요");
+    expect(q).toHaveTextContent("구청 확인 표시 필요");
+    expect(q).toHaveTextContent(/소유자 미지정 호 할 일\s*140호/); // the state is in words (sr-only "할 일")
+    expect(q).toHaveTextContent(/데이터 검증 경고 할 일\s*4건/);
+    expect(q).toHaveTextContent(/임시 소유자 확정 할 일\s*2명/);
+    expect(within(q).getAllByRole("link", { name: "처리하기 →" }).map((a) => a.getAttribute("href"))).toContain("/admin/units");
+  });
+
+  it("composition uses admin raw counts with the incomplete-joint cell separate; no shares when the rate is undetermined", async () => {
+    setup({ ...FULL, latest_snapshot: { ...SNAP, agree_incomplete_joint: 1 } });
+    const snap = await screen.findByTestId("snapshot");
+    expect(within(snap).getByText("동의").closest("li")).toHaveTextContent(/^동의3/); // AGREE 4 - incomplete 1
+    expect(within(snap).getByText("공유자 동의 확인 중").closest("li")).toHaveTextContent("1");
+    expect(within(snap).getByTestId("composition-bar")).toBeInTheDocument();
+  });
+
+  it("coverage KPIs and recent activity (counts only, no file names)", async () => {
+    setup(FULL);
+    const cov = await screen.findByTestId("coverage");
+    expect(cov).toHaveTextContent("필지 도형120 / 151");
+    expect(cov).toHaveTextContent("건물 이름30 / 113");
+    expect(cov).toHaveTextContent("호 목록19건물");
+    expect(cov).toHaveTextContent("임시 소유자 2명 포함");
+    const act = screen.getByTestId("recent-activity");
+    const table = within(act).getByRole("table");
+    expect(within(table).getAllByRole("row")).toHaveLength(3);
+    expect(table).toHaveTextContent("실패");
+    expect(table).toHaveTextContent("9 / 10행 유효");
+  });
+
+  it("designed empty state for a database without results or activity", async () => {
+    setup({ ...FULL, latest_snapshot: null, recent_activity: { syncs: [], imports: [] } });
+    expect(await screen.findByTestId("snapshot-empty")).toHaveTextContent("아직 산정된 결과가 없습니다");
+    expect(screen.getByTestId("recent-activity")).toHaveTextContent("아직 동기화나 가져오기 기록이 없습니다");
+  });
+
+  it("error state offers a retry", async () => {
+    stubFetch("ADMIN", (c) => (c.path === "/api/admin/dashboard" ? json({ detail: "x" }, 500) : undefined));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <DashboardView />
+      </QueryClientProvider>,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByRole("button", { name: "다시 시도" })).toBeInTheDocument();
+  });
+});

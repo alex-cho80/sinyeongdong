@@ -23,6 +23,8 @@ export interface DashSnapshot {
   unverified_asset_count: number | null;
   /** data-level reasons that keep the result 잠정 (absent on old snapshots) */
   blockers?: string[] | null;
+  /** every reason code of a provisional result (incl. UNVERIFIED_ASSETS, PROVISIONAL_POLICY_UNAPPROVED) */
+  reasons?: string[] | null;
 }
 
 /** 면적 지표 (spec 7 items 2-3): null = unknown because `*_missing` rows lack the value. */
@@ -61,7 +63,45 @@ export interface Dashboard {
   area?: AreaMetrics;
   /** (I) register 세대수/가구수 (not actual households) + imported 전유 호 (older backends omit it) */
   households?: HouseholdMetrics;
+  /** (J) data coverage, the work-queue inputs and recent activity (counts only; older backends omit) */
+  coverage?: Coverage;
+  work?: WorkInputs;
+  recent_activity?: RecentActivity;
 }
+
+export interface Coverage {
+  parcels: number;
+  parcels_with_geom: number;
+  buildings: number;
+  buildings_named: number;
+  units: number;
+  unit_buildings: number;
+  owners: number;
+  owners_provisional: number;
+}
+
+export interface WorkInputs {
+  parcel_list_status: "MISSING" | "UNCONFIRMED" | "CONFIRMED";
+  units_without_owner: number;
+  validation_warnings: number;
+  validation_blockers: number;
+}
+
+export interface RecentActivity {
+  syncs: { service_kind: string; started_at: string; finished_at: string | null; ok: boolean | null; fetched: number }[];
+  imports: { kind: string; status: string; created_at: string; rows: number | null; valid: number | null }[];
+}
+
+/** (J) why a result is still 잠정, in plain Korean, and the screen that fixes it. */
+export const REASON_FIX: Record<string, { text: string; href: string | null; fix: string | null }> = {
+  OFFICIAL_LIST_MISSING: { text: "편입 필지 목록이 없습니다", href: "/admin/public-data", fix: "목록 가져오기" },
+  OFFICIAL_LIST_UNCONFIRMED: { text: "편입 필지 목록이 구청 확인 전입니다", href: "/admin/public-data", fix: "구청 확인 표시" },
+  MOCK_DATA_PRESENT: { text: "시험(MOCK) 데이터가 섞여 있습니다", href: "/admin/validation", fix: "시험 데이터 확인" },
+  UNVERIFIED_ASSETS: { text: "검증되지 않은 소유 정보가 있습니다", href: "/admin/validation", fix: "소유권 미확인 목록" },
+  PROVISIONAL_POLICY_UNAPPROVED: { text: "산정 정책이 승인되지 않았습니다", href: "/admin/settings", fix: "정책 승인" },
+  AREA_RULE_NOT_IMPLEMENTED: { text: "면적 요건 판정이 아직 구현되지 않았습니다", href: "/admin/settings", fix: "정책 확인" },
+  SNAPSHOT_OUTDATED: { text: "이전 버전에서 계산된 결과입니다 — 재계산하면 최신 기준으로 바뀝니다", href: null, fix: null },
+};
 
 export interface HouseholdMetrics {
   households: number | null;
