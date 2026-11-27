@@ -7,6 +7,9 @@ import { useExplain } from "@/lib/consents";
 export const REASON_TEXT: Record<string, string> = {
   EXCLUDED_WHEREABOUTS_UNKNOWN: "소재불명 소유자가 포함되어 동의율 산정 대상(분모)에서 제외되었습니다.",
   JOINT_BELOW_THRESHOLD: "공동소유자 중 동의한 비율이 기준에 미치지 못해 동의로 산정되지 않았습니다.",
+  JOINT_COUNTS_MISSING: "공유자 동의 수(동의 인원/전체 인원)가 입력되지 않아 동의로 산정되지 않았습니다(공유자 동의 확인 중).",
+  JOINT_COUNT_STALE:
+    "입력된 공유자 전체 인원이 현재 소유자 수와 달라(입력 오류 또는 소유자 변경) 동의로 산정되지 않았습니다. 공유자 동의 수를 다시 입력하세요.",
   DOCUMENT_NOT_VERIFIED: "동의서 검증이 끝나지 않아 공식(잠정) 동의율에는 포함되지 않습니다.",
   INTENT_ONLY: "동의 의사만 확인되어 의사 확인 기준 동의율에는 포함됩니다.",
   INCLUDED: "의사 확인 기준과 공식(잠정) 동의율 모두에 동의로 포함됩니다.",

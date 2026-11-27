@@ -57,6 +57,16 @@ function Snapshot({ snap }: { snap: DashSnapshot }) {
           <dt>마지막 갱신</dt>
           <dd className="font-medium text-foreground">{formatDateTime(snap.created_at)}</dd>
         </div>
+        {typeof snap.agree_incomplete_joint === "number" && snap.agree_incomplete_joint > 0 && (
+          <div data-testid="snapshot-incomplete-joint" className="flex gap-2">
+            <dt>공유자 동의 확인 중 (동의율 미반영)</dt>
+            <dd className="font-medium text-foreground">
+              <Link href="/admin/validation" className="text-primary underline-offset-4 hover:underline">
+                {formatNumber(snap.agree_incomplete_joint)}건
+              </Link>
+            </dd>
+          </div>
+        )}
         {snap.unverified_asset_count !== null && snap.unverified_asset_count > 0 && (
           <div className="flex gap-2">
             <dt>미검증 자산</dt>

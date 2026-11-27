@@ -22,7 +22,7 @@ const base: PublicSummary = {
   dwellings: 140,
   dwellings_unknown_buildings: 0,
   voter_units: 90,
-  counts: { agree: 40, disagree: 20, pending: 15, unknown: 15 },
+  counts: { agree: 40, agree_incomplete_joint: 0, disagree: 20, pending: 15, unknown: 15 },
   intent_rate: 0.444,
   official_rate: 0.3,
   official_status: "PROVISIONAL",
@@ -118,7 +118,7 @@ describe("KpiCards", () => {
       <KpiCards
         data={{
           ...base,
-          counts: { agree: { suppressed: true, lt: 5 }, disagree: 20, pending: 15, unknown: { suppressed: true, lt: 5 } },
+          counts: { agree: { suppressed: true, lt: 5 }, agree_incomplete_joint: 0, disagree: 20, pending: 15, unknown: { suppressed: true, lt: 5 } },
         }}
       />,
     );
@@ -126,6 +126,24 @@ describe("KpiCards", () => {
     expect(cells).toHaveLength(2);
     expect(cells[0]).toHaveAccessibleName(/개인 식별 방지/);
     expect(screen.getByText("비동의").closest("li")).toHaveTextContent("20");
+  });
+
+  it("pre-merge fix 3: incomplete co-owner consent is its own card, never part of 동의", () => {
+    render(<KpiCards data={{ ...base, counts: { ...base.counts, agree_incomplete_joint: 7 } }} />);
+    const li = screen.getByText("공유자 동의 확인 중").closest("li")!;
+    expect(li).toHaveTextContent("7");
+    expect(li).toHaveTextContent("동의율 미반영");
+    expect(screen.getByText("동의").closest("li")).toHaveTextContent("40");
+  });
+
+  it("pre-merge fix 3: the incomplete cell is suppressed like any other and hidden when 0", () => {
+    const { unmount } = render(
+      <KpiCards data={{ ...base, counts: { ...base.counts, agree_incomplete_joint: { suppressed: true, lt: 5 } } }} />,
+    );
+    expect(screen.getByText("공유자 동의 확인 중").closest("li")).toHaveTextContent("5 미만");
+    unmount();
+    render(<KpiCards data={base} />);
+    expect(screen.queryByText("공유자 동의 확인 중")).toBeNull();
   });
 
   it("null voter_units/additional_needed render — not 0", () => {

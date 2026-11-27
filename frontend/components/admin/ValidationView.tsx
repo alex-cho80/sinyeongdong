@@ -12,6 +12,7 @@ import { ASSET_TYPE_LABEL } from "@/lib/history";
 import { WARNING_LABELS } from "@/lib/housing";
 import { formatDateTime } from "@/lib/public";
 import {
+  JOINT_REASON_LABEL,
   SEVERITY_LABEL,
   SEVERITY_ORDER,
   columnsFor,
@@ -39,6 +40,7 @@ function cell(key: string, v: unknown): string {
   if (key === "asset_type") return ASSET_TYPE_LABEL[String(v)] ?? String(v);
   if (key === "kind" && (v === "PRIVATE" || v === "PUBLIC")) return v === "PUBLIC" ? "공공" : "개인";
   if (key === "created_at") return formatDateTime(String(v));
+  if (key === "reason") return JOINT_REASON_LABEL[String(v)] ?? String(v);
   if (key === "warnings") return Array.isArray(v) && v.length ? v.map((w) => WARNING_LABELS[String(w)] ?? String(w)).join(", ") : "—";
   return String(v);
 }

@@ -52,6 +52,7 @@ function rowOf(u: VoterUnit, d: ParcelDetail): ConsentRow {
     method: null,
     note: null,
     joint_agree_count: null, joint_total_count: null,
+    owner_count: u.owners.length, // display only here: the map panel never edits co-owner counts
     updated_by: null,
     updated_at: null,
     version: u.version,

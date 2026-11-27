@@ -18,6 +18,8 @@ export interface DashSnapshot {
   official_rate: number | null;
   target_reached: boolean | null;
   counts_by_intent: Record<string, number> | null;
+  /** AGREE units in neither rate: co-owner consent not established (counts_by_intent.AGREE includes them) */
+  agree_incomplete_joint?: number | null;
   unverified_asset_count: number | null;
   /** data-level reasons that keep the result 잠정 (absent on old snapshots) */
   blockers?: string[] | null;

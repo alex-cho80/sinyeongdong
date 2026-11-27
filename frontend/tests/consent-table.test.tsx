@@ -31,6 +31,7 @@ function row(over: Row): Row {
     method: null,
     note: null,
     joint_agree_count: null, joint_total_count: null,
+    owner_count: 1,
     updated_by: null,
     updated_at: null,
     version: 3,
@@ -573,6 +574,15 @@ describe("explain dialog", () => {
     expect(within(dialog).getByText(/검증이 끝나지 않아 공식/)).toBeInTheDocument();
     expect(dialog).not.toHaveTextContent("DOCUMENT_NOT_VERIFIED");
   });
+
+  it("pre-merge fix 3/6: missing and stale co-owner counts are explained", async () => {
+    setup({ explain: { voter_id: "v-b", active: true, reasons: ["JOINT_COUNT_STALE"], unit_reasons: [] } });
+    const { user } = await renderView();
+    await user.click(await screen.findByRole("button", { name: "소유자 B 근거 보기" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(/현재 소유자 수와 달라/)).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent("JOINT_COUNT_STALE");
+  });
 });
 
 describe("inline editing", () => {
@@ -680,7 +690,9 @@ describe("I11: optimistic edits never cancel the first fetch of a newly selected
 });
 
 describe("co-owner consent counts (I2: exact, never a decimal)", () => {
-  const J = () => row({ voter_id: "v-j", owner_display_name: "공유자 갑 외 2", unit_reasons: ["CO_OWNERSHIP_MERGED"], version: 2 });
+  const J = (over: Row = {}) =>
+    row({ voter_id: "v-j", owner_display_name: "공유자 갑 외 2", unit_reasons: ["CO_OWNERSHIP_MERGED"], owner_count: 3, version: 2, ...over });
+  const CELL = "공유자 갑 외 2 공유자 동의 (동의 인원/전체 인원)";
 
   it("only multi-owner units get the editable '동의 인원/전체 인원' cell; a valid entry PUTs integer counts", async () => {
     const { putCalls } = setup({ rows: () => [A(), J()], put: (_id, body) => okRow(J(), body, 3) });
@@ -697,5 +709,55 @@ describe("co-owner consent counts (I2: exact, never a decimal)", () => {
     await user.type(again, "2/3{Enter}");
     await waitFor(() => expect(putCalls()).toHaveLength(1));
     expect(putCalls()[0]!.body).toEqual({ joint_agree_count: 2, joint_total_count: 3, version: 2 });
+  });
+
+  it("R6: the expected total (owner count) is shown and is the default denominator", async () => {
+    const { putCalls } = setup({ rows: () => [J()], put: (_id, body) => okRow(J(), body, 3) });
+    const { user } = await renderView();
+    expect(await screen.findByTestId("joint-expected-v-j")).toHaveTextContent("전체 3명");
+    // a bare number is the agreeing co-owners; the denominator defaults to the owner count
+    await user.click(await screen.findByRole("button", { name: `${CELL} 편집` }));
+    await user.type(await screen.findByRole("textbox", { name: CELL }), "3{Enter}");
+    await waitFor(() => expect(putCalls()).toHaveLength(1));
+    expect(putCalls()[0]!.body).toEqual({ joint_agree_count: 3, joint_total_count: 3, version: 2 });
+  });
+
+  it("R6: a total that is not the unit's owner count is refused before any request", async () => {
+    const { putCalls } = setup({ rows: () => [J()], put: (_id, body) => okRow(J(), body, 3) });
+    const { user } = await renderView();
+    await user.click(await screen.findByRole("button", { name: `${CELL} 편집` }));
+    await user.type(await screen.findByRole("textbox", { name: CELL }), "1/1{Enter}");
+    expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining("소유자 수(3명)"));
+    expect(putCalls()).toHaveLength(0);
+  });
+
+  it("R6: the server's joint_total_count_mismatch 422 is explained with the expected total", async () => {
+    setup({ rows: () => [J({ owner_count: 2 })], put: () => json({ detail: "joint_total_count_mismatch", expected_total: 3 }, 422) });
+    const { user } = await renderView();
+    await user.click(await screen.findByRole("button", { name: `${CELL} 편집` }));
+    await user.type(await screen.findByRole("textbox", { name: CELL }), "2/2{Enter}");
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining("소유자 수(3명)와 같아야")));
+  });
+
+  it("R6: a stored total that no longer matches the owner count is flagged (not counted)", async () => {
+    setup({ rows: () => [J({ intent: "AGREE", joint_agree_count: 2, joint_total_count: 2 })] });
+    await renderView();
+    expect(await screen.findByTestId("joint-stale-v-j")).toHaveTextContent("소유자 수(3명)와 달라 산정 미반영");
+  });
+});
+
+describe("incomplete co-owner consent in the summary (pre-merge fix 3)", () => {
+  it("shows how many AGREE units are not in the rates, without changing the AGREE count", async () => {
+    setup({ snapshot: { ...SNAP, counts_by_intent: { AGREE: 4, DISAGREE: 1, PENDING: 0, UNKNOWN: 1 }, agree_incomplete_joint: 2 } });
+    await renderView();
+    await waitFor(() => expect(screen.getByTestId("summary-AGREE")).toHaveTextContent("4"));
+    expect(screen.getByTestId("summary-agree-incomplete")).toHaveTextContent("공유자 동의 확인 중 2건 (동의율 미반영)");
+  });
+
+  it("no note when every AGREE unit is counted", async () => {
+    setup({ snapshot: { ...SNAP, agree_incomplete_joint: 0 } });
+    await renderView();
+    await waitFor(() => expect(screen.getByTestId("summary-AGREE")).toHaveTextContent("1"));
+    expect(screen.queryByTestId("summary-agree-incomplete")).toBeNull();
   });
 });

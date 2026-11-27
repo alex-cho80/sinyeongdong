@@ -21,7 +21,11 @@ export interface PublicSummary {
   dwellings: number | null;
   dwellings_unknown_buildings: number;
   voter_units: number | null;
-  counts: { agree: Count; disagree: Count; pending: Count; unknown: Count };
+  /**
+   * `agree` is the rate numerator. `agree_incomplete_joint` = units marked 동의 whose co-owner consent is
+   * not established yet (공유자 동의 확인 중): in neither rate and never part of `agree`.
+   */
+  counts: { agree: Count; agree_incomplete_joint: Count; disagree: Count; pending: Count; unknown: Count };
   intent_rate: number | null;
   official_rate: number | null;
   official_status: OfficialStatus;

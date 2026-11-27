@@ -55,7 +55,14 @@ export interface Column {
   label: string;
 }
 
-type Shape = "parcel" | "building" | "unit" | "owner" | "ownership" | "same_name" | "batch";
+type Shape = "parcel" | "building" | "unit" | "owner" | "ownership" | "same_name" | "batch" | "joint";
+
+/** Why an AGREE multi-owner unit is in neither rate (backend engine.rates.joint_status). */
+export const JOINT_REASON_LABEL: Record<string, string> = {
+  JOINT_COUNTS_MISSING: "공유자 동의 수 미입력",
+  JOINT_COUNT_STALE: "입력된 전체 인원이 현재 소유자 수와 다름",
+  JOINT_BELOW_THRESHOLD: "공유자 동의 비율이 기준 미달",
+};
 
 const SHAPE: Record<string, Shape> = {
   unverified_ownerships: "ownership",
@@ -72,6 +79,7 @@ const SHAPE: Record<string, Shape> = {
   parcels_outside_official_list: "parcel",
   official_parcels_not_fetched: "parcel",
   import_batches_preview_pending: "batch",
+  agree_incomplete_joint: "joint",
 };
 
 const COLUMNS: Record<Shape, Column[]> = {
@@ -106,6 +114,13 @@ const COLUMNS: Record<Shape, Column[]> = {
     { key: "display_name", label: "이름" },
     { key: "owner_count", label: "등록된 소유자 수" },
   ],
+  joint: [
+    { key: "owner_display_name", label: "소유자" },
+    { key: "joint_agree_count", label: "동의 인원" },
+    { key: "joint_total_count", label: "입력된 전체 인원" },
+    { key: "owner_count", label: "현재 소유자 수" },
+    { key: "reason", label: "사유" },
+  ],
   batch: [
     { key: "kind", label: "종류" },
     { key: "filename", label: "파일" },
@@ -133,6 +148,8 @@ export function linkFor(check: string): { href: string; label: string } {
       return { href: "/admin/owners", label: "소유자 관리" };
     case "batch":
       return { href: "/admin/imports", label: "가져오기" };
+    case "joint":
+      return { href: "/admin/consents", label: "동의 대상자 관리" };
     default:
       return { href: "/admin/parcels", label: "토지 관리" };
   }

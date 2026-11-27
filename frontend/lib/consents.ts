@@ -50,6 +50,8 @@ export interface ConsentRow {
   /** co-owner consent of a multi-owner unit as exact counts ("2 of 3"); both null = not recorded */
   joint_agree_count: number | null;
   joint_total_count: number | null;
+  /** owners in the unit = the expected joint_total_count (persons; persons-vs-shares is open, D4) */
+  owner_count: number;
   updated_by: string | null;
   updated_at: string | null;
   version: number;
@@ -154,6 +156,8 @@ export interface ConsentSummary {
   provisional: boolean;
   targetReached: boolean | null;
   asOf: string | null;
+  /** AGREE units in neither rate because the co-owner consent is not established (null = unknown) */
+  agreeIncompleteJoint: number | null;
 }
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -172,6 +176,7 @@ export function normalizeSummary(raw: Record<string, unknown> | null | undefined
     provisional,
     targetReached: provisional ? null : typeof raw.target_reached === "boolean" ? raw.target_reached : null,
     asOf: typeof raw.as_of === "string" ? raw.as_of : null,
+    agreeIncompleteJoint: num(raw.agree_incomplete_joint),
   };
 }
 
@@ -448,6 +453,9 @@ export function useSetConsent(options: SetConsentOptions = {}) {
       toast.error(errorMessage(e));
     } else if (e instanceof ApiError && e.status === 422 && e.code === "document_verified requires a submitted document") {
       toast.error(MSG.unverifiable);
+    } else if (e instanceof ApiError && e.status === 422 && e.code === "joint_total_count_mismatch") {
+      const expected = (e.body as { expected_total?: unknown } | null)?.expected_total;
+      toast.error(typeof expected === "number" ? jointMismatchText(expected) : "공유자 전체 인원은 이 동의 대상의 소유자 수와 같아야 합니다.");
     } else if (e instanceof ApiError && e.status === 422) {
       toast.error(errorMessage(e));
     } else {
@@ -525,16 +533,30 @@ export function useSetConsent(options: SetConsentOptions = {}) {
   return { submit, busy, notices, pendingDeltas, announcement, isPending: put.isPending };
 }
 
-/** "2/3" (co-owners agreeing / co-owners) -> counts; null for empty; "invalid" otherwise. */
-export function parseJointCounts(v: string | null): { joint_agree_count: number | null; joint_total_count: number | null } | "invalid" {
+/**
+ * "2/3" (co-owners agreeing / co-owners) -> counts; null for empty; "invalid" otherwise. With
+ * `defaultTotal` (the unit's owner count) a bare "2" means 2 of `defaultTotal`.
+ */
+export function parseJointCounts(
+  v: string | null,
+  defaultTotal?: number,
+): { joint_agree_count: number | null; joint_total_count: number | null } | "invalid" {
   if (v === null || v.trim() === "") return { joint_agree_count: null, joint_total_count: null };
-  const m = /^\s*(\d{1,5})\s*\/\s*(\d{1,5})\s*$/.exec(v);
+  const bare = /^\s*(\d{1,5})\s*$/.exec(v);
+  const m = bare && defaultTotal ? [bare[0], bare[1], String(defaultTotal)] : /^\s*(\d{1,5})\s*\/\s*(\d{1,5})\s*$/.exec(v);
   if (!m) return "invalid";
   const a = Number(m[1]);
   const t = Number(m[2]);
   if (t < 1 || a > t) return "invalid";
   return { joint_agree_count: a, joint_total_count: t };
 }
+
+/** A stored total that is not the unit's owner count never counts (wrong entry or owners changed). */
+export const jointStale = (r: Pick<ConsentRow, "joint_total_count" | "owner_count">) =>
+  r.joint_total_count !== null && typeof r.owner_count === "number" && r.joint_total_count !== r.owner_count;
+
+export const jointMismatchText = (expected: number) =>
+  `공유자 전체 인원은 이 동의 대상의 소유자 수(${expected}명)와 같아야 합니다.`;
 
 export const jointText = (r: Pick<ConsentRow, "joint_agree_count" | "joint_total_count">) =>
   r.joint_agree_count === null || r.joint_total_count === null ? null : `${r.joint_agree_count}/${r.joint_total_count}`;

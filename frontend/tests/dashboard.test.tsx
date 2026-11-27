@@ -130,6 +130,14 @@ describe("DashboardView", () => {
     expect(list).not.toHaveTextContent("SNAPSHOT_OUTDATED");
   });
 
+  it("pre-merge fix 3: AGREE units not in the rates are counted separately on the snapshot", async () => {
+    setup({ ...DASH, latest_snapshot: { ...SNAP, agree_incomplete_joint: 3 } });
+    const row = await screen.findByTestId("snapshot-incomplete-joint");
+    expect(row).toHaveTextContent("공유자 동의 확인 중");
+    expect(row).toHaveTextContent("3건");
+    expect(within(row).getByRole("link")).toHaveAttribute("href", "/admin/validation");
+  });
+
   it("no MOCK rows: no emphasis", async () => {
     setup(DASH);
     await screen.findByTestId("source-counts");

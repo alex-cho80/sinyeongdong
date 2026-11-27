@@ -74,6 +74,11 @@ export function ConsentSummaryStrip({
             <p className="mt-1 text-2xl font-bold tabular-nums" data-testid={`summary-${i}`}>
               {summary?.counts[i] ?? "—"}
             </p>
+            {i === "AGREE" && (summary?.agreeIncompleteJoint ?? 0) > 0 && (
+              <p data-testid="summary-agree-incomplete" className="mt-1 text-xs text-consent-pending-text">
+                이 중 공유자 동의 확인 중 {summary!.agreeIncompleteJoint}건 (동의율 미반영)
+              </p>
+            )}
           </li>
         ))}
       </ul>
