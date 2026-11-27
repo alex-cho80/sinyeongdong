@@ -4,6 +4,7 @@ import Link from "next/link";
 import { CircleAlert, CircleCheck, Inbox, TriangleAlert } from "lucide-react";
 import { StatusBadge, type BadgeKind } from "@/components/admin/StatusBadge";
 import { TableFrame } from "@/components/admin/list-controls";
+import { TargetRateSummary } from "@/components/admin/TargetRateSummary";
 import { ConsentComposition } from "@/components/public/ConsentComposition";
 import { RateBar } from "@/components/public/RateBar";
 import { REGISTER_NOTE } from "@/components/public/KpiCards";
@@ -465,6 +466,8 @@ export function DashboardView() {
           </Link>
         </nav>
       </div>
+
+      <TargetRateSummary />
 
       {q.isLoading ? (
         <div aria-busy="true" className="space-y-4">

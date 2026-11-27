@@ -39,6 +39,10 @@ export interface PolicyRow {
   area_requirement_applies: boolean;
   law_refs: LawRef[] | null;
   created_at: string;
+  /** from the policy.create audit row (absent in older responses) */
+  created_by_email?: string | null;
+  change_reason?: string | null;
+  based_on_version?: number | null;
 }
 
 export interface ActivePolicy {
@@ -177,6 +181,7 @@ const DETAIL: Record<string, string> = {
   "policy already approved": "이미 승인된 정책입니다.",
   "newer policy already approved": "더 최신 버전이 이미 승인되어 있어 이 버전은 승인할 수 없습니다.",
   "an approved policy requires target_ratio": "목표 동의율이 없는 정책은 승인할 수 없습니다.",
+  "policy changed": "다른 사용자가 그사이 새 정책 버전을 저장했습니다. 최신 내용을 불러와 확인한 뒤 다시 저장하세요.",
   AREA_RULE_NOT_IMPLEMENTED: "면적 요건 판정은 아직 구현되지 않아(2단계) 면적 요건을 적용한 정책은 승인할 수 없습니다.",
 };
 
