@@ -281,5 +281,7 @@ export interface SyncReport {
     lots_with_results?: number;
     lots_with_one_name?: number;
     lots_with_several_names?: number;
+    /** left blank: the only name offered was a generic type word (다세대, 빌라 …) */
+    generic_name?: number;
   };
 }

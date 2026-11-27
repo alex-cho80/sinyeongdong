@@ -133,7 +133,9 @@ class SyncReport:
         # lot level (per parcel searched in the names step): results of that exact lot found,
         # exactly one / several distinct non-blank names among them
         "lots_searched": 0, "lots_with_results": 0, "lots_with_one_name": 0,
-        "lots_with_several_names": 0})
+        "lots_with_several_names": 0,
+        # buildings left blank because the only name offered was a generic type word (also unmatched)
+        "generic_name": 0})
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -304,6 +306,7 @@ def sync_district(
     names_filled: set[uuid.UUID] = set()
     names_lot: set[uuid.UUID] = set()  # subset of names_filled filled by the lot rule
     names_ambiguous: set[uuid.UUID] = set()
+    names_generic: set[uuid.UUID] = set()
     for _parcel_id, pnu in targets:
         if conns and all(c.disabled for c in conns.values()):
             rep.stopped_early = True  # nothing usable left: account for the rest, no calls
@@ -431,7 +434,7 @@ def sync_district(
                         items = call(c, c.adapter.search, term, 1, 20).items
                         c.fetched += len(items)
                     _fill_names(db, nameless, items, pnu, parcel.id, names_tried, names_filled,
-                                names_lot, names_ambiguous)
+                                names_lot, names_ambiguous, names_generic)
                     _count_lot(rep, items, pnu)
                     db.commit()
                 except Exception as e:  # noqa: BLE001
@@ -448,6 +451,7 @@ def sync_district(
     rep.names["filled_exact"] = len(names_filled - names_lot)
     rep.names["ambiguous"] = len(names_ambiguous - names_filled)
     rep.names["unmatched"] = len(names_tried - names_filled - names_ambiguous)
+    rep.names["generic_name"] = len(names_generic - names_filled - names_ambiguous)
     rep.unit_count_mismatch = sorted(mismatch.values(), key=lambda m: m["register_id"])
 
     # 나대지 marker: a successful lookup with no own register AND no building linked at all
@@ -561,9 +565,23 @@ def _lot_hits(items: list, pnu: str) -> list:
     return [a for a in items if on_lot(a, pnu)]
 
 
-def _distinct_names(results) -> set[str]:
-    """Distinct non-blank 건물명 of these results (results without a name never count)."""
+# A bdNm that is only a building-type word is not a name (real run: 221-3 got "다세대").
+# Only an exact match of the whole (space-stripped) name is rejected; "신영다세대주택" is kept.
+GENERIC_NAMES = frozenset({"다세대", "다세대주택", "단독", "단독주택", "다가구", "다가구주택", "연립",
+                           "연립주택", "아파트", "주택", "빌라"})
+
+
+def _is_generic(name: str) -> bool:
+    return "".join(name.split()) in GENERIC_NAMES
+
+
+def _raw_names(results) -> set[str]:
     return {a.building_name.strip()[:200] for a in results if a.building_name and a.building_name.strip()}
+
+
+def _distinct_names(results) -> set[str]:
+    """Distinct non-blank, non-generic 건물명 of these results (no name / a type word never count)."""
+    return {n for n in _raw_names(results) if not _is_generic(n)}
 
 
 def _count_lot(rep: SyncReport, items: list, pnu: str) -> None:
@@ -582,14 +600,17 @@ def _set_name(b: Building, name: str, source: str) -> None:
 
 
 def _fill_names(db: Session, nameless: list[Building], items: list, pnu: str,
-                parcel_id: uuid.UUID, tried: set, filled: set, lot: set, ambiguous: set) -> None:
+                parcel_id: uuid.UUID, tried: set, filled: set, lot: set, ambiguous: set,
+                generic: set) -> None:
     # Only blank, non-MANUAL names reach here (the caller filters): MANUAL / REGISTER / IMPORT
     # names are never overwritten.
     on_lot = db.scalar(select(func.count(BuildingParcel.id)).where(BuildingParcel.parcel_id == parcel_id))
     for b in nameless:
         tried.add(b.id)
-        exact = _distinct_names(a for a in items
-                                if a.building_mgmt_no and a.building_mgmt_no == b.mgmt_bld_no)
+        exact_hits = [a for a in items if a.building_mgmt_no and a.building_mgmt_no == b.mgmt_bld_no]
+        exact = _distinct_names(exact_hits)
+        if _raw_names(exact_hits) and not exact:
+            generic.add(b.id)  # only a type word was offered: never written
         if len(exact) == 1:
             _set_name(b, exact.pop(), "API_ADDRESS")
             filled.add(b.id)
@@ -598,7 +619,10 @@ def _fill_names(db: Session, nameless: list[Building], items: list, pnu: str,
         # distinct name among results for this exact 본번-부번 (never neighbouring lots)
         if on_lot != 1:
             continue
-        lot_names = _distinct_names(_lot_hits(items, pnu))
+        hits = _lot_hits(items, pnu)
+        lot_names = _distinct_names(hits)
+        if _raw_names(hits) and not lot_names:
+            generic.add(b.id)
         if len(lot_names) == 1:
             _set_name(b, lot_names.pop(), "API_ADDRESS_LOT")
             filled.add(b.id)

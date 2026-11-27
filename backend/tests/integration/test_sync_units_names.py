@@ -249,7 +249,7 @@ def test_lot_fill_is_idempotent_and_never_touches_manual_names(db_session, actor
     assert _named(db_session) == ("새롬빌라", "API_ADDRESS_LOT")
     assert rep.names == {"filled": 0, "filled_exact": 0, "filled_lot": 0, "ambiguous": 0, "unmatched": 0,
                          "lots_searched": 0, "lots_with_results": 0, "lots_with_one_name": 0,
-                         "lots_with_several_names": 0}
+                         "lots_with_several_names": 0, "generic_name": 0}
     b = db_session.scalar(select(Building).where(Building.register_id == NAMELESS_RID))
     b.name, b.name_source = None, None  # an admin cleared it, then typed one
     db_session.flush()
@@ -344,3 +344,32 @@ def test_lot_counts_for_several_names(db_session, actor):
         ("12 새롬빌라", "새롬빌라", "9999910100100120000024264", 12, 0),
         ("12 다른빌라", "다른빌라", "9999910100100120000024265", 12, 0), *NEIGHBOURS))
     assert rep.names["ambiguous"] == 1 and rep.names["lots_with_several_names"] == 1
+
+
+# ---- generic building-type words are never written as a name (real run: 221-3 got '다세대') ----
+@pytest.mark.parametrize("word", ["다세대", "다세대주택", "단독", "단독주택", "다가구", "다가구주택", "연립",
+                                  "연립주택", "아파트", "주택", "빌라", " 다세대 "])
+def test_a_generic_type_word_is_never_written_by_the_lot_rule(db_session, actor, word):
+    _d, _srv, rep = _lot_run(db_session, actor, _lot_juso(word))
+    assert _named(db_session) == (None, None)
+    assert rep.names["filled"] == 0 and rep.names["generic_name"] == 1 and rep.names["unmatched"] == 1
+
+
+def test_a_generic_word_beside_a_real_name_leaves_the_real_name(db_session, actor):
+    _lot_run(db_session, actor, _lot_juso("다세대", "새롬빌라"))
+    assert _named(db_session) == ("새롬빌라", "API_ADDRESS_LOT")
+
+
+def test_a_name_that_merely_contains_a_type_word_is_kept(db_session, actor):
+    _lot_run(db_session, actor, _lot_juso("신영다세대주택"))
+    assert _named(db_session) == ("신영다세대주택", "API_ADDRESS_LOT")
+
+
+def test_a_generic_word_on_an_exact_number_match_is_not_written(db_session, actor):
+    juso = _lot_juso("새롬빌라")
+    juso["results"]["juso"][0]["bdMgtSn"] = NAMELESS_RID
+    juso["results"]["juso"][0]["bdNm"] = "다세대주택"
+    juso["results"]["juso"] = juso["results"]["juso"][:1] + juso["results"]["juso"][2:]  # no other lot name
+    _d, _srv, rep = _lot_run(db_session, actor, juso)
+    assert _named(db_session) == (None, None)
+    assert rep.names["filled_exact"] == 0 and rep.names["generic_name"] == 1

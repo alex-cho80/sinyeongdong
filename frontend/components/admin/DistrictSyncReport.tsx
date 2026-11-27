@@ -55,6 +55,7 @@ export function DistrictSyncReport({ report }: { report: SyncReport }) {
             <Item label="건물명 필지 기준 추정" value={report.names.filled_lot ?? 0} />
             <Item label="건물명 후보 여럿(비워 둠)" value={report.names.ambiguous ?? 0} warn />
             <Item label="건물명 미일치" value={report.names.unmatched} warn />
+            <Item label="유형 단어뿐(다세대 등)" value={report.names.generic_name ?? 0} warn />
             <Item label="건물명 검색 필지" value={report.names.lots_searched ?? 0} />
             <Item label="필지 결과 있음" value={report.names.lots_with_results ?? 0} />
             <Item label="필지 건물명 1개" value={report.names.lots_with_one_name ?? 0} />
