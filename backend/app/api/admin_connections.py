@@ -353,7 +353,8 @@ def fill_building_names_endpoint(
     db: Session = Depends(get_session),
 ) -> dict:
     """Re-run only the building-name step (ADDRESS connection): a BLANK, non-manual name is
-    filled when a 주소 API result's building management number equals the building's exactly.
+    filled on an exact building management number match (API_ADDRESS), else by the owner-approved
+    lot-unique rule (API_ADDRESS_LOT, docs/04 §1).
     ``building_id`` limits it to that building's listed parcels. Same lock as the sync."""
     parcel_ids = None
     if building_id is not None:

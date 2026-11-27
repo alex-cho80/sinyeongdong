@@ -53,7 +53,7 @@ from app.integrations.base import (
 )
 from app.domain.housing import apply_suggestion, suggest_for_building
 from app.integrations.bld_hub import pnu_to_query
-from app.integrations.juso import match_address
+from app.integrations.juso import match_address, on_lot
 from app.integrations.redact import describe_error
 from app.integrations.registry import get_adapter
 from app.integrations.runner import _Stats, _upsert_buildings, _upsert_parcels
@@ -129,7 +129,11 @@ class SyncReport:
     # + filled_lot (API_ADDRESS_LOT, lot-unique rule); ambiguous = lot rule applied but the
     # exact lot carried >=2 distinct names (left blank); unmatched = everything else tried.
     names: dict = field(default_factory=lambda: {
-        "filled": 0, "filled_exact": 0, "filled_lot": 0, "ambiguous": 0, "unmatched": 0})
+        "filled": 0, "filled_exact": 0, "filled_lot": 0, "ambiguous": 0, "unmatched": 0,
+        # lot level (per parcel searched in the names step): results of that exact lot found,
+        # exactly one / several distinct non-blank names among them
+        "lots_searched": 0, "lots_with_results": 0, "lots_with_one_name": 0,
+        "lots_with_several_names": 0})
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -428,6 +432,7 @@ def sync_district(
                         c.fetched += len(items)
                     _fill_names(db, nameless, items, pnu, parcel.id, names_tried, names_filled,
                                 names_lot, names_ambiguous)
+                    _count_lot(rep, items, pnu)
                     db.commit()
                 except Exception as e:  # noqa: BLE001
                     db.rollback()
@@ -552,16 +557,22 @@ def _upsert_units(db: Session, rows: list, collective: list[BuildingDTO], seen: 
 
 
 def _lot_hits(items: list, pnu: str) -> list:
-    """Results whose 지번 is exactly this PNU's lot (same rule as ``match_address``)."""
-    adm, mountain = pnu[:10], pnu[10] == "2"
-    main, sub = int(pnu[11:15]), int(pnu[15:19])
-    return [a for a in items if a.adm_cd == adm and a.mountain is mountain
-            and a.main_no == main and a.sub_no == sub]
+    """Results that are exactly this PNU's lot (``juso.on_lot``: bdMgtSn PNU, else the lot fields)."""
+    return [a for a in items if on_lot(a, pnu)]
 
 
 def _distinct_names(results) -> set[str]:
     """Distinct non-blank 건물명 of these results (results without a name never count)."""
     return {a.building_name.strip()[:200] for a in results if a.building_name and a.building_name.strip()}
+
+
+def _count_lot(rep: SyncReport, items: list, pnu: str) -> None:
+    hits = _lot_hits(items, pnu)
+    n = len(_distinct_names(hits))
+    rep.names["lots_searched"] += 1
+    rep.names["lots_with_results"] += bool(hits)
+    rep.names["lots_with_one_name"] += n == 1
+    rep.names["lots_with_several_names"] += n > 1
 
 
 def _set_name(b: Building, name: str, source: str) -> None:

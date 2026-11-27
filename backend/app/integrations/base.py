@@ -127,8 +127,9 @@ class AddressDTO:
     adm_cd: str | None  # 행정구역코드 (10 digits = 법정동코드)
     sigungu_cd: str | None  # admCd[:5]
     mountain: bool | None  # mtYn
-    main_no: int | None  # lnbrMnnm
-    sub_no: int | None  # parsed from jibunAddr "본번-부번" (see docs/04)
+    main_no: int | None  # lnbrMnnm (fallback: the first lot token of jibunAddr)
+    sub_no: int | None  # lnbrSlno (fallback: the first lot token of jibunAddr, see docs/04)
+    pnu: str | None = None  # bdMgtSn[:19] when consistent with mtYn (the lot's PNU)
 
 
 @dataclass(frozen=True)

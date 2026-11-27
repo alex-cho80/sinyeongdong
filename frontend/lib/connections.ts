@@ -270,5 +270,16 @@ export interface SyncReport {
   unit_count_mismatch?: { register_id: string; household_count: number; units: number }[];
   /** blank building names filled from the 주소 API (exact management number only) */
   /** filled = filled_exact (API_ADDRESS) + filled_lot (API_ADDRESS_LOT, lot-unique estimate) */
-  names?: { filled: number; filled_exact: number; filled_lot: number; ambiguous: number; unmatched: number };
+  names?: {
+    filled: number;
+    filled_exact: number;
+    filled_lot: number;
+    ambiguous: number;
+    unmatched: number;
+    /** lot level: parcels searched, with results of that exact lot, with one / several distinct names */
+    lots_searched?: number;
+    lots_with_results?: number;
+    lots_with_one_name?: number;
+    lots_with_several_names?: number;
+  };
 }

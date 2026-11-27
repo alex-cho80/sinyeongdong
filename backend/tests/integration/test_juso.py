@@ -191,3 +191,49 @@ def test_juso_unreadable_shapes_surface_a_safe_diagnostic(body, expect):
     for e in expect:
         assert e in msg, (e, msg)
     assert KEY not in msg
+
+
+# ---- real-shaped results (coordinator probes 2026-11-27): the building name FOLLOWS the lot ----
+def _real(jibun, bd_nm, bd_mgt, mt="0", mnnm=None, slno=None, adm=None):
+    it = {"roadAddr": "서울특별시 종로구 시험로 1", "jibunAddr": jibun, "bdNm": bd_nm, "bdMgtSn": bd_mgt,
+          "admCd": adm or (bd_mgt[:10] if len(bd_mgt) >= 10 else "1111018600"), "mtYn": mt, "detBdNmList": "", "bdKdcd": "0"}
+    if mnnm is not None:
+        it["lnbrMnnm"] = mnnm
+    if slno is not None:
+        it["lnbrSlno"] = slno
+    return it
+
+
+def _search(items):
+    srv = FakeServer()
+    srv.route("addrLinkApi.do", {"results": {"common": {"totalCount": str(len(items)), "currentPage": "1",
+                                                        "countPerPage": "20", "errorCode": "0",
+                                                        "errorMessage": "정상"}, "juso": items}})
+    return _adapter(srv).search(_cfg(), "종로구 신영동 214-15", 1, 20).items
+
+
+def test_lot_fields_come_from_lnbr_fields_even_when_a_name_follows_the_lot():
+    (a,) = _search([_real("서울특별시 종로구 신영동 214-15 부영빌라", "부영빌라",
+                          "1111018600102140015024264", mnnm="214", slno="15")])
+    assert (a.main_no, a.sub_no, a.mountain) == (214, 15, False)
+    assert a.pnu == "1111018600102140015"  # bdMgtSn[:19]
+    assert match_address([a], "1111018600102140015") is a
+
+
+def test_without_lnbr_slno_the_jibun_regex_stops_at_the_name():
+    (a,) = _search([_real("서울특별시 종로구 구기동 27-10 오성빌라", "오성빌라",
+                          "1111018200100270010023373", mnnm=27)])
+    assert (a.main_no, a.sub_no) == (27, 10)
+    (b,) = _search([_real("서울특별시 종로구 구기동 27 오성빌라", "오성빌라", "1111018200100270000023373")])
+    assert (b.main_no, b.sub_no) == (27, 0)  # no lnbr fields at all: both from the jibun text
+    (c,) = _search([_real("서울특별시 종로구 구기동 산 3-1 산장", "", "1111018200200030001000001", mt="1")])
+    assert (c.mountain, c.main_no, c.sub_no, c.pnu) == (True, 3, 1, "1111018200200030001")
+
+
+def test_bdmgtsn_lot_is_used_only_when_consistent_with_the_mountain_flag():
+    (a,) = _search([_real("서울특별시 종로구 구기동 3-1", "", "1111018200200030001000001", mt="0")])
+    assert a.pnu is None  # bdMgtSn says 산 but mtYn says not: do not trust it
+    (b,) = _search([_real("??", "이름", "1111018600102140015024264", mnnm="x")])
+    assert b.pnu == "1111018600102140015" and match_address([b], "1111018600102140015") is b
+    (c,) = _search([_real("서울특별시 종로구 신영동 214-15", "", "123")])
+    assert c.pnu is None and match_address([c], "1111018600102140015") is c  # adm from admCd

@@ -2,6 +2,7 @@
 names from the 주소 API, matched ONLY on an exact building management number.
 
 All bodies are hand-built (no real keys here; docs/04 marks the real data as unverified)."""
+import pytest
 import copy
 
 import httpx
@@ -246,7 +247,9 @@ def test_lot_fill_is_idempotent_and_never_touches_manual_names(db_session, actor
     d, srv, _ = _lot_run(db_session, actor, _lot_juso("새롬빌라"))
     rep = _sync(db_session, d, actor, srv, steps={"names"})
     assert _named(db_session) == ("새롬빌라", "API_ADDRESS_LOT")
-    assert rep.names == {"filled": 0, "filled_exact": 0, "filled_lot": 0, "ambiguous": 0, "unmatched": 0}
+    assert rep.names == {"filled": 0, "filled_exact": 0, "filled_lot": 0, "ambiguous": 0, "unmatched": 0,
+                         "lots_searched": 0, "lots_with_results": 0, "lots_with_one_name": 0,
+                         "lots_with_several_names": 0}
     b = db_session.scalar(select(Building).where(Building.register_id == NAMELESS_RID))
     b.name, b.name_source = None, None  # an admin cleared it, then typed one
     db_session.flush()
@@ -292,3 +295,52 @@ def test_names_only_run_uses_only_the_address_connection(db_session, actor):
     assert rep.names["filled"] == 0
     assert db_session.scalars(select(AuditLog).where(AuditLog.action == "district.sync")).all()
     assert db_session.scalar(select(func.count()).select_from(Parcel)) == 1
+
+
+# ---- real-shaped 주소 API results (coordinator probes 2026-11-27) -------------------------------
+def _real_juso(*rows):
+    """rows: (jibunAddr tail, bdNm, bdMgtSn, lnbrMnnm, lnbrSlno) — the name FOLLOWS the lot in jibunAddr."""
+    juso = []
+    for tail, name, mgt, mn, sl in rows:
+        it = {"roadAddr": "가상시 모의구 시험로 1", "jibunAddr": f"가상시 모의구 시험동 {tail}", "bdNm": name,
+              "bdMgtSn": mgt, "admCd": "9999910100", "mtYn": "0", "detBdNmList": ""}
+        if mn is not None:
+            it["lnbrMnnm"] = mn
+        if sl is not None:
+            it["lnbrSlno"] = sl
+        juso.append(it)
+    return {"results": {"common": {"totalCount": str(len(juso)), "currentPage": "1", "countPerPage": "20",
+                                   "errorCode": "0", "errorMessage": "정상"}, "juso": juso}}
+
+
+NEIGHBOURS = (
+    ("12-3 이웃빌라", "이웃빌라", "9999910100100120003000001", 12, 3),   # neighbour lot, named: ignored
+    ("229-1", "", "9999910100102290001000001", 229, 1),               # other lot, no name: ignored
+    ("229-4", "", "9999910100102290004000001", 229, 4),
+)
+
+
+@pytest.mark.parametrize("own", [
+    ("12 새롬빌라", "새롬빌라", "9999910100100120000024264", 12, None),   # lnbrSlno absent: regex
+    ("12 새롬빌라", "새롬빌라", "9999910100100120000024264", 12, 0),      # lnbrSlno present
+    ("새롬빌라", "새롬빌라", "9999910100100120000024264", None, None),    # only bdMgtSn[:19] locates it
+], ids=["regex", "lnbr_slno", "bdmgtsn"])
+def test_real_shaped_results_with_the_name_after_the_lot_fill_the_lot(db_session, actor, own):
+    _d, _srv, rep = _lot_run(db_session, actor, _real_juso(own, *NEIGHBOURS))
+    assert _named(db_session) == ("새롬빌라", "API_ADDRESS_LOT")
+    assert rep.names["filled_lot"] == 1 and rep.names["unmatched"] == 0
+    assert (rep.names["lots_searched"], rep.names["lots_with_results"], rep.names["lots_with_one_name"],
+            rep.names["lots_with_several_names"]) == (1, 1, 1, 0)
+
+
+def test_real_shaped_neighbours_only_leave_the_lot_unmatched(db_session, actor):
+    _d, _srv, rep = _lot_run(db_session, actor, _real_juso(*NEIGHBOURS))
+    assert _named(db_session) == (None, None)
+    assert rep.names["unmatched"] == 1 and rep.names["lots_with_results"] == 0
+
+
+def test_lot_counts_for_several_names(db_session, actor):
+    _d, _srv, rep = _lot_run(db_session, actor, _real_juso(
+        ("12 새롬빌라", "새롬빌라", "9999910100100120000024264", 12, 0),
+        ("12 다른빌라", "다른빌라", "9999910100100120000024265", 12, 0), *NEIGHBOURS))
+    assert rep.names["ambiguous"] == 1 and rep.names["lots_with_several_names"] == 1

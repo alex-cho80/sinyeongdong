@@ -249,7 +249,9 @@ def test_fill_building_names_endpoint_roles_scope_and_report(sclient, login_as, 
     body = r.json()
     assert body["steps"] == ["names"]
     assert body["missing_connection"] == ["ADDRESS"]  # only the 주소 API is needed
-    assert body["names"] == {"filled": 0, "filled_exact": 0, "filled_lot": 0, "ambiguous": 0, "unmatched": 0}
+    assert body["names"] == {"filled": 0, "filled_exact": 0, "filled_lot": 0, "ambiguous": 0, "unmatched": 0,
+                             "lots_searched": 0, "lots_with_results": 0, "lots_with_one_name": 0,
+                             "lots_with_several_names": 0}
     r = sclient.post(f"{url}?building_id=00000000-0000-0000-0000-000000000000", headers={H: csrf})
     assert r.status_code == 404 and r.json()["detail"] == "building_not_found"
     r = sclient.post("/api/admin/connections/fill-building-names/00000000-0000-0000-0000-000000000000",
