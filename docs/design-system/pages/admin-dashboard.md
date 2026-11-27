@@ -121,6 +121,11 @@ Source: `components/admin/DashboardView.tsx` (`RateCard`, `RateTable`, `Reasons`
 | Working (e2e seeder; no approved policy → 잠정/미확정) | ![](../screens/admin-dashboard-working-375.png) | ![](../screens/admin-dashboard-working-768.png) | ![](../screens/admin-dashboard-working-1280.png) |
 | Official both (synthetic snapshot, page.route) | ![](../screens/admin-dashboard-official-both-375.png) | ![](../screens/admin-dashboard-official-both-768.png) | ![](../screens/admin-dashboard-official-both-1280.png) |
 | 토지 목표 미설정 (synthetic snapshot) | ![](../screens/admin-dashboard-land-target-missing-375.png) | ![](../screens/admin-dashboard-land-target-missing-768.png) | ![](../screens/admin-dashboard-land-target-missing-1280.png) |
+| (S) 소유자 미지정 → 최소 수치 (synthetic) | ![](../screens/admin-dashboard-unassigned-lower-bound-375.png) | — | ![](../screens/admin-dashboard-unassigned-lower-bound-1280.png) |
+
+(S) Each rate card: the bar shows the lower bound `rate_all` while `unassigned_assets > 0` (not OFFICIAL), with
+"소유자 미지정 n곳은 각각 미확인 1명으로 계산한 최소 수치" and "소유자가 확인된 m곳 기준 x%"; the unit table gains a
+'소유자 미지정 (각각 미확인 1명으로 계산)' row with "전체 n". The 잠정 reasons with their fixing links stay here.
 
 The synthetic shots replace only `latest_snapshot`; the 목표 동의율 summary above them still reads the (empty) e2e
 policy table, so it says "아직 설정되지 않았습니다" there.

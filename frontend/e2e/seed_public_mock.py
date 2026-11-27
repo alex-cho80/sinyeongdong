@@ -39,7 +39,14 @@ def rate(population: str, denominator: int, agree: int, target: dict | None) -> 
         "provisional": True, "reasons": [] if target else ["LAND_TARGET_NOT_SET"],
         "target": target, "target_reached": None, "additional_needed": None,
         "joint_units": 0, "joint_partial": 0,
+        # (Item S) owner-unknown assets (synthetic): 20 호/건물 without an owner, 10 building-less 대
+        "unassigned_assets": UNASSIGNED[population],
+        "denominator_all": denominator + UNASSIGNED[population],
+        "rate_all_float": agree / (denominator + UNASSIGNED[population]),
     }
+
+
+UNASSIGNED = {"BUILDING": 20, "LAND": 10}
 
 
 def result(day: int) -> dict:

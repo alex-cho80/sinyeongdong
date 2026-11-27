@@ -129,3 +129,35 @@ for (const [state, building, land] of [
     await ctx.close();
   });
 }
+
+test("(S) synthetic owner-unknown assets: lower bound on the bar, owner-known rate, '소유자 미지정' row", async ({ browser }) => {
+  const ctx = await contextFor(browser, ADMIN_ROLE);
+  const page = await ctx.newPage();
+  // the user's real shape (synthetic copy): 137 owner-known 건물 units (116 동의) + 108 without an owner
+  const building = rate("BUILDING", { denominator: 137, counts_by_result: { AGREE: 116, DISAGREE: 16, PENDING: 4, UNKNOWN: 1 },
+    intent_agree: 116, intent_rate: 116 / 137, unassigned_assets: 108, denominator_all: 245, rate_all: 116 / 245, target: T_B });
+  const land = rate("LAND", { denominator: 3, counts_by_result: { AGREE: 2, DISAGREE: 0, PENDING: 0, UNKNOWN: 1 },
+    intent_agree: 2, intent_rate: 2 / 3, unassigned_assets: 10, denominator_all: 13, rate_all: 2 / 13, land_basis: "BUILDINGLESS" });
+  await page.route("**/api/admin/dashboard", async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    body.latest_snapshot = {
+      as_of: "2026-11-27", created_at: "2026-11-27T05:40:00Z", policy_version: 3, provisional: true,
+      building_rate: building, land_rate: land, unverified_asset_count: 118, blockers: [], reasons: [],
+    };
+    await route.fulfill({ response: res, json: body });
+  });
+  for (const w of [375, 1280]) {
+    await open(page, w);
+    const b = page.getByTestId("dash-rate-BUILDING");
+    await expect(b.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "47.3");
+    await expect(b.getByTestId("rate-lower-BUILDING")).toContainText("소유자 미지정 108곳은 각각 미확인 1명으로 계산한 최소 수치");
+    await expect(b.getByTestId("rate-assigned-BUILDING")).toHaveText("소유자가 확인된 137곳 기준 84.7%");
+    await expect(b.getByTestId("rate-unassigned-BUILDING")).toContainText("108");
+    const l = page.getByTestId("dash-rate-LAND");
+    await expect(l.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "15.4"); // 2 of 13
+    await expect(l.getByTestId("rate-assigned-LAND")).toHaveText("소유자가 확인된 3곳 기준 66.7%");
+    await shoot(page, "unassigned-lower-bound");
+  }
+  await ctx.close();
+});

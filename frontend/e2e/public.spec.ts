@@ -154,7 +154,10 @@ test("shows the 시험 데이터 banner, the 잠정 rate and the approved target
   await expect(hero.getByTestId("target-block-BUILDING")).not.toContainText("분의");
   await expect(hero.getByTestId("target-marker")).toContainText("목표 75%");
   await expect(hero.getByTestId("target-gap")).toHaveCount(0); // never 달성/미달 for a provisional number
-  await expect(hero.getByTestId("no-verdict")).toContainText("잠정 수치라 목표 도달 여부는 판단하지 않습니다");
+  await expect(hero.getByTestId("no-verdict")).toHaveCount(0); // (S) the 잠정 chip says it; no paragraph
+  // (S) the MOCK seed has owner-unknown 호: the headline is the lower bound, the owner-known rate the second line
+  await expect(hero.getByTestId("lower-bound-caption-BUILDING")).toContainText("소유자 미지정 20곳은 각각 미확인 1명으로 계산한 최소 수치");
+  await expect(hero.getByTestId("assigned-rate-BUILDING")).toContainText("소유자가 확인된 80곳 기준");
   await expect(hero.getByTestId("status-chip-BUILDING")).toHaveText("잠정");
   // one target missing: the 토지 card shows its 잠정 figure, no target, no marker, and why
   const land = page.getByTestId("hero-LAND");
@@ -162,7 +165,7 @@ test("shows the 시험 데이터 banner, the 잠정 rate and the approved target
   await expect(land.getByTestId("target-block-LAND")).toHaveCount(0);
   await expect(land.getByTestId("target-marker")).toHaveCount(0);
   await expect(land.getByTestId("target-pending-LAND")).toBeVisible();
-  await expect(land.getByTestId("provisional-reasons")).toContainText("토지 목표 동의율 미설정");
+  await expect(page.getByTestId("provisional-reasons")).toHaveCount(0); // (S) the reasons are admin-only
   await expect(land.getByTestId("status-chip-LAND")).toHaveText("잠정");
   await expect(land.getByTestId("no-verdict")).toContainText("목표가 정해지지 않아");
   // (0013) the land card names its population: owners of parcels without a building

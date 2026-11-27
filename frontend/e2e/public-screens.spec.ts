@@ -99,6 +99,25 @@ test("both rates provisional, both targets approved (synthetic summary)", async 
   await shoot(page, "provisional-both");
 });
 
+test("(S) owner-unknown assets: the lower bound is the headline, the owner-known rate the second line (synthetic)", async ({ page }) => {
+  const b = block("BUILDING", "PROVISIONAL", T_BUILDING, [LIST]);
+  const l = block("LAND", "PROVISIONAL", null, [LAND_MISSING]);
+  await serve(page, {
+    ...COMMON,
+    // the user's real shape: 137 owner-known units (116 동의) + 108 호/건물 without an owner; 토지 3 + 10
+    building: { ...b, voter_units: 137, counts: { agree: 116, disagree: 16, pending: 4, unknown: 1 }, intent_rate: 116 / 137,
+      unassigned_assets: 108, rate_all: 116 / 245 },
+    land: { ...l, voter_units: 3, counts: { agree: 2, disagree: 0, pending: 0, unknown: 1 }, intent_rate: 2 / 3,
+      unassigned_assets: 10, rate_all: 2 / 13, land_basis: "BUILDINGLESS" },
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/");
+  await expect(page.getByTestId("hero-figure-BUILDING")).toHaveText("47.3%");
+  await expect(page.getByTestId("assigned-rate-BUILDING")).toHaveText("소유자가 확인된 137곳 기준 84.7%");
+  await expect(page.getByTestId("hero-figure-LAND")).toHaveText("15.4%");
+  await shoot(page, "unassigned-lower-bound");
+});
+
 test("both rates official with their targets (synthetic summary)", async ({ page }) => {
   await serve(page, { ...COMMON, building: block("BUILDING", "OFFICIAL", T_BUILDING), land: block("LAND", "OFFICIAL", T_LAND) });
   await shoot(page, "official-both");
@@ -110,7 +129,7 @@ test("one target missing: 건물 official, 토지 잠정 without a land target (
   await page.goto("/");
   await expect(page.getByTestId("target-percent-BUILDING")).toHaveText("75%");
   await expect(page.getByTestId("target-pending-LAND")).toBeVisible();
-  await expect(page.getByTestId("hero-LAND").getByTestId("provisional-reasons")).toContainText(LAND_MISSING);
+  await expect(page.getByTestId("hero-LAND").getByTestId("provisional-reasons")).toHaveCount(0); // (S) admin-only
   await shoot(page, "land-target-missing");
 });
 

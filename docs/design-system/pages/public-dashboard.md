@@ -142,5 +142,19 @@ the suppressed shots use a synthetic `min_cell: 5` response.
 | No approved target | ![](../screens/public-no-target-375.png) | ![](../screens/public-no-target-768.png) | ![](../screens/public-no-target-1280.png) |
 | Suppressed (건물 block, min_cell 5) | ![](../screens/public-suppressed-375.png) | ![](../screens/public-suppressed-768.png) | ![](../screens/public-suppressed-1280.png) |
 | Suppressed + band 45 | ![](../screens/public-suppressed-band-375.png) | ![](../screens/public-suppressed-band-768.png) | ![](../screens/public-suppressed-band-1280.png) |
+| (S) 소유자 미지정 → 최소 수치 (건물 137+108, 토지 3+10) | ![](../screens/public-unassigned-lower-bound-375.png) | ![](../screens/public-unassigned-lower-bound-768.png) | ![](../screens/public-unassigned-lower-bound-1280.png) |
 
-`public-official-target-*.png` are pre-0012 shots (one combined rate) kept for history only.
+`public-official-target-*.png` are pre-0012 shots (one combined rate) kept for history only. The (S) re-shoot
+(2026-11-28) covers every row except the MOCK-seed row (`public-provisional-*`, needs `seed_public_mock.py` applied by
+hand; that shot still shows the removed reasons box).
+
+## (S) Item S — honest denominator, no reasons box
+
+- Each rate column: the 잠정 chip stays; the '공식 동의율이 아닌 이유' box and the "잠정 수치라 목표 도달 여부는 판단하지
+  않습니다 …" paragraph are gone (the reasons are on the admin dashboard only). The no-verdict line remains only for
+  "목표가 정해지지 않아 …", an OFFICIAL figure withheld, or no figure.
+- While some in-scope assets have no owner (`unassigned_assets > 0`, PROVISIONAL) the big 달성 동의율 is the lower bound
+  `rate_all`, captioned "소유자 미지정 n곳은 각각 미확인 1명으로 계산한 최소 수치", with the owner-known figure as the
+  second line "소유자가 확인된 m곳 기준 x%" (`docs/09` §0.2 Ruling S-1). The bar follows the headline. No owner-known
+  unit at all → '산정 불가' + "소유자 미지정 n곳 · 소유자가 확인된 곳이 아직 없습니다". 현황 읽는 법 gains
+  "소유자 미지정과 최소 수치".
