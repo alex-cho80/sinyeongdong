@@ -76,6 +76,19 @@ def _records(node, depth: int = 0) -> list[dict]:
     return []
 
 
+def _no_record_envelope(data) -> bool:
+    """Observed live (2026-11-27, real key): a PNU with no record is answered with HTTP 200
+    ``{"response": {"error": "", "message": "", "numOfRows": .., "pageNo": .., "totalCount": 0}}``
+    instead of the ``ladfrlVOList`` success envelope. True only for that envelope with an
+    empty/absent error, no records and a totalCount that is numerically 0 (int or string);
+    a non-zero or missing totalCount without records stays unrecognised."""
+    resp = data.get("response") if isinstance(data, dict) else None
+    if not isinstance(resp, dict) or s(resp.get("error")) or _records(resp):
+        return False
+    total = s(resp.get("totalCount"))
+    return total is not None and total.isdigit() and int(total) == 0
+
+
 def _address(rec: dict) -> str | None:
     dong, lot = s(rec.get("ldCodeNm")), s(rec.get("mnnmSlno"))
     if lot and s(rec.get("regstrSeCode")) == "2" and not lot.startswith("산"):
@@ -101,6 +114,8 @@ class LandRegisterAdapter(BaseHttpAdapter):
                 raise_unrecognised(data, self._last_status, conn, "unrecognized_error")
             raise _classify(code, text, conn)
         root = data.get(ROOT) if isinstance(data, dict) else None
+        if root is None and _no_record_envelope(data):
+            return None  # live: a PNU without a record -> `response` envelope, totalCount 0
         if root is None:
             raise_unrecognised(data, self._last_status, conn, "malformed_response:no_root")
         records = _records(root)

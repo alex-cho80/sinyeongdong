@@ -549,3 +549,21 @@ def test_mock_sync_sets_housing_suggestion(db_session):
     assert villa.name_hint_villa is True
     assert villa.housing_type_suggested == HousingType.UNCLASSIFIED.value
     assert all(b.housing_type == HousingType.UNCLASSIFIED for b in rows)
+
+
+def test_land_no_record_answers_are_not_found_and_never_trip_the_breaker(db_session, actor):
+    """Live finding: V-World answers a PNU without a record with a `response` envelope
+    (totalCount 0). Six such PNUs in a row (> BREAKER_THRESHOLD) are 'not_found', not errors."""
+    _conns(db_session)
+    pnus = [f"{9999910100100500000 + k * 10000:019d}" for k in range(6)]
+    d = _district(db_session, pnus)
+    srv = _server()
+    srv.route("ladfrlList", {"response": {"error": "", "message": "", "numOfRows": "10",
+                                          "pageNo": "1", "totalCount": 0}})
+    rep = _sync(db_session, d, actor, srv)
+    land = [u for u in rep.unmatched if u["step"] == "LAND_REGISTER"]
+    assert len(land) == 6 and {u["reason"] for u in land} == {"not_found"}
+    assert not [e for e in rep.errors if e["step"] == "LAND_REGISTER"]
+    assert "LAND_REGISTER" not in rep.disabled_connections
+    assert "LAND_REGISTER" not in rep.connection_errors
+    assert srv.calls("ladfrlList") == 6  # every PNU was still asked

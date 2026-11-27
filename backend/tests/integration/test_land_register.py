@@ -153,6 +153,55 @@ def test_unrecognised_shapes_give_a_safe_diagnostic(body, expect):
     assert KEY not in msg and len(msg) <= 400
 
 
+# ---- follow-up (live finding): a PNU with no record is answered with a `response` envelope ----
+# e.g. {"response": {"error": "", "message": "", "numOfRows": .., "pageNo": .., "totalCount": 0}}
+@pytest.mark.parametrize("total", [0, "0", " 0 "])
+@pytest.mark.parametrize("err", ["", None, "absent"])
+def test_response_envelope_with_zero_total_is_no_such_lot(total, err):
+    env = {"message": "", "numOfRows": "10", "pageNo": "1", "totalCount": total}
+    if err != "absent":
+        env["error"] = err
+    srv = FakeServer()
+    srv.route("ladfrlList", {"response": env})
+    assert _adapter(srv).fetch_land(_cfg(), PNU_A) is None
+
+
+def test_response_envelope_with_an_error_keeps_the_error_mapping():
+    srv = FakeServer()
+    srv.route("ladfrlList", {"response": {"error": "INVALID_KEY", "message": f"x {KEY}",
+                                          "totalCount": 0}})
+    with pytest.raises(FatalAdapterError) as ei:
+        _adapter(srv).fetch_land(_cfg(), PNU_A)
+    assert str(ei.value).startswith("auth_failed:INVALID_KEY") and KEY not in str(ei.value)
+
+
+@pytest.mark.parametrize("total", [1, "3", None, "abc"])
+def test_response_envelope_without_records_and_nonzero_or_unknown_total_is_unrecognised(total):
+    env = {"error": "", "message": ""}
+    if total is not None:
+        env["totalCount"] = total
+    srv = FakeServer()
+    srv.route("ladfrlList", {"response": env})
+    with pytest.raises(AdapterError) as ei:
+        _adapter(srv).fetch_land(_cfg(), PNU_A)
+    assert type(ei.value) is AdapterError
+    assert "keys=[response]" in str(ei.value)
+
+
+def test_test_connection_succeeds_on_a_no_record_answer():
+    srv = FakeServer()
+    srv.route("ladfrlList", {"response": {"error": "", "message": "", "totalCount": 0}})
+    r = _adapter(srv).test_connection(_cfg())
+    assert r.ok is True and "found=False" in r.message
+
+
+def test_found_path_on_the_real_success_envelope_is_unchanged():
+    srv = FakeServer()
+    srv.route("ladfrlList", load("land_with_owner_fields.json"))
+    dto = _adapter(srv).fetch_land(_cfg(), PNU_A)
+    assert dto.pnu == PNU_A and dto.jimok == "대" and dto.area_m2 == Decimal("220.5")
+
+
 def test_localhost_domain_param_is_sent_unchanged():
     srv = FakeServer()
     srv.route("ladfrlList", load("land_with_owner_fields.json"))
