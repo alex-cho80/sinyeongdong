@@ -113,7 +113,7 @@ test("(S) owner-unknown assets: the lower bound is the headline, the owner-known
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/");
   await expect(page.getByTestId("hero-figure-BUILDING")).toHaveText("47.3%");
-  await expect(page.getByTestId("assigned-rate-BUILDING")).toHaveText("소유자가 확인된 137곳 기준 84.7%");
+  await expect(page.getByTestId("assigned-rate-BUILDING")).toHaveCount(0); // user decision: no explanatory lines on the public page
   await expect(page.getByTestId("hero-figure-LAND")).toHaveText("15.4%");
   await shoot(page, "unassigned-lower-bound");
 });

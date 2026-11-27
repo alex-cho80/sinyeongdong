@@ -503,12 +503,15 @@ describe("(H) public redesign", () => {
     renderPage();
     const b = await screen.findByTestId("hero-BUILDING");
     expect(within(b).getByTestId("hero-figure-BUILDING")).toHaveTextContent("47.3%");
-    expect(within(b).getByTestId("lower-bound-caption-BUILDING")).toHaveTextContent("소유자 미지정 108곳은 각각 미확인 1명으로 계산한 최소 수치");
-    expect(within(b).getByTestId("assigned-rate-BUILDING")).toHaveTextContent(/^소유자가 확인된 \d+곳 기준 44\.4%$/);
+    // user decision: the public hero shows the lower-bound figure only, without the two explanatory lines
+    expect(within(b).queryByTestId("lower-bound-caption-BUILDING")).toBeNull();
+    expect(within(b).queryByTestId("assigned-rate-BUILDING")).toBeNull();
     const l = screen.getByTestId("hero-LAND");
     expect(within(l).getByTestId("hero-figure-LAND")).toHaveTextContent("15.4%"); // 2 of 13
-    expect(within(l).getByTestId("lower-bound-caption-LAND")).toHaveTextContent("소유자 미지정 10곳은 각각 미확인 1명으로 계산한 최소 수치");
-    expect(within(l).getByTestId("assigned-rate-LAND")).toHaveTextContent("소유자가 확인된 3곳 기준 66.7%");
+    expect(within(l).queryByTestId("lower-bound-caption-LAND")).toBeNull();
+    expect(within(l).queryByTestId("assigned-rate-LAND")).toBeNull();
+    expect(l).not.toHaveTextContent("각각 미확인 1명으로 계산한 최소 수치");
+    expect(l).not.toHaveTextContent("소유자가 확인된");
     expect(within(l).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "15.4");
   });
 
