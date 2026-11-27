@@ -40,7 +40,7 @@ def pc(client):
 def snap(db, agree=0, disagree=0, pending=0, unknown=0, provisional=True,
          intent_rate=0.1, official_rate=None, target_ratio=None,
          additional_needed=None, denominator=None,
-         intent_agree=None, official_agree=0, when=None):
+         intent_agree=None, official_agree=0, when=None, policy=None):
     total = agree + disagree + pending + unknown
     s = CalculationSnapshot(
         as_of=datetime.now(UTC),
@@ -62,7 +62,8 @@ def snap(db, agree=0, disagree=0, pending=0, unknown=0, provisional=True,
             "official_rate_float": official_rate,
             "target_reached": None,
             "additional_needed": None if provisional else additional_needed,
-            "policy": {"target_ratio": None if provisional else {"num": 66, "den": 100}},
+            "policy": policy if policy is not None else
+            {"target_ratio": None if provisional else {"num": 66, "den": 100}},
         },
     )
     db.add(s)
@@ -389,3 +390,153 @@ def test_no_imported_units_is_unknown_not_zero(pc, db_session):
     d = get(pc)
     assert d["exclusive_units"] is None and d["exclusive_units_buildings"] == 0
     assert d["households_zero_buildings"] == 0
+
+
+# ---- (M) the policy target and the banded lower bound ---------------------------------------
+APPROVED_3_4 = {"version": 3, "approved": True, "target_ratio": {"num": 3, "den": 4}, "target_op": "GTE"}
+
+
+def test_approved_target_is_exposed_whatever_the_status(pc, db_session):
+    """목표 동의율 comes from the approved policy (never a default); a provisional result keeps
+    target_ratio / additional_needed null (no 달성/미달 verdict) but shows the target itself."""
+    snap(db_session, 10, 10, 10, 10, provisional=True, policy=APPROVED_3_4)
+    d = get(pc)
+    assert d["official_status"] == "PROVISIONAL"
+    assert d["target"] == {"num": 3, "den": 4, "op": "GTE"}
+    assert d["target_ratio"] is None and d["additional_needed"] is None
+
+
+def test_no_target_without_an_approved_policy(pc, db_session):
+    from app.api.public import reset_public_cache
+
+    for policy in ({"approved": False, "target_ratio": {"num": 3, "den": 4}, "target_op": "GTE"},
+                   {"approved": True, "target_ratio": None, "target_op": "GTE"},
+                   {"target_ratio": None}):
+        reset_public_cache()
+        db_session.execute(delete(CalculationSnapshot))
+        snap(db_session, 10, 10, 10, 10, policy=policy)
+        assert get(pc)["target"] is None
+    reset_public_cache()
+    db_session.execute(delete(CalculationSnapshot))
+    assert get(pc)["target"] is None  # no snapshot at all
+
+
+def test_official_target_keeps_the_float_and_the_op(pc, db_session):
+    snap(db_session, 10, 10, 10, 10, provisional=False, additional_needed=5, official_rate=0.2,
+         official_agree=8, policy={**APPROVED_3_4, "target_op": "GT"})
+    d = get(pc)
+    assert d["target"] == {"num": 3, "den": 4, "op": "GT"} and d["target_ratio"] == 0.75
+
+
+@pytest.fixture
+def band_on(monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "public_rate_band_enabled", True)
+
+
+def test_band_is_off_by_default(pc, db_session):
+    snap(db_session, agree=45, disagree=3, pending=7, unknown=0)
+    d = get(pc)
+    assert d["intent_rate"] is None and d["intent_rate_band"] is None
+
+
+def test_band_for_the_users_case(pc, db_session, band_on):
+    # 동의 45, 비동의 3 (small), 보류 7 (the complement, also published as "5 미만"), 미확인 0
+    snap(db_session, agree=45, disagree=3, pending=7, unknown=0, intent_rate=45 / 55)
+    d = get(pc)
+    assert d["counts"]["agree"] == 45 and d["intent_rate"] is None
+    # hidden upper bound = 4 (small) + 45 (complement <= smallest visible positive): 45/94 -> 47.8 -> 45
+    assert d["intent_rate_band"] == 45
+    assert d["intent_rate_band"] <= 100 * 45 / 55
+
+
+def test_band_null_when_not_withheld_agree_hidden_or_unavailable(pc, db_session, band_on):
+    from app.api.public import reset_public_cache
+
+    snap(db_session, 10, 10, 10, 10, intent_rate=0.25)  # nothing hidden: the real rate, no band
+    d = get(pc)
+    assert d["intent_rate"] == 0.25 and d["intent_rate_band"] is None
+    reset_public_cache()
+    db_session.execute(delete(CalculationSnapshot))
+    snap(db_session, agree=4, disagree=10, pending=10, unknown=16)  # agree hidden
+    assert get(pc)["intent_rate_band"] is None
+    reset_public_cache()
+    db_session.execute(delete(CalculationSnapshot))
+    snap(db_session, agree=3, denominator=0, intent_rate=None)  # UNAVAILABLE
+    assert get(pc)["intent_rate_band"] is None
+
+
+def _true_pct(cells):
+    return 100 * cells["agree"] / sum(cells.values())
+
+
+def _enumerate(limit_agree=20, limit=8):
+    from itertools import product
+
+    for a, j, dis, pen, unk in product(range(limit_agree + 1), range(7), range(limit + 1),
+                                        range(limit + 1), range(limit + 1)):
+        yield {"agree": a, "agree_incomplete_joint": j, "disagree": dis, "pending": pen, "unknown": unk}
+
+
+def _published(cells, m=5):
+    from app.api.public import _suppressed, hidden_cells
+
+    hidden = hidden_cells(cells, m)
+    return {k: (_suppressed(m) if k in hidden else v) for k, v in cells.items()}
+
+
+def _key(counts):
+    import json
+
+    return json.dumps(counts, sort_keys=True)
+
+
+def test_band_never_reveals_a_hidden_cell_and_is_never_above_the_true_rate():
+    """Exhaustive over small cells: (1) the band is a function of the published counts alone --
+    every cell vector with the same published counts gets the same band, so the band narrows
+    nothing a reader could not already infer (in particular no hidden cell's exact value); (2) it
+    is never above the true rate; (3) it is never stronger than what the "5 미만" labels alone
+    would allow (each hidden cell <= 4); (4) it is a multiple of 5 between 5 and 95."""
+    from app.api.public import intent_rate_band
+
+    by_view: dict[str, set] = {}
+    shown = 0
+    for cells in _enumerate():
+        counts = _published(cells)
+        band = intent_rate_band(counts, 5)
+        by_view.setdefault(_key(counts), set()).add(band)
+        if band is None:
+            continue
+        shown += 1
+        assert band % 5 == 0 and 5 <= band <= 95
+        assert band <= _true_pct(cells), cells
+        hidden_n = sum(isinstance(v, dict) for v in counts.values())
+        visible = sum(v for v in counts.values() if isinstance(v, int))
+        label_bound = (100 * counts["agree"]) // (visible + 4 * hidden_n)
+        assert band <= label_bound - label_bound % 5
+    assert shown > 0
+    assert all(len(bands) == 1 for bands in by_view.values())
+
+
+def test_band_view_of_the_users_case_leaves_every_hidden_cell_ambiguous():
+    """For the published view 동의 45 / 비동의·보류 5 미만 / 미확인 0 (+ its band), every hidden
+    cell still has several possible true values."""
+    from app.api.public import intent_rate_band
+
+    target = None
+    values: dict[str, set] = {"disagree": set(), "pending": set()}
+    for d in range(0, 50):
+        for p in range(0, 50):
+            cells = {"agree": 45, "agree_incomplete_joint": 0, "disagree": d, "pending": p, "unknown": 0}
+            counts = _published(cells)
+            view = (_key(counts), intent_rate_band(counts, 5))
+            if counts["agree"] != 45 or not isinstance(counts["disagree"], dict) \
+                    or not isinstance(counts["pending"], dict):
+                continue
+            target = target or view
+            assert view == target  # one public view for all of them
+            values["disagree"].add(d)
+            values["pending"].add(p)
+    assert target is not None and target[1] == 45
+    assert len(values["disagree"]) > 1 and len(values["pending"]) > 1

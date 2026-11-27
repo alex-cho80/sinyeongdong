@@ -37,6 +37,13 @@ class HousingBucket(BaseModel):
     count: Count
 
 
+class PolicyTarget(BaseModel):
+    """(M) the APPROVED policy's target as entered (e.g. 3/4 GTE = 4분의 3 이상). Policy, not data."""
+    num: int
+    den: int
+    op: Literal["GTE", "GT"]
+
+
 class PublicSummary(BaseModel):
     as_of: date | None
     updated_at: datetime | None
@@ -59,8 +66,16 @@ class PublicSummary(BaseModel):
     intent_rate: float | None
     official_rate: float | None
     official_status: Literal["PROVISIONAL", "OFFICIAL", "UNAVAILABLE"]
+    # policy target as a float, OFFICIAL results only (unchanged since before (M))
     target_ratio: float | None
+    # (M) the approved policy's target whatever the status (null without an approved target);
+    # the page shows it as 목표 동의율 but never a 달성/미달 verdict for a provisional result
+    target: PolicyTarget | None = None
     additional_needed: int | None
+    # (M) PUBLIC_RATE_BAND_ENABLED only: when the rate is withheld by the small-cell rule, a lower
+    # bound of the 의사 확인 기준 rate in whole percent, a multiple of 5 (">= n%"), computed from
+    # the published counts alone. Never an exact rate; null when off / not applicable / below 5.
+    intent_rate_band: int | None = None
     trend: list[TrendPoint]
     by_housing_type: list[HousingBucket]
     data_source: Literal["MOCK", "REAL", "MIXED", "NONE"]
