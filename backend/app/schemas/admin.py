@@ -128,6 +128,19 @@ class UnitOut(BaseModel):
     updated_at: datetime
 
 
+class UnitOwnerOut(BaseModel):
+    owner_id: uuid.UUID
+    display_name: str
+
+
+class UnitListOut(UnitOut):
+    """A 호 in the 세대 list: its UNIT owners (never contact) and, when an owner exists and the
+    unit is in the calculation, the consent row of its voter unit (the /api/admin/consents row
+    shape, so the existing PUT + version + history are reused). None = no consent target yet."""
+    owners: list[UnitOwnerOut] = []
+    consent: dict | None = None
+
+
 # ---- owners -----------------------------------------------------------------
 WHEREABOUTS_NOTE_REQUIRED = "whereabouts_note is required when whereabouts_unknown is true"
 WHEREABOUTS_ROLES = frozenset({"ADMIN", "SUPER_ADMIN"})

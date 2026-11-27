@@ -1,7 +1,9 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -9,7 +11,19 @@ from app.api._listing import paginate, search_clause
 from app.audit import write_audit
 from app.db import get_session
 from app.domain.housing import apply_suggestion, suggest_for_building
-from app.models import Building, BuildingParcel, BuildingUnit, Parcel, Source, User
+from app.models import (
+    AssetType,
+    Building,
+    BuildingParcel,
+    BuildingUnit,
+    ConsentRecord,
+    Owner,
+    Ownership,
+    Parcel,
+    Source,
+    User,
+    VoterUnitRow,
+)
 from app.schemas.admin import (
     BuildingCreate,
     BuildingOut,
@@ -19,6 +33,7 @@ from app.schemas.admin import (
     ParcelOut,
     ParcelUpdate,
     UnitCreate,
+    UnitListOut,
     UnitOut,
     UnitUpdate,
 )
@@ -272,7 +287,42 @@ def update_building(
 
 
 # ---- units ------------------------------------------------------------------
-@router.get("/buildings/{building_id}/units", response_model=Page[UnitOut])
+def _unit_owner_consent(db: Session, units: list[BuildingUnit]) -> list[dict]:
+    from app.api.admin_consents import _rows  # same row shape as the consent screen
+    from app.services.consent_service import asset_key
+
+    ids = [u.id for u in units]
+    owners: dict[uuid.UUID, list[dict]] = {i: [] for i in ids}
+    if ids:
+        for uid, oid, name in db.execute(
+            select(Ownership.asset_id, Owner.id, Owner.display_name)
+            .join(Owner, Owner.id == Ownership.owner_id)
+            .where(Ownership.asset_type == AssetType.UNIT, Ownership.asset_id.in_(ids))
+            .order_by(Owner.display_name, Owner.id)
+        ):
+            owners[uid].append({"owner_id": oid, "display_name": name})
+    keys = {asset_key(AssetType.UNIT, i): i for i in ids}
+    pairs = db.execute(
+        select(VoterUnitRow, ConsentRecord)
+        .join(ConsentRecord, ConsentRecord.voter_id == VoterUnitRow.voter_id)
+        .where(VoterUnitRow.active.is_(True), VoterUnitRow.asset_ids.has_any(array(list(keys))))
+        .order_by(VoterUnitRow.voter_id)
+    ).all() if keys else []
+    consent: dict[uuid.UUID, dict] = {}
+    for row in _rows(db, pairs):
+        unit_row = next(u for u, _r in pairs if u.voter_id == row["voter_id"])
+        for k in unit_row.asset_ids:
+            if k in keys:
+                consent[keys[k]] = row
+    out = []
+    for u in units:
+        base = UnitOut.model_validate(u).model_dump()
+        c = consent.get(u.id) if owners[u.id] else None
+        out.append({**base, "owners": owners[u.id], "consent": jsonable_encoder(c) if c else None})
+    return out
+
+
+@router.get("/buildings/{building_id}/units", response_model=Page[UnitListOut])
 def list_units(
     building_id: uuid.UUID,
     q: str | None = Query(default=None, max_length=200),
@@ -291,7 +341,7 @@ def list_units(
         db, stmt, id_col=BuildingUnit.id, sortable=UNIT_SORT, sort=sort,
         default_sort=BuildingUnit.created_at.asc(), page=page, page_size=page_size,
     )
-    return {"items": rows, "total": total}
+    return {"items": _unit_owner_consent(db, list(rows)), "total": total}
 
 
 @router.post("/buildings/{building_id}/units", response_model=UnitOut, status_code=201)

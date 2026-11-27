@@ -85,8 +85,10 @@ OTHER_CONTACT = "010-1200-3400"  # created through the API in seed_world
 ALL_CONTACTS = W.CONTACTS + [OTHER_CONTACT]
 
 # Responses documented to show owner DISPLAY NAMES to every read role (owner register,
-# consent/owner tables, map panel, validation drill-downs, history).
-NAME_LABEL_PREFIXES = ("owners.", "consents.", "history.", "gis.parcel.detail", "validation.")
+# consent/owner tables, map panel, validation drill-downs, history, and the 세대 list —
+# GET .../buildings/{id}/units shows each 호's owner names for per-세대 consent entry).
+NAME_LABEL_PREFIXES = ("owners.", "consents.", "history.", "gis.parcel.detail", "validation.",
+                       "assets.units")
 NAME_EXPORTS = ("export.voter_units.", "export.consents.")  # ADMIN/SUPER_ADMIN only
 ALL_NAMES = W.NAMES + ["최등록테스트"]
 
