@@ -6,6 +6,7 @@
  * the 동의 대상자 관리 screen uses. Owner display names only: contact data never reaches this screen.
  */
 import { useQueryClient } from "@tanstack/react-query";
+import { unitPlaceLabel } from "@/lib/units";
 import { X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -208,7 +209,7 @@ export function ParcelPanel({ pnu, onClose, onStatus }: Props) {
                         <ul aria-label="전유부" className="mt-1 flex flex-wrap gap-1.5">
                           {b.units.map((u, i) => (
                             <li key={`${u.dong}-${u.ho}-${i}`} className="rounded bg-muted px-1.5 py-0.5 text-xs">
-                              {`${u.dong ? `${u.dong}동 ` : ""}${u.ho ? `${u.ho}호` : ""}`.trim() || "표시 없음"}
+                              {unitPlaceLabel(u.dong, u.ho) || "표시 없음"}
                             </li>
                           ))}
                         </ul>

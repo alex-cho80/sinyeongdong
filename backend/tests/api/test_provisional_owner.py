@@ -210,3 +210,15 @@ def test_a_provisional_owner_never_makes_a_rate_official(db_session):
     r = svc.recalculate(db_session).result
     assert r["provisional"] is True and r["official_rate"] is None
     assert Intent.AGREE  # (imported for the narrative)
+
+
+def test_provisional_name_never_doubles_a_suffix_with_real_register_values(sclient, login_as, world, db_session):
+    named, _nl, _u1, _u2, _u3 = world
+    real = f.unit(db_session, named, "2층302호", dong="다동")  # 건축HUB values carry the suffix
+    plain = f.unit(db_session, named, "302", dong="1")
+    db_session.commit()
+    csrf = login_as()
+    assert _make(sclient, csrf, real).json()["display_name"] == "가빌라 다동 2층302호 소유자(미확인)"
+    assert _make(sclient, csrf, plain).json()["display_name"] == "가빌라 1동 302호 소유자(미확인)"
+    names = [o.display_name for o in db_session.scalars(select(Owner)).all()]
+    assert not any("호호" in n or "동동" in n for n in names)

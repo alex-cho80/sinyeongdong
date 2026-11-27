@@ -65,6 +65,10 @@ docker compose --profile e2e run --rm --build e2e      # E2E
 
 `backend/tests/api/test_admin_dashboard.py`(자료 확보·할 일 입력값·최근 작업 — 건수만, 파일 이름·오류 문구·이름 없음; 빈 DB), `frontend/tests/dashboard.test.tsx`(기존 단언 유지 + "(J) …" 6: 잠정 사유 한국어·수정 화면 링크, 해야 할 일 파생, 관리자 원자료 구성·산정 불가 시 비율 숨김, 자료 확보·최근 작업 표, 빈 상태, 오류 다시 시도), `e2e/admin-dashboard.spec.ts`(빈 DB·작업 상태, 375/1280 가로 스크롤 없음, 이름·연락처 없음; `SCREENSHOTS=1`이면 스크린숏).
 
+## 3.3f 동/호 표기 (접미사 중복 없음)
+
+`backend/tests/test_unit_labels.py`(실제 모양 값 11종), `tests/api/test_provisional_owner.py::test_provisional_name_never_doubles_a_suffix_with_real_register_values`, `tests/api/test_cli_fix_unit_labels.py`(미리 확인·적용·멱등·입력 이름 보존·감사 건수만), `frontend/tests/units-labels.test.ts`.
+
 ## 3.4 공유지연명 참고값 (D′, 0010)
 
 `backend/tests/integration/test_co_owner.py`(문서 출력표 모양의 손 fixture: 일련번호 중복 제거·문서화된 요청 변수, 전체 페이지 읽기, 다른 PNU 무시·MIXED, 자료 없음 3종, 소유구분 이름→등급 16종, 오류 코드 매핑·키 제거, 비JSON·503 일시 오류·알 수 없는 형태 진단, 401·잘못된 PNU), `tests/integration/test_co_owner_ref.py`(미리 확인 무기록·감사, 저장·멱등·소유자 미생성·감사에 PNU·일련번호 없음, **추가 필드 미저장**, UNKNOWN 원 코드 보고, 연결 테스트 필요, 재시도·Fatal 중단·차단기), `tests/api/test_co_owner_ref_api.py`(권한·CSRF·기본 미리 확인·404·토지 API 필드), `tests/api/test_co_owner_checks.py`(불일치 경고·동의율 불변·입력 전체 인원 불일치·자료 없음 무경고·국공유지 개인 소유자), `tests/integration/test_migration.py::test_0010_*`, `frontend/tests/co-owner-ref.test.tsx`(실행 화면, 힌트·경고 로직, 검증 목록 열, 토지 목록 열·대화상자, 소유 정보 대화상자 힌트), `frontend/tests/consent-table.test.tsx` "(D′) …".

@@ -47,6 +47,7 @@ from app.models import (
     VoterUnitRow,
 )
 from app.models.assets import PARCEL_LIST_CONFIRMED, PARCEL_LIST_UNCONFIRMED
+from app.services.unit_labels import unit_label
 from app.services.scope import (
     OFFICIAL_LIST_MISSING,
     OUTSIDE_DISTRICT,
@@ -277,8 +278,7 @@ def building_label(name: str | None, register_id: str) -> str:
 
 
 def unit_suffix(dong: str | None, ho: str | None) -> str:
-    parts = [f"{dong}동" if dong else None, f"{ho}호" if ho else None]
-    return " ".join(p for p in parts if p)
+    return unit_label(dong, ho)
 
 
 def asset_labels(db: Session, refs: set[tuple[str, uuid.UUID]]) -> dict[tuple[str, uuid.UUID], str]:

@@ -164,6 +164,48 @@ def reencrypt_secrets(
     return 0
 
 
+PROVISIONAL_SUFFIX = " 소유자(미확인)"
+
+
+def _collapse(name: str) -> str:
+    """'다동동' -> '다동', '2층302호호' -> '2층302호' (per token, repeated until stable)."""
+    out = []
+    for tok in name.split(" "):
+        while tok.endswith("동동") or tok.endswith("호호"):
+            tok = tok[:-1]
+        out.append(tok)
+    return " ".join(out)
+
+
+def fix_unit_labels(db: Session, apply: bool) -> int:
+    """One-off, idempotent repair of generated provisional-owner names whose 동/호 suffix was
+    doubled before the unit-label fix ('… 다동동 2층302호호 소유자(미확인)'). Only provisional owners
+    or names that end with the generated " 소유자(미확인)"; a typed name is never touched. Dry run
+    unless ``apply``. Counts only are printed and audited — never a name."""
+    from app.models import Owner
+
+    rows = db.scalars(select(Owner).where(
+        (Owner.is_provisional.is_(True)) | (Owner.display_name.endswith(PROVISIONAL_SUFFIX)))).all()
+    plan = []
+    for o in rows:
+        head = o.display_name[: -len(PROVISIONAL_SUFFIX)] if o.display_name.endswith(PROVISIONAL_SUFFIX) else o.display_name
+        tail = o.display_name[len(head):]
+        fixed = _collapse(head) + tail
+        if fixed != o.display_name:
+            plan.append((o, fixed))
+    print(("APPLY" if apply else "DRY RUN (nothing written; add --apply)") + ":")
+    print(f"names to fix: {len(plan)}")
+    if not apply or not plan:
+        return 0
+    for o, fixed in plan:
+        o.display_name = fixed
+    db.flush()
+    write_audit(db, None, "owners.fix_unit_labels", "owners", {"via": "cli", "fixed": len(plan)})
+    db.commit()
+    print("Fixed.")
+    return 0
+
+
 def _with_session(fn: Callable[[Session], int]) -> int:
     from sqlalchemy.orm import sessionmaker
 
@@ -187,7 +229,12 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--new-key", default=os.environ.get("REENCRYPT_NEW_KEY"))
     r.add_argument("--apply", action="store_true")
     r.add_argument("--allow-unreadable", action="store_true")
+    fl = sub.add_parser("fix-unit-labels",
+                        help="repair provisional-owner names with a doubled 동/호 suffix (dry run unless --apply)")
+    fl.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
+    if args.cmd == "fix-unit-labels":
+        return _with_session(lambda db: fix_unit_labels(db, apply=args.apply))
     if args.cmd == "recalc":
         return _with_session(recalc)
     if args.cmd == "reencrypt-secrets":

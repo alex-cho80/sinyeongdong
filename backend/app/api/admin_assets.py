@@ -42,6 +42,7 @@ from app.schemas.admin import (
 )
 from app.security.rbac import Role, require_role
 from app.services import hooks
+from app.services.unit_labels import unit_label
 
 router = APIRouter(prefix="/api/admin/assets", tags=["admin-assets"])
 
@@ -506,7 +507,7 @@ def _provisional_name(db: Session, unit: BuildingUnit) -> str:
     if not place and b is not None:
         pids = _parcel_ids(db, [b.id])[b.id]
         place = _short_lot(_first_address(pids, _addresses(db, pids))) or b.register_id
-    where = " ".join(x for x in (f"{unit.dong}동" if unit.dong else None, f"{unit.ho}호" if unit.ho else None) if x)
+    where = unit_label(unit.dong, unit.ho)  # never '호호' / '동동' (register values carry the suffix)
     tail = (f" {where}" if where else "") + PROVISIONAL_SUFFIX
     return (place[: 200 - len(tail)] + tail).strip()
 

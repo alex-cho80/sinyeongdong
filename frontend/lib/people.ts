@@ -1,6 +1,7 @@
 "use client";
 
 import { keepPreviousData, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { unitPlaceLabel } from "./units";
 import { apiFetch } from "./api";
 import { ASSET_KEYS, buildingLabel, listQuery, parcelLabel, type Building, type ListParams, type Page, type Parcel, type Unit } from "./assets";
 import { DASHBOARD_KEY } from "./dashboard";
@@ -122,7 +123,7 @@ export function useAssetLabel(type: AssetType, id: string | null) {
         staleTime: 60_000,
         queryFn: () => apiFetch<Building>(`/api/admin/assets/buildings/${unit.building_id}`),
       });
-      const place = [unit.dong ? `${unit.dong}동` : null, unit.ho ? `${unit.ho}호` : null].filter(Boolean).join(" ");
+      const place = unitPlaceLabel(unit.dong, unit.ho);
       return `${buildingLabel(b)} ${place || unit.register_unit_id || ""}`.trim();
     },
   });

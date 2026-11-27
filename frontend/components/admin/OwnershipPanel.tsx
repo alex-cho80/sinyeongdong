@@ -14,10 +14,11 @@ import { apiFetch } from "@/lib/api";
 import { adminErrorMessage, canWriteAssets, ownerKindHint, useDebounced, useUnitList, type AssetOption, type Parcel } from "@/lib/assets";
 import { ASSET_TYPE_LABEL, OWNER_PATH, invalidateAfterPeopleChange, shareText, useAssetLabel, type AssetType, type Ownership } from "@/lib/people";
 import { useSession } from "@/lib/session";
+import { unitPlaceLabel } from "@/lib/units";
 
 export const CONSEQUENCE = "동의 대상이 다시 계산(재산정)되어 동의 현황의 수치가 바뀔 수 있습니다.";
 const unitLabel = (u: { dong: string | null; ho: string | null; register_unit_id: string | null; id: string }) =>
-  [u.dong ? `${u.dong}동` : null, u.ho ? `${u.ho}호` : null].filter(Boolean).join(" ") || u.register_unit_id || u.id.slice(0, 8);
+  unitPlaceLabel(u.dong, u.ho) || u.register_unit_id || u.id.slice(0, 8);
 
 export function validateShare(num: string, den: string): { num?: string; den?: string } {
   const out: { num?: string; den?: string } = {};
