@@ -2,6 +2,7 @@
 
     python -m app.cli create-superadmin --email you@example.org
     python -m app.cli recalc
+    REENCRYPT_OLD_KEY=... REENCRYPT_NEW_KEY=... python -m app.cli reencrypt-secrets [--apply]
 
 ``recalc`` rebuilds the voter units from owners/ownerships (scope: the official parcel
 list) and stores a new calculation snapshot, in one transaction, audited. Run it once
@@ -10,6 +11,7 @@ owners); old units that are no longer produced are kept INACTIVE (never deleted)
 listed for re-review on the consent screen.
 """
 import argparse
+import os
 import secrets
 import sys
 from collections.abc import Callable
@@ -83,6 +85,85 @@ def recalc(db: Session) -> int:
     return 0
 
 
+def _fernet(key: str):
+    from cryptography.fernet import Fernet
+
+    try:
+        return Fernet(key.encode())
+    except (ValueError, TypeError):
+        return None
+
+
+def reencrypt_secrets(
+    db: Session, old_key: str, new_key: str, apply: bool, allow_unreadable: bool = False
+) -> int:
+    """Re-encrypt every value under CONNECTION_ENC_KEY (owner contacts AND API keys) from
+    ``old_key`` to ``new_key``. Dry run unless ``apply``. Values that already decrypt with the
+    new key are left alone; values that decrypt with NEITHER key make ``--apply`` refuse
+    everything (exit 2) unless ``allow_unreadable`` (they are then left untouched). One
+    transaction; only counts are printed/audited, never a value or a key. MFA secrets use
+    APP_SECRET_KEY and are not touched."""
+    from cryptography.fernet import InvalidToken
+
+    from app.models import ApiConnection, Owner
+
+    old_f, new_f = _fernet(old_key or ""), _fernet(new_key or "")
+    if old_f is None or new_f is None:
+        print("error: --old-key and --new-key must be valid Fernet keys", file=sys.stderr)
+        return 1
+    if old_key == new_key:
+        print("error: old and new key are the same", file=sys.stderr)
+        return 1
+
+    def classify(token: str) -> tuple[str, str | None]:
+        try:
+            new_f.decrypt(token.encode())
+            return "already", None
+        except InvalidToken:
+            pass
+        try:
+            return "convert", old_f.decrypt(token.encode()).decode()
+        except InvalidToken:
+            return "unreadable", None
+
+    owners = db.scalars(select(Owner).where(Owner.contact_encrypted.is_not(None))).all()
+    conns = db.scalars(select(ApiConnection).where(ApiConnection.key_encrypted.is_not(None))).all()
+    plan = [(o, "contact_encrypted", *classify(o.contact_encrypted)) for o in owners] + [
+        (c, "key_encrypted", *classify(c.key_encrypted)) for c in conns]
+
+    def n(kind, state):
+        return sum(1 for row, _a, s, _p in plan if s == state and isinstance(row, kind))
+
+    unreadable = sum(1 for *_x, s, _p in plan if s == "unreadable")
+    detail = {
+        "via": "cli",
+        "owners_converted": n(Owner, "convert"), "owners_already_new": n(Owner, "already"),
+        "connections_converted": n(ApiConnection, "convert"),
+        "connections_already_new": n(ApiConnection, "already"),
+        "unreadable": unreadable,
+    }
+    print(("APPLY" if apply else "DRY RUN (nothing written; add --apply)") + ":")
+    print(f"owner contacts: {detail['owners_converted']} to convert, "
+          f"{detail['owners_already_new']} already on the new key")
+    print(f"api keys: {detail['connections_converted']} to convert, "
+          f"{detail['connections_already_new']} already on the new key")
+    print(f"unreadable with both keys: {unreadable}")
+    if not apply:
+        return 0
+    if unreadable and not allow_unreadable:
+        print("refused: some values decrypt with neither key; nothing was changed. Clear or "
+              "re-enter them, or re-run with --allow-unreadable to leave them as they are.")
+        return 2
+    for row, attr, state, plain in plan:
+        if state == "convert":
+            setattr(row, attr, new_f.encrypt(plain.encode()).decode())
+    db.flush()
+    write_audit(db, None, "secrets.reencrypt", "connection_enc_key", detail)
+    db.commit()
+    print("Re-encrypted.")
+    return 0
+
+
 def _with_session(fn: Callable[[Session], int]) -> int:
     from sqlalchemy.orm import sessionmaker
 
@@ -98,9 +179,21 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("create-superadmin")
     p.add_argument("--email", required=True)
     sub.add_parser("recalc", help="rebuild voter units and recalculate (audited)")
+    r = sub.add_parser("reencrypt-secrets",
+                       help="re-encrypt owner contacts + API keys from an old CONNECTION_ENC_KEY "
+                            "(dry run unless --apply)")
+    # keys may come from the environment so they stay out of shell history / ps output
+    r.add_argument("--old-key", default=os.environ.get("REENCRYPT_OLD_KEY"))
+    r.add_argument("--new-key", default=os.environ.get("REENCRYPT_NEW_KEY"))
+    r.add_argument("--apply", action="store_true")
+    r.add_argument("--allow-unreadable", action="store_true")
     args = parser.parse_args(argv)
     if args.cmd == "recalc":
         return _with_session(recalc)
+    if args.cmd == "reencrypt-secrets":
+        return _with_session(lambda db: reencrypt_secrets(
+            db, args.old_key or "", args.new_key or "", apply=args.apply,
+            allow_unreadable=args.allow_unreadable))
     return _with_session(lambda db: create_superadmin(db, args.email))
 
 

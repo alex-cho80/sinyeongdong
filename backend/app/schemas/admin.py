@@ -200,6 +200,9 @@ class OwnerOut(BaseModel):
 
 class OwnerAdminOut(OwnerOut):
     contact: str | None
+    # True when a contact is stored but cannot be decrypted with the current
+    # CONNECTION_ENC_KEY (key changed without re-encryption): contact is then null.
+    contact_unreadable: bool = False
 
 
 # ---- ownerships -------------------------------------------------------------

@@ -1,6 +1,7 @@
 import json
 import uuid
 
+from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -61,6 +62,23 @@ def _can_see_contact(user: User) -> bool:
     return user.role in _CONTACT_ROLES
 
 
+def _read_contact(o: Owner) -> str | None:
+    """Decrypted contact, or None when absent OR unreadable. CONNECTION_ENC_KEY also encrypts
+    owner contacts: after a key change without re-encryption (``python -m app.cli
+    reencrypt-secrets``) the stored token no longer verifies. That must never 500 the owner
+    list/detail, and the ciphertext is never returned in its place."""
+    if not o.contact_encrypted:
+        return None
+    try:
+        return crypto.decrypt(o.contact_encrypted)
+    except InvalidToken:
+        return None
+
+
+def _contact_unreadable(o: Owner) -> bool:
+    return bool(o.contact_encrypted) and _read_contact(o) is None
+
+
 def _owner_payload(
     o: Owner, user: User, ownerships: list[Ownership] | None = None
 ) -> dict:
@@ -76,8 +94,9 @@ def _owner_payload(
         ),
     )
     if _can_see_contact(user):
-        contact = crypto.decrypt(o.contact_encrypted) if o.contact_encrypted else None
-        model = OwnerAdminOut(**data, contact=contact)
+        contact = _read_contact(o)
+        unreadable = o.contact_encrypted is not None and contact is None
+        model = OwnerAdminOut(**data, contact=contact, contact_unreadable=unreadable)
     else:
         model = OwnerOut(**data)
     return model.model_dump(mode="json", exclude=None if ownerships is not None else {"ownerships"})
@@ -90,9 +109,14 @@ def _audit_pii_view(db: Session, user: User, target: str, owners: list[Owner]) -
     is sent. Fail-closed by design: if the audit insert/commit fails the request ends in a
     500 and the contacts are never returned without their audit record."""
     if _can_see_contact(user):
-        n = sum(1 for o in owners if o.contact_encrypted)
+        unreadable = sum(1 for o in owners if _contact_unreadable(o))
+        n = sum(1 for o in owners if o.contact_encrypted) - unreadable
         if n:
             write_audit(db, user.id, "owner.view_pii", target, {"owners": len(owners), "with_contact": n})
+        if unreadable:
+            # type + count only: never the token, never a value (key mismatch, see docs/15 §6)
+            write_audit(db, user.id, "owner.contact_unreadable", target, {"owners": unreadable})
+        if n or unreadable:
             db.commit()
 
 

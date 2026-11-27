@@ -371,3 +371,22 @@ def test_put_null_service_kind_is_422_not_500(sclient, login_as):
     cid = _create(sclient, csrf, _mock_body())["id"]
     r = sclient.put(f"{BASE}/{cid}", json={"service_kind": None}, headers={H: csrf})
     assert r.status_code == 422
+
+
+# ---- pre-merge fix 1: stored key encrypted under another CONNECTION_ENC_KEY -----
+def test_connection_key_under_old_enc_key_never_500s(sclient, login_as, db_session):
+    from cryptography.fernet import Fernet
+
+    csrf = login_as()
+    cid = _create(sclient, csrf, _real_body())["id"]
+    conn = db_session.get(ApiConnection, cid)
+    conn.key_encrypted = Fernet(Fernet.generate_key()).encrypt(KEY.encode()).decode()
+    db_session.flush()
+    lst = sclient.get(BASE)
+    assert lst.status_code == 200
+    (item,) = [c for c in lst.json() if c["id"] == cid]
+    assert item["has_key"] is True and item["key_masked"] == "****"
+    r = sclient.post(f"{BASE}/{cid}/test", headers={H: csrf})
+    assert r.status_code == 422 and r.json()["detail"] == "stored_key_unreadable"
+    assert sclient.get("/api/admin/dashboard").status_code == 200
+    assert KEY not in lst.text and KEY not in r.text

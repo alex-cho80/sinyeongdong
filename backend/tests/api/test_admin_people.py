@@ -273,3 +273,54 @@ def test_duplicate_ownership_blocked_by_db_index(assets, db_session):
     with pytest.raises(IntegrityError):
         db_session.flush()
     db_session.rollback()
+
+
+# ---- pre-merge fix 1: contact encrypted under another CONNECTION_ENC_KEY ------
+def _foreign_token(plain: str) -> str:
+    """A contact encrypted under a DIFFERENT key (as after a CONNECTION_ENC_KEY change)."""
+    from cryptography.fernet import Fernet
+
+    return Fernet(Fernet.generate_key()).encrypt(plain.encode()).decode()
+
+
+def test_owner_contact_unreadable_after_key_change_never_500s(
+    sclient, make_user, full_login, db_session
+):
+    token = _foreign_token("010-7777-1234")
+    bad = Owner(kind="PRIVATE", display_name="키변경", contact_encrypted=token)
+    good = Owner(kind="PRIVATE", display_name="정상", contact_encrypted=crypto.encrypt("010-2222-3333"))
+    db_session.add_all([bad, good])
+    db_session.flush()
+    full_login(make_user("admin@example.com", role="ADMIN"))
+
+    lst = sclient.get(f"{P}/owners")
+    assert lst.status_code == 200, lst.text
+    by_name = {i["display_name"]: i for i in lst.json()["items"]}
+    assert by_name["키변경"]["contact"] is None and by_name["키변경"]["contact_unreadable"] is True
+    assert by_name["정상"]["contact"] == "010-2222-3333"
+    assert by_name["정상"]["contact_unreadable"] is False
+    one = sclient.get(f"{P}/owners/{bad.id}")
+    assert one.status_code == 200, one.text
+    assert one.json()["contact"] is None and one.json()["contact_unreadable"] is True
+    for body in (lst.text, one.text):
+        assert token not in body and "7777" not in body
+
+    rows = db_session.scalars(
+        select(AuditLog).where(AuditLog.action == "owner.contact_unreadable")
+        .order_by(AuditLog.created_at)).all()
+    assert len(rows) == 2  # one per request (list page, detail), type + count only
+    for a in rows:
+        assert token not in str(a.detail) and "7777" not in str(a.detail)
+        assert a.detail == {"owners": 1}
+
+
+def test_owner_with_unreadable_contact_can_be_given_a_new_one(sclient, login_as, db_session):
+    csrf = login_as()
+    o = Owner(kind="PRIVATE", display_name="교체", contact_encrypted=_foreign_token("x"))
+    db_session.add(o)
+    db_session.flush()
+    r = sclient.put(f"{P}/owners/{o.id}", json={"display_name": "교체2"}, headers={H: csrf})
+    assert r.status_code == 200 and r.json()["contact_unreadable"] is True
+    r = sclient.put(f"{P}/owners/{o.id}", json={"contact": "010-1111-2222"}, headers={H: csrf})
+    assert r.status_code == 200
+    assert r.json()["contact"] == "010-1111-2222" and r.json()["contact_unreadable"] is False
