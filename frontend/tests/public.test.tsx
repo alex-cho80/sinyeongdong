@@ -7,7 +7,6 @@ import { KpiCards } from "@/components/public/KpiCards";
 import { PublicDashboard } from "@/components/public/PublicDashboard";
 import { RateBar } from "@/components/public/RateBar";
 import { TrendChart } from "@/components/public/TrendChart";
-import { TypeBreakdown } from "@/components/public/TypeBreakdown";
 import { publicSummaryOptions, type PopulationSummary, type PublicSummary } from "@/lib/public";
 
 // ECharts needs a canvas; the chart shell is exercised in e2e. Tests cover the data/table layer.
@@ -260,13 +259,12 @@ describe("charts", () => {
     expect(await screen.findByTestId("echart")).toBeInTheDocument();
   });
 
-  it("by_housing_type suppressed bucket label", () => {
-    render(<TypeBreakdown buckets={base.by_housing_type} />);
-    const table = screen.getByRole("table", { name: /건축물 유형별/ });
-    expect(within(table).getByText("기타")).toBeInTheDocument();
-    expect(within(table).getByText("5 미만")).toBeInTheDocument();
-    expect(within(table).getByText("미분류")).toBeInTheDocument();
-    expect(within(table).getByText("30")).toBeInTheDocument();
+  it("(user decision) the public page has no 건축물 유형별 chart", async () => {
+    mockSummary(base);
+    renderPage();
+    await screen.findByTestId("hero-BUILDING");
+    expect(screen.queryByText("건축물 유형별")).toBeNull();
+    expect(screen.queryByRole("table", { name: /건축물 유형별/ })).toBeNull();
   });
 });
 

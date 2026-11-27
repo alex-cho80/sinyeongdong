@@ -9,7 +9,6 @@ import { ConsentComposition } from "./ConsentComposition";
 import { ConsentHero, type RateState } from "./ConsentHero";
 import { CountValue, KpiCards } from "./KpiCards";
 import { TrendChart } from "./TrendChart";
-import { TypeBreakdown } from "./TypeBreakdown";
 
 export type { RateState } from "./ConsentHero";
 
@@ -170,7 +169,6 @@ function Details({ data }: { data: PublicSummary }) {
           <TrendChart trend={data.building.trend} population="BUILDING" />
           <TrendChart trend={data.land.trend} population="LAND" />
         </div>
-        <TypeBreakdown buckets={data.by_housing_type} />
 
       </div>
     </details>

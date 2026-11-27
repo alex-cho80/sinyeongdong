@@ -214,8 +214,6 @@ test("numbers shown come from the API response", async ({ page }) => {
   // (user decision) the '현황 읽는 법' card is gone
   await expect(page.getByRole("heading", { name: "현황 읽는 법" })).toHaveCount(0);
   await expect(page.getByText("산정 기준 보기")).toHaveCount(0);
-  for (const b of data.by_housing_type) {
-    const row = page.getByRole("row", { name: new RegExp(`^${b.type}`) });
-    await expect(row).toContainText(typeof b.count === "number" ? fmt(b.count) : `${b.count.lt} 미만`);
-  }
+  // (user decision) the 건축물 유형별 chart is not on the public page
+  await expect(page.getByText("건축물 유형별")).toHaveCount(0);
 });
