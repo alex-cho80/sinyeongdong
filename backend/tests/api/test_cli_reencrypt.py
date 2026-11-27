@@ -100,6 +100,11 @@ def test_reencrypt_is_a_cli_subcommand_reading_keys_from_env(monkeypatch):
     assert cli.main(["reencrypt-secrets"]) == 0
     seen["fn"](None)
     assert (seen["old"], seen["new"], seen["apply"]) == (OLD, NEW, False)
-    assert cli.main(["reencrypt-secrets", "--old-key", OTHER, "--new-key", NEW, "--apply"]) == 0
+    # Fernet keys are urlsafe base64 and may start with "-": pass them as --old-key=<key>
+    # (a bare "--old-key -abc" is read by argparse as a missing value)
+    assert cli.main(["reencrypt-secrets", f"--old-key={OTHER}", f"--new-key={NEW}", "--apply"]) == 0
     seen["fn"](None)
     assert (seen["old"], seen["apply"]) == (OTHER, True)
+    assert cli.main(["reencrypt-secrets", "--old-key=-starts-with-dash=", "--new-key=-x="]) == 0
+    seen["fn"](None)
+    assert (seen["old"], seen["new"]) == ("-starts-with-dash=", "-x=")

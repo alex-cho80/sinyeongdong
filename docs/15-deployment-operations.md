@@ -154,7 +154,7 @@ docker compose exec -e REENCRYPT_OLD_KEY='<이전 키>' -e REENCRYPT_NEW_KEY='<�
 
 - 대상: `owners.contact_encrypted`, `api_connections.key_encrypted`. 새 키로 이미 읽히는 값은 건드리지 않는다(재실행 안전).
 - 두 키 어느 쪽으로도 읽히지 않는 값이 하나라도 있으면 `--apply`는 **아무것도 바꾸지 않고** 종료 코드 2로 끝난다. 그 값을 지우거나 다시 입력한 뒤 재실행하거나, `--allow-unreadable`로 그 값만 그대로 두고 나머지를 바꾼다.
-- 키는 `--old-key/--new-key` 인자로도 줄 수 있지만 셸 기록·프로세스 목록에 남으므로 환경변수(`REENCRYPT_OLD_KEY`/`REENCRYPT_NEW_KEY`)를 권장한다. 값·키는 출력·감사에 남지 않는다.
+- 키는 `--old-key/--new-key` 인자로도 줄 수 있지만 셸 기록·프로세스 목록에 남으므로 환경변수(`REENCRYPT_OLD_KEY`/`REENCRYPT_NEW_KEY`)를 권장한다. 인자로 줄 때는 반드시 `--old-key=<키>` 형식을 쓴다(Fernet 키는 `-`로 시작할 수 있어 `--old-key <키>`는 실패할 수 있음). 값·키는 출력·감사에 남지 않는다.
 - **범위 밖**: 승인 대기 중인 가져오기 미리보기(`import_batches.parsed_rows`의 암호화 연락처)는 바꾸지 않는다. 교체 전에 대기 중인 소유자 가져오기를 승인하거나 폐기하고, 교체 후에는 미리보기를 다시 만든다(옛 미리보기를 승인하면 그 연락처는 "복호화할 수 없음"으로 보인다). MFA 비밀값은 `APP_SECRET_KEY`로 암호화되므로 이 도구와 무관하다.
 - 검증: `backend/tests/api/test_cli_reencrypt.py`(dry run 무변경, 적용·감사, 읽을 수 없는 값이 있으면 전부 거부, 잘못된/같은 키 거부, 환경변수 입력). 운영 DB에서의 실행은 아직 없다.
 
