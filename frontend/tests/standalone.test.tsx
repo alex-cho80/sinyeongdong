@@ -73,7 +73,7 @@ describe("(L) buildings without a 호 list", () => {
     await user.click(within(row).getByRole("combobox", { name: /동의 상태/ }));
     await user.click(await screen.findByRole("option", { name: "동의" }));
     const dlg = await screen.findByRole("alertdialog");
-    expect(dlg).toHaveTextContent("한 번 입력한 동의가 건물 동의율과 토지 동의율에 함께 반영됩니다");
+    expect(dlg).toHaveTextContent("동의는 건물 동의율에 반영되며, 건물이 서 있는 필지는 정책에서 포함하도록 정한 경우에만 토지 동의율에 들어갑니다");
     await user.click(within(dlg).getByRole("button", { name: "확인" }));
     await waitFor(() => expect(api.of("PUT", /\/consents\/owners\/o9$/)).toHaveLength(1));
     expect(api.of("PUT", /\/consents\/owners\/o9$/)[0]!.body).toEqual({ intent: "AGREE", version: 1 });

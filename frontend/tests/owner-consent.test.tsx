@@ -84,7 +84,7 @@ describe("OwnerConsentPanel (소유자 관리 > 소유 정보)", () => {
     renderWithClient(<OwnerConsentPanel ownerId="o1" name="김소유" />);
     expect(await screen.findByRole("combobox", { name: "김소유 동의" })).toBeDisabled();
     expect(screen.getByText("현재 권한으로는 동의 상태를 바꿀 수 없습니다.")).toBeInTheDocument();
-    expect(screen.getByText("건물 동의율에만 반영됩니다 (토지 소유 없음).")).toBeInTheDocument();
+    expect(screen.getByText("건물 동의율에만 반영됩니다 (건물이 없는 토지의 소유 없음).")).toBeInTheDocument();
   });
 
   it("an owner in no unit gets the empty state and no select", async () => {
@@ -130,7 +130,7 @@ describe("OwnershipPanel", () => {
     const rows = within(screen.getByRole("table", { name: "소유 정보 목록" })).getAllByRole("row").slice(1);
     expect(within(rows[0]!).getByTestId("population-chips")).toHaveTextContent("건물");
     expect(within(rows[1]!).getByTestId("population-chips")).toHaveTextContent("토지");
-    expect(screen.getByText(/토지 소유\(호 소유자의 대지권 포함\)는 토지 동의율의 근거입니다/)).toBeInTheDocument();
+    expect(screen.getByText(/건물이 없는 토지의 소유는 토지 동의율의 근거입니다. 건물이 서 있는 필지의 토지 소유\(호 소유자의 대지권 등\)는 정책에서 포함하도록 정한 경우에만/)).toBeInTheDocument();
   });
 });
 

@@ -745,6 +745,31 @@ describe("(0012) two rate cards: 건물 동의율 and 토지 동의율", () => {
     expect(within(screen.getByTestId("hero-BUILDING")).getByTestId("target-marker")).toBeInTheDocument();
   });
 
+  it("(0013) the land card says which parcels it covers: building-less by default, all lots when the policy says so", async () => {
+    mockSummary({ ...base, __land: { land_basis: "BUILDINGLESS" } });
+    const first = renderPage();
+    expect(await screen.findByTestId("hero-basis-LAND")).toHaveTextContent("건물이 없는 토지의 소유자 동의율 · 소유자 수 기준");
+    expect(screen.getByTestId("hero-basis-BUILDING")).toHaveTextContent("건물·호 소유자 기준");
+    // the 현황 읽는 법 point names the building-less rule
+    expect(document.body).toHaveTextContent("토지 동의율은 건물이 없는 토지(토지만 있는 필지)의 소유자를 셉니다");
+    first.unmount();
+    mockSummary({ ...base, __land: { land_basis: "ALL_LOTS" } });
+    renderPage();
+    expect(await screen.findByTestId("hero-basis-LAND")).toHaveTextContent("건물이 서 있는 필지의 토지 소유자 포함");
+    expect(document.body).toHaveTextContent("토지 소유자(건물이 서 있는 필지의 토지 소유자 포함)를 셉니다");
+  });
+
+  it("(0013) a land rate with no unit (no building-less parcel has an owner) is 산정 불가, never 0% or '아직 자료 없음'", async () => {
+    mockSummary({ ...base, __land: { voter_units: 0, status: "UNAVAILABLE", intent_rate: null, land_basis: "BUILDINGLESS" } });
+    renderPage();
+    const l = await screen.findByTestId("hero-LAND");
+    expect(within(l).getByTestId("hero-headline")).toHaveTextContent(/^산정 불가$/);
+    expect(l).toHaveTextContent("건물이 없는 토지에 지정된 소유자가 아직 없어 토지 동의율을 계산할 수 없습니다");
+    expect(l).not.toHaveTextContent("아직 자료 없음");
+    expect(l).not.toHaveTextContent(/(^|\s)0(\.0)?%/);
+    expect(within(screen.getByTestId("hero-BUILDING")).getByTestId("hero-figure-BUILDING")).toHaveTextContent("44.4%");
+  });
+
   it("an outdated result (before recalculation) is unavailable in both cards with the reason, never 0%", async () => {
     const reasons = ["재계산 전 이전 결과 (잠정)"];
     mockSummary({ ...base, voter_units: null, intent_rate: null, official_rate: null, official_status: "UNAVAILABLE", target: null,
@@ -825,7 +850,7 @@ describe("(0012) one hero holding both rates", () => {
     renderPage();
     await screen.findByTestId("hero");
     expect(screen.getByText("한 사람의 동의는 두 동의율에 모두")).toBeInTheDocument();
-    expect(screen.getByText(/건물과 토지를 함께 가진 사람의 동의는 한 번 확인되면 건물 동의율과 토지 동의율에 모두 반영됩니다/)).toBeInTheDocument();
+    expect(screen.getByText(/건물과, 건물이 없는 토지를 함께 가진 사람의 동의는 한 번 확인되면 건물 동의율과 토지 동의율에 모두 반영됩니다/)).toBeInTheDocument();
     expect(screen.getByText("토지는 소유자 수 기준")).toBeInTheDocument();
     expect(screen.getByText(/면적이 아니라 토지 소유자 수로 계산합니다/)).toBeInTheDocument();
   });
@@ -835,7 +860,7 @@ describe("(0012) one hero holding both rates", () => {
     renderPage();
     await screen.findByTestId("hero");
     const land = screen.getByRole("heading", { name: "토지 동의율 동의 현황", hidden: true }).closest("section")!;
-    expect(land).toHaveTextContent("토지 소유자 수 기준 · 동의 대상 20명(단위)");
+    expect(land).toHaveTextContent("건물이 없는 토지의 소유자 동의율 · 소유자 수 기준 · 동의 대상 20명(단위)");
     expect(within(land).getByRole("list", { name: "토지 동의율 동의 현황", hidden: true })).toBeInTheDocument();
   });
 });

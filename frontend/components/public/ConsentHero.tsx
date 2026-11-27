@@ -6,7 +6,7 @@ import {
   formatTargetPercent,
   targetAriaText,
   isSuppressed,
-  POPULATION_BASIS,
+  populationBasis,
   POPULATION_TITLE,
   type OfficialStatus,
   type PolicyTarget,
@@ -26,6 +26,9 @@ export const withheldReason = (minCell = 5) => `${minCell} 미만 구간이 있�
 export const WITHHELD_REASON = withheldReason(5);
 export const TARGET_PENDING = "목표 동의율은 정책 승인 후 표시됩니다";
 export const LAND_TARGET_PENDING = "토지 목표 동의율은 정책에서 정해지면 표시됩니다";
+/** (0013) a 토지 동의율 with no unit at all (no building-less parcel has an owner yet): 산정 불가, never 0% */
+export const LAND_NONE_HEADLINE = "산정 불가";
+export const LAND_NONE_REASON = "건물이 없는 토지에 지정된 소유자가 아직 없어 토지 동의율을 계산할 수 없습니다.";
 
 /** (0012) the verdict only for an OFFICIAL figure; otherwise this line says why there is none. */
 export const NO_VERDICT = {
@@ -118,8 +121,11 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
   const reasons = status !== "OFFICIAL" ? (data.provisional_reasons ?? []) : [];
   const agreeVisible = !isSuppressed(data.counts.agree) && data.counts.agree > 0 ? data.counts.agree : null;
   const band = state === "withheld" ? (data.intent_rate_band ?? null) : null;
-  const reason =
-    state === "withheld" ? withheldReason(minCell) : state === "unverified" ? (unavailable ? "대상 확정 전입니다." : "현재 산정할 수 없습니다.") : null;
+  // (0013) results exist, but the land population is empty: a designed 산정 불가, not "아직 자료 없음"
+  const landNone = pop === "LAND" && state === "empty" && data.voter_units === 0;
+  const reason = landNone
+    ? LAND_NONE_REASON
+    : state === "withheld" ? withheldReason(minCell) : state === "unverified" ? (unavailable ? "대상 확정 전입니다." : "현재 산정할 수 없습니다.") : null;
 
   let verdict: ReactNode;
   if (officialRate !== null && target) {
@@ -163,7 +169,7 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
           </span>
         )}
       </div>
-      <p className="text-sm text-pub-muted">{POPULATION_BASIS[pop]}</p>
+      <p data-testid={`hero-basis-${pop}`} className="text-sm text-pub-muted">{populationBasis(pop, data.land_basis)}</p>
 
       <div className="mt-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="min-w-0">
@@ -174,7 +180,7 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
             </p>
           ) : (
             <p data-testid="hero-headline" className="mt-1 text-3xl font-bold text-pub-muted sm:text-4xl">
-              {HEADLINE[state as Exclude<RateState, "rate">]}
+              {landNone ? LAND_NONE_HEADLINE : HEADLINE[state as Exclude<RateState, "rate">]}
             </p>
           )}
         </div>
@@ -218,7 +224,7 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
         </div>
       )}
 
-      {state === "empty" && (
+      {state === "empty" && !landNone && (
         <div className="mt-4">
           <EmptyHint />
         </div>

@@ -303,7 +303,7 @@ export function OwnershipPanel({ ownerId, ownerKind, ownerships, onChanged }: { 
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">
-        건축물·전유부 소유는 건물 동의율, 토지 소유(호 소유자의 대지권 포함)는 토지 동의율의 근거입니다. 편입 필지 목록 밖의 자산은 산정되지 않습니다.
+        건축물·전유부 소유는 건물 동의율, 건물이 없는 토지의 소유는 토지 동의율의 근거입니다. 건물이 서 있는 필지의 토지 소유(호 소유자의 대지권 등)는 정책에서 포함하도록 정한 경우에만 토지 동의율에 들어갑니다. 편입 필지 목록 밖의 자산은 산정되지 않습니다.
       </p>
       {ownerships.length === 0 ? (
         <p className="rounded-md border border-border bg-surface p-4 text-sm text-muted-foreground">등록된 소유 정보가 없습니다. 소유 정보가 있어야 동의 대상에 포함됩니다.</p>

@@ -43,6 +43,22 @@ export interface PopulationSummary {
   provisional_reasons: string[];
   /** a small cell hid something in this block */
   suppressed?: boolean;
+  /** (0013) LAND only: which parcels the 토지 동의율 covers (see LAND_BASIS_TEXT); null for BUILDING */
+  land_basis?: LandBasis | null;
+}
+
+/** (0013) "BUILDINGLESS" = owners of parcels WITHOUT a building (default policy); "ALL_LOTS" = the
+ *  owners of the lots under buildings are counted too (policy land_include_building_lots). */
+export type LandBasis = "BUILDINGLESS" | "ALL_LOTS";
+export const LAND_BASIS_TEXT: Record<LandBasis, string> = {
+  BUILDINGLESS: "건물이 없는 토지의 소유자 동의율",
+  ALL_LOTS: "건물이 서 있는 필지의 토지 소유자 포함",
+};
+
+/** The one-line basis under a rate's title; the land line follows the snapshot's own land_basis. */
+export function populationBasis(pop: Population, landBasis?: LandBasis | null): string {
+  if (pop === "BUILDING") return POPULATION_BASIS.BUILDING;
+  return `${LAND_BASIS_TEXT[landBasis ?? "BUILDINGLESS"]} · 소유자 수 기준`;
 }
 
 export interface PublicSummary {

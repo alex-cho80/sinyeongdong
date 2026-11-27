@@ -452,7 +452,7 @@ export function AssetConsentTable({ kind }: { kind: Kind }) {
       >
         <p>
           이 {word}에는 아직 소유자가 없습니다. &ldquo;{pending?.row.title} 소유자(미확인)&rdquo; 임시 소유자를 만들고 동의를 기록합니다.
-          {kind === "buildings" && " 아직 소유자가 없는 이 건물의 필지도 같은 임시 소유자에게 주므로, 한 번 입력한 동의가 건물 동의율과 토지 동의율에 함께 반영됩니다(이미 소유자가 있는 필지는 바꾸지 않음)."}{" "}
+          {kind === "buildings" && " 아직 소유자가 없는 이 건물의 필지도 같은 임시 소유자에게 줍니다(이미 소유자가 있는 필지는 바꾸지 않음). 동의는 건물 동의율에 반영되며, 건물이 서 있는 필지는 정책에서 포함하도록 정한 경우에만 토지 동의율에 들어갑니다."}{" "}
           소유자 명부를 확보하면 이름을 확정하세요. 동의율은 계속 잠정입니다.
         </p>
         {pending?.row.hint && <p className="mt-2 text-sm text-consent-pending-text">{pending.row.hint}</p>}

@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/public";
 import { hasRole, useSession } from "@/lib/session";
 import { usePolicies } from "@/lib/settings";
-import { lawRefText, rowLandTarget, rowTarget, targetState } from "@/lib/targetRate";
+import { LAND_LOTS_WORD, lawRefText, rowLandTarget, rowTarget, targetState } from "@/lib/targetRate";
 
 const LINK = "inline-flex min-h-11 items-center rounded-md border border-input bg-surface px-4 text-sm font-semibold hover:bg-muted";
 
@@ -49,6 +49,10 @@ export function TargetRateSummary() {
                 <dt className="text-sm font-semibold text-pub-muted">토지</dt>
                 <dd data-testid="summary-land-target" className={rowLandTarget(approved) === "미설정" ? "text-base font-semibold text-consent-pending-text" : "text-xl font-bold tabular-nums text-pub-ink"}>
                   {rowLandTarget(approved) === "미설정" ? "미설정 — 토지 동의율은 잠정입니다" : `${rowLandTarget(approved)} · 소유자 수 기준`}
+                </dd>
+                <dt className="text-sm font-semibold text-pub-muted">토지 대상</dt>
+                <dd data-testid="summary-land-lots" className="text-sm text-pub-ink">
+                  {LAND_LOTS_WORD[approved.land_include_building_lots ? "true" : "false"]}
                 </dd>
               </dl>
               <p className="text-xs text-pub-muted">

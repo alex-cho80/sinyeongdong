@@ -180,6 +180,44 @@ describe("목표 동의율 card + dialog (settings)", () => {
     expect(within(diff).getByRole("row", { name: /토지 동의율 목표/ })).toHaveTextContent("미설정");
   });
 
+  it("(0013) 토지 동의율 대상 필지: unticked by default, worded, sent, confirmed and shown in the diff", async () => {
+    const user = userEvent.setup();
+    const calls = stubFetch("SUPER_ADMIN", api([], PROVISIONAL, (c) => (c.method === "PUT" ? json(row({ target_ratio: "3/4", land_include_building_lots: true }), 201) : undefined)));
+    renderWithClient(<SettingsView />);
+    await user.click(await screen.findByRole("button", { name: "설정하기" }));
+    const dlg = await screen.findByRole("dialog", { name: "목표 동의율 설정" });
+    const box = within(dlg).getByRole("checkbox", { name: "건물이 서 있는 필지의 토지 소유자도 토지 동의율에 포함 (법적 해석 확인 후 선택)" });
+    expect(box).not.toBeChecked();
+    expect(within(dlg).getByTestId("land-lots-help")).toHaveTextContent("토지 동의율은 건물이 없는 토지(‘토지만 있는 필지’)의 소유자 동의율입니다");
+    await fillAll(user, dlg);
+    await user.click(box);
+    expect(within(dlg).getByTestId("land-lots-help")).toHaveTextContent("건물이 서 있는 필지의 토지 소유자(호 소유자의 대지권");
+    await user.click(within(dlg).getByRole("button", { name: "저장 후 승인" }));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm).toHaveTextContent("토지 동의율 대상 필지: 건물이 서 있는 필지의 토지 소유자 포함");
+    await user.click(within(confirm).getByRole("button", { name: "승인 확인" }));
+    const [put] = calls.of("PUT", /policies/);
+    expect(put!.body).toMatchObject({ land_include_building_lots: true, approved: true });
+  });
+
+  it("(0013) edit: the approved choice is prefilled, shown on the card, and a change is a diff row", async () => {
+    const user = userEvent.setup();
+    const v1 = row({ land_include_building_lots: false });
+    stubFetch("SUPER_ADMIN", api([v1], activeOf(v1)));
+    renderWithClient(<SettingsView />);
+    const card = await screen.findByTestId("target-card");
+    expect(within(card).getByTestId("land-lots-value")).toHaveTextContent("건물이 없는 토지만");
+    await user.click(within(card).getByRole("button", { name: "목표 동의율 수정" }));
+    const dlg = await screen.findByRole("dialog", { name: "목표 동의율 수정" });
+    const diff = within(dlg).getByTestId("target-diff");
+    expect(diff).toHaveTextContent("바뀐 항목 없음");
+    await user.click(within(dlg).getByRole("checkbox", { name: /건물이 서 있는 필지의 토지 소유자도/ }));
+    const changed = within(diff).getByRole("row", { name: /토지 동의율 대상 필지/ });
+    expect(changed).toHaveAttribute("data-changed", "true");
+    expect(changed).toHaveTextContent("건물이 없는 토지만");
+    expect(changed).toHaveTextContent("건물이 서 있는 필지의 토지 소유자 포함");
+  });
+
   it("area requirement 'yes' explains why it cannot be approved and blocks 저장 후 승인 (draft still possible)", async () => {
     const user = userEvent.setup();
     const calls = stubFetch("SUPER_ADMIN", api([], PROVISIONAL, (c) => (c.method === "PUT" ? json(row({ approved: false, area_requirement_applies: true, target_ratio: "3/4" }), 201) : undefined)));
@@ -216,6 +254,8 @@ describe("목표 동의율 card + dialog (settings)", () => {
       target_ratio: "3/4", target_op: "GTE", joint_rep_threshold: "1/2", area_requirement_applies: false,
       // (0012) no land target typed -> none sent (the land rate then has no target)
       land_target_ratio: null, land_target_op: null, land_count_each_coowner: false,
+      // (0013) the 토지 population: parcels without a building unless explicitly ticked
+      land_include_building_lots: false,
       law_refs: [{ law: "시험용 법령", article: null, note: null, url: null }],
       approved: true, change_reason: "최초 설정", expected_latest_version: 0, based_on_version: null,
     });
@@ -321,6 +361,14 @@ describe("dashboard summary", () => {
     const box = await screen.findByTestId("target-summary");
     expect(await within(box).findByTestId("summary-building-target")).toHaveTextContent("75% 이상 (3/4)");
     expect(within(box).getByTestId("summary-land-target")).toHaveTextContent("30% 이상 (3/10) · 소유자 수 기준");
+    // (0013) which parcels the land rate covers
+    expect(within(box).getByTestId("summary-land-lots")).toHaveTextContent("건물이 없는 토지만");
+  });
+
+  it("(0013) the summary says when the owners of lots under buildings are included", async () => {
+    const v1 = row({ target_ratio: "3/4", land_include_building_lots: true });
+    show("ADMIN", [v1], activeOf(v1));
+    expect(await screen.findByTestId("summary-land-lots")).toHaveTextContent("건물이 서 있는 필지의 토지 소유자 포함");
   });
 
   it("(0012) an approved policy without a land target says so", async () => {

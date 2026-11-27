@@ -4,7 +4,7 @@ import { BookOpen, ChevronDown, Link2, Lock, TriangleAlert } from "lucide-react"
 import { useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
-import { POPULATION_BASIS, POPULATION_TITLE, formatDate, formatDateTime, isSuppressed, usePublicSummary, type PopulationSummary, type PublicSummary } from "@/lib/public";
+import { POPULATION_TITLE, populationBasis, type LandBasis, formatDate, formatDateTime, isSuppressed, usePublicSummary, type PopulationSummary, type PublicSummary } from "@/lib/public";
 import { ConsentComposition } from "./ConsentComposition";
 import { ConsentHero, type RateState } from "./ConsentHero";
 import { CountValue, KpiCards } from "./KpiCards";
@@ -91,10 +91,21 @@ function Loading() {
 const isEmpty = (d: PopulationSummary, source: PublicSummary["data_source"]) =>
   d.voter_units === 0 || (d.voter_units === null && source === "NONE");
 
-function ReadingGuide({ basisNote, band, minCell }: { basisNote: string; band: boolean; minCell: number }) {
+function ReadingGuide({ basisNote, band, minCell, landBasis }: { basisNote: string; band: boolean; minCell: number; landBasis?: LandBasis | null }) {
+  const allLots = landBasis === "ALL_LOTS";
   const points: [string, string][] = [
-    ["건물 동의율과 토지 동의율", "두 동의율은 따로 계산하며 합치지 않습니다. 건물 동의율은 공동주택 호와 단독·건물 소유자, 토지 동의율은 토지 소유자를 셉니다. 목표도 각각 따로 정해집니다."],
-    ["한 사람의 동의는 두 동의율에 모두", "건물과 토지를 함께 가진 사람의 동의는 한 번 확인되면 건물 동의율과 토지 동의율에 모두 반영됩니다."],
+    [
+      "건물 동의율과 토지 동의율",
+      allLots
+        ? "두 동의율은 따로 계산하며 합치지 않습니다. 건물 동의율은 공동주택 호와 단독·건물 소유자, 토지 동의율은 토지 소유자(건물이 서 있는 필지의 토지 소유자 포함)를 셉니다. 목표도 각각 따로 정해집니다."
+        : "두 동의율은 따로 계산하며 합치지 않습니다. 건물 동의율은 공동주택 호와 단독·건물 소유자, 토지 동의율은 건물이 없는 토지(토지만 있는 필지)의 소유자를 셉니다. 건물이 서 있는 필지의 토지 소유는 토지 동의율에 넣지 않습니다. 목표도 각각 따로 정해집니다.",
+    ],
+    [
+      "한 사람의 동의는 두 동의율에 모두",
+      allLots
+        ? "건물과 토지를 함께 가진 사람의 동의는 한 번 확인되면 건물 동의율과 토지 동의율에 모두 반영됩니다."
+        : "건물과, 건물이 없는 토지를 함께 가진 사람의 동의는 한 번 확인되면 건물 동의율과 토지 동의율에 모두 반영됩니다.",
+    ],
     ["토지는 소유자 수 기준", "토지 동의율은 면적이 아니라 토지 소유자 수로 계산합니다. 여러 사람이 함께 소유한 토지·건물은 공유자 기준을 채워야 동의로 셉니다."],
     ["달성 동의율", "동의 의사가 확인된 대상의 비율(의사 확인 기준)입니다. 추진 상황을 보여 주는 지표이며, 검증 전에는 ‘잠정’으로 표시되고 법적 동의율이 아닙니다."],
     ["공식 동의율", "승인된 기준과 검증된 동의서로만 계산합니다. 확정되면 달성 동의율 자리에 ‘공식 동의율’로 표시됩니다."],
@@ -194,7 +205,7 @@ function Details({ data }: { data: PublicSummary }) {
                 {POPULATION_TITLE[r.population]} 동의 현황
               </h2>
               <p className="mt-1 text-base text-pub-muted">
-                {POPULATION_BASIS[r.population]} · 동의 대상 <CountValue value={r.voter_units} />
+                {populationBasis(r.population, r.land_basis)} · 동의 대상 <CountValue value={r.voter_units} />
                 {r.voter_units === null ? "" : r.population === "LAND" ? "명(단위)" : "단위"}
               </p>
               <p className="text-sm text-pub-muted">미확인은 비동의가 아니며, 보류와도 다릅니다.</p>
@@ -214,7 +225,7 @@ function Details({ data }: { data: PublicSummary }) {
         </div>
         <TypeBreakdown buckets={data.by_housing_type} />
 
-        <ReadingGuide basisNote={data.basis_note} band={showsBand(data)} minCell={data.min_cell ?? 5} />
+        <ReadingGuide landBasis={data.land.land_basis} basisNote={data.basis_note} band={showsBand(data)} minCell={data.min_cell ?? 5} />
       </div>
     </details>
   );

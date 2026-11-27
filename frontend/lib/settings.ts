@@ -42,6 +42,9 @@ export interface PolicyRow {
   land_target_op?: "GTE" | "GT" | null;
   /** (0012) false = land co-owners are one 토지소유자 (statute); true = each counts */
   land_count_each_coowner?: boolean;
+  /** (0013) false (default) = 토지 동의율 over parcels WITHOUT a building only; true = the owners
+   *  of the lots under buildings are counted too */
+  land_include_building_lots?: boolean;
   law_refs: LawRef[] | null;
   created_at: string;
   /** from the policy.create audit row (absent in older responses) */

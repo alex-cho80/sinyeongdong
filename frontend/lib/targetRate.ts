@@ -103,6 +103,14 @@ export function rowLandTarget(p: PolicyRow): string {
   return f && p.land_target_op ? targetText(f, p.land_target_op) : "미설정";
 }
 
+/** (0013) which parcels the 토지 동의율 is computed over (policy land_include_building_lots) */
+export const LAND_LOTS_WORD = {
+  false: "건물이 없는 토지만",
+  true: "건물이 서 있는 필지의 토지 소유자 포함",
+} as const;
+
+export const LAND_LOTS_CHECKBOX = "건물이 서 있는 필지의 토지 소유자도 토지 동의율에 포함 (법적 해석 확인 후 선택)";
+
 export const COOWNER_WORD = {
   false: "토지 공유자는 1인으로 (대표 1인)",
   true: "토지 공유자를 각각 1인으로",

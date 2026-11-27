@@ -27,6 +27,8 @@ export interface DashRate {
   additional_needed: number | null;
   joint_units?: number | null;
   joint_partial?: number | null;
+  /** (0013) LAND only: "BUILDINGLESS" (default) or "ALL_LOTS" */
+  land_basis?: "BUILDINGLESS" | "ALL_LOTS" | null;
 }
 
 export interface DashSnapshot {

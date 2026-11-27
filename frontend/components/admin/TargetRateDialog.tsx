@@ -31,6 +31,8 @@ import {
 } from "@/lib/settings";
 import {
   COOWNER_WORD,
+  LAND_LOTS_CHECKBOX,
+  LAND_LOTS_WORD,
   OP_WORD,
   TARGET_APPROVE_CONSEQUENCE,
   lawRefText,
@@ -70,13 +72,16 @@ interface Draft {
   /** (0012) "no" = statute (공유자 1인), "yes" = each co-owner counts; "" = not chosen yet
    *  (never preselected: the user picks it, like every other legal parameter) */
   each: "" | "no" | "yes";
+  /** (0013) false (default, the user's rule) = only parcels without a building; never preselected
+   *  true — ticking it is an explicit legal choice */
+  lots: boolean;
   refs: RefDraft[];
   reason: string;
 }
 
 const emptyRef = (): RefDraft => ({ law: "", article: "", note: "", url: "" });
 const EMPTY: Draft = {
-  tNum: "", tDen: "", op: "", jNum: "", jDen: "", area: "", lNum: "", lDen: "", lOp: "", each: "",
+  tNum: "", tDen: "", op: "", jNum: "", jDen: "", area: "", lNum: "", lDen: "", lOp: "", each: "", lots: false,
   refs: [emptyRef()], reason: "",
 };
 
@@ -96,6 +101,7 @@ function draftFrom(row: PolicyRow | null): Draft {
     lDen: l ? String(l.den) : "",
     lOp: l && row.land_target_op ? row.land_target_op : "",
     each: row.land_count_each_coowner ? "yes" : "no",
+    lots: row.land_include_building_lots === true,
     tNum: t ? String(t.num) : "",
     tDen: t ? String(t.den) : "",
     op: row.target_op,
@@ -224,6 +230,7 @@ function diffRows(d: Draft, approved: PolicyRow): DiffRow[] {
     { label: "공유 대표 기준", before: approved.joint_rep_threshold, after: "value" in j && j.value ? j.value : "입력 전" },
     { label: "면적 요건", before: approved.area_requirement_applies ? "적용" : "적용하지 않음", after: d.area === "yes" ? "적용" : d.area === "no" ? "적용하지 않음" : "선택 전" },
     { label: "토지 동의율 목표", before: rowLandTarget(approved), after: landAfter(d) },
+    { label: "토지 동의율 대상 필지", before: LAND_LOTS_WORD[approved.land_include_building_lots ? "true" : "false"], after: LAND_LOTS_WORD[d.lots ? "true" : "false"] },
     { label: "토지 공유자 산정", before: COOWNER_WORD[approved.land_count_each_coowner ? "true" : "false"], after: d.each ? COOWNER_WORD[d.each === "yes" ? "true" : "false"] : "선택 전" },
     { label: "법령 근거", before: (approved.law_refs ?? []).map(lawRefText).join(" · ") || "—", after: refsNow.join(" · ") || "입력 전" },
   ];
@@ -327,6 +334,7 @@ export function TargetRateDialog({
           land_target_ratio: land,
           land_target_op: land ? d.lOp || null : null,
           land_count_each_coowner: d.each === "yes",
+          land_include_building_lots: d.lots,
           law_refs: usedRefs(d.refs).map((r) => ({ law: r.law.trim(), article: r.article.trim() || null, note: r.note.trim() || null, url: r.url.trim() || null })),
           approved: approve,
           change_reason: d.reason.trim(),
@@ -540,6 +548,18 @@ export function TargetRateDialog({
                 <p id={`${id}-each-help`} className="text-xs text-muted-foreground">행정기관 확인 필요 항목입니다.</p>
                 <FieldError>{errors.each}</FieldError>
               </fieldset>
+              <fieldset className="space-y-2" aria-describedby={`${id}-lots-help`}>
+                <legend className="text-sm font-medium">토지 동의율 대상 필지</legend>
+                <label className={cn("flex min-h-11 cursor-pointer items-start gap-2 rounded-md border p-3", d.lots ? "border-pub-accent bg-pub-accentSoft" : "border-border")}>
+                  <input type="checkbox" checked={d.lots} onChange={(e) => set("lots", e.target.checked)} className="mt-1 h-4 w-4" />
+                  <span className="font-semibold">{LAND_LOTS_CHECKBOX}</span>
+                </label>
+                <p id={`${id}-lots-help`} className="text-sm text-muted-foreground" data-testid="land-lots-help">
+                  {d.lots
+                    ? "선택됨: 건물이 없는 토지의 소유자에 더해, 건물이 서 있는 필지의 토지 소유자(호 소유자의 대지권, 단독·근생 건물의 필지 소유자)도 토지 동의율에 셉니다. 그 필지의 소유 정보가 검증되지 않으면 동의율은 잠정입니다."
+                    : "기본: 토지 동의율은 건물이 없는 토지(‘토지만 있는 필지’)의 소유자 동의율입니다. 건물이 서 있는 필지의 토지 소유는 저장되어 있어도 어느 동의율에도 세지 않습니다."}
+                </p>
+              </fieldset>
             </FormSection>
 
             <FormSection n={6} title="법령 근거" describe="목표 동의율의 근거가 되는 법령을 하나 이상 적습니다.">
@@ -623,6 +643,7 @@ export function TargetRateDialog({
             <p className="font-medium text-foreground">{TARGET_APPROVE_CONSEQUENCE}</p>
             {tf && d.op && <p>새 목표 동의율: {targetText(tf, d.op)}</p>}
             <p>새 토지 동의율 목표: {landAfter(d)}</p>
+            <p>토지 동의율 대상 필지: {LAND_LOTS_WORD[d.lots ? "true" : "false"]}</p>
             {approved && parseFrac(approved.target_ratio) && <p>현재 승인된 목표: {targetText(parseFrac(approved.target_ratio)!, approved.target_op)} (버전 {approved.version})</p>}
             <p>다른 잠정 사유가 남아 있으면 동의율은 계속 &lsquo;잠정&rsquo;으로 표시됩니다.</p>
           </ConfirmDialog>

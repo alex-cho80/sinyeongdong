@@ -161,6 +161,18 @@ describe("DashboardView", () => {
     expect(within(l).getByText("공식")).toBeInTheDocument();
   });
 
+  it("(0013) the land card names its parcels: building-less by default, all lots when the snapshot says so", async () => {
+    setup({ ...DASH, latest_snapshot: { ...SNAP, land_rate: RATE("LAND", { land_basis: "BUILDINGLESS" }) } });
+    const l = await screen.findByTestId("dash-rate-LAND");
+    expect(l).toHaveTextContent("건물이 없는 토지의 소유자 동의율 · 토지 소유자 수 기준");
+    expect(screen.getByTestId("dash-rate-BUILDING")).not.toHaveTextContent("건물이 없는 토지");
+  });
+
+  it("(0013) a land snapshot computed over all lots says it includes the owners of lots under buildings", async () => {
+    setup({ ...DASH, latest_snapshot: { ...SNAP, land_rate: RATE("LAND", { land_basis: "ALL_LOTS" }) } });
+    expect(await screen.findByTestId("dash-rate-LAND")).toHaveTextContent("건물이 서 있는 필지의 토지 소유자 포함 · 토지 소유자 수 기준");
+  });
+
   it("0012: no target -> no marker and the card says so", async () => {
     setup(DASH);
     const l = await screen.findByTestId("dash-rate-LAND");

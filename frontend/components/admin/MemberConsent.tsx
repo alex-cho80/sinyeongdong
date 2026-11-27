@@ -59,7 +59,11 @@ export function PopulationChips({ pops, className }: { pops: Population[] | unde
 export function populationLine(pops: Population[] | undefined): string | null {
   if (!pops || pops.length === 0) return null;
   if (pops.length === 2) return "한 번 입력한 동의가 건물·토지 동의율에 함께 반영됩니다.";
-  return pops[0] === "BUILDING" ? "건물 동의율에만 반영됩니다 (토지 소유 없음)." : "토지 동의율에만 반영됩니다 (건물 소유 없음).";
+  // (0013) "토지 소유 없음" would be wrong for a 호 owner with a 대지권: that land sits under a building and
+  // is no 토지 동의율 input by default — say what counts, not what is owned
+  return pops[0] === "BUILDING"
+    ? "건물 동의율에만 반영됩니다 (건물이 없는 토지의 소유 없음)."
+    : "토지 동의율에만 반영됩니다 (건물 소유 없음).";
 }
 
 /** The derived result of a unit as a small labelled line (screen readers get words, not colour). */

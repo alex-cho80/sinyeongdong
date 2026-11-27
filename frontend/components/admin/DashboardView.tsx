@@ -26,7 +26,7 @@ import {
   type RecentActivity,
 } from "@/lib/dashboard";
 import { errorMessage } from "@/lib/errors";
-import { formatDate, formatDateTime, formatNumber, formatPercent, formatTargetPercent, usePublicSummary, type OfficialStatus } from "@/lib/public";
+import { formatDate, formatDateTime, formatNumber, formatPercent, formatTargetPercent, LAND_BASIS_TEXT, usePublicSummary, type OfficialStatus } from "@/lib/public";
 
 const CONN_BADGE: Record<DashConnection["status"], BadgeKind> = { CONNECTED: "CONNECTED", ERROR: "ERROR", NOT_CONFIGURED: "NONE" };
 
@@ -118,6 +118,11 @@ function Reasons({ snap, provisionalOwners }: { snap: DashSnapshot; provisionalO
 
 const RATE_TITLE = { BUILDING: "건물 동의율", LAND: "토지 동의율" } as const;
 const RATE_BASIS = { BUILDING: "공동주택 호 + 단독·건물 소유자", LAND: "토지 소유자 수" } as const;
+/** (0013) the land card says which parcels its owners come from (the snapshot's own land_basis) */
+function rateBasis(population: "BUILDING" | "LAND", rate: DashRate | null): string {
+  if (population === "BUILDING") return `${RATE_BASIS.BUILDING} 기준`;
+  return `${LAND_BASIS_TEXT[rate?.land_basis ?? "BUILDINGLESS"]} · ${RATE_BASIS.LAND} 기준`;
+}
 type Swatch = "agree" | "disagree" | "pending" | "unknown";
 
 /** "75% 이상 (4분의 3)" — the admin keeps the fraction beside the percent. */
@@ -202,7 +207,7 @@ function RateCard({ rate, population }: { rate: DashRate | null; population: "BU
     return (
       <RateBar
         label={title}
-        basis={`${RATE_BASIS[population]} 기준`}
+        basis={rateBasis(population, rate)}
         rate={null}
         status="UNAVAILABLE"
         reason="이전 버전의 결과라 표시하지 않습니다. 재계산하면 바뀝니다."
@@ -228,7 +233,7 @@ function RateCard({ rate, population }: { rate: DashRate | null; population: "BU
   return (
     <RateBar
       label={title}
-      basis={`${RATE_BASIS[population]} 기준 · 의사 확인 기준(동의 의사 / 전체 대상)`}
+      basis={`${rateBasis(population, rate)} · 의사 확인 기준(동의 의사 / 전체 대상)`}
       rate={rate.intent_rate}
       status={status}
       // the marker whenever this population has an approved target (policy, not a verdict)

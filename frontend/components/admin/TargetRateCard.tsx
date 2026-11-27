@@ -16,7 +16,7 @@ import { apiFetch } from "@/lib/api";
 import { formatDateTime } from "@/lib/public";
 import { hasRole, useSession } from "@/lib/session";
 import { invalidateAfterPolicy, isHttpUrl, settingsErrorMessage, type LawRef, type PoliciesResponse, type PolicyRow } from "@/lib/settings";
-import { COOWNER_WORD, TARGET_APPROVE_CONSEQUENCE, parseFrac, rowLandTarget, rowTarget, targetState } from "@/lib/targetRate";
+import { COOWNER_WORD, LAND_LOTS_WORD, TARGET_APPROVE_CONSEQUENCE, parseFrac, rowLandTarget, rowTarget, targetState } from "@/lib/targetRate";
 
 const AFTER_APPROVE =
   "산정 결과를 새 정책 버전 기준으로 다시 계산했습니다. 다른 잠정 사유가 남아 있으면 동의율은 계속 '잠정'이며, 주민 화면의 목표 비율은 공식 동의율이 산정된 뒤에 표시됩니다.";
@@ -124,6 +124,8 @@ export function TargetRateCard({ data }: { data: PoliciesResponse }) {
             <dd data-testid="land-target-value">
               {rowLandTarget(approved)} · {COOWNER_WORD[approved.land_count_each_coowner ? "true" : "false"]}
             </dd>
+            <dt className="text-muted-foreground">토지 동의율 대상 필지</dt>
+            <dd data-testid="land-lots-value">{LAND_LOTS_WORD[approved.land_include_building_lots ? "true" : "false"]}</dd>
             <dt className="text-muted-foreground">승인</dt>
             <dd>
               {formatDateTime(approved.approved_at)} · {approved.approved_by_email ?? "—"}
