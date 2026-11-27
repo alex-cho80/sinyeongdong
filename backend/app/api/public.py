@@ -229,6 +229,19 @@ def _ratio_float(frac: dict | None) -> float | None:
     return frac["num"] / frac["den"]
 
 
+def rate_all_withheld(rate: dict, m: int) -> bool:
+    """(Item S) The lower bound agree / (units + unassigned) under the same small-cell rule: withheld
+    when its denominator, a unit cell, the unassigned count, the numerator or its complement could
+    reveal a small count."""
+    den_all = int(rate.get("denominator_all") or 0)
+    if den_all < m:
+        return True
+    if any(_small(v, m) for v in public_cells(rate).values()):
+        return True
+    num = int(rate.get("intent_agree") or 0)
+    return _small(int(rate.get("unassigned_assets") or 0), m) or _small(num, m) or _small(den_all - num, m)
+
+
 def land_basis_of(population: Population, rate: dict | None) -> str | None:
     """(0013) LAND only: "BUILDINGLESS" (parcels without a building) or "ALL_LOTS" (owners of
     the lots under buildings counted too). A land rate stored before 0013 has no key: it WAS
@@ -280,6 +293,17 @@ def population_summary(db: Session, res: dict, population: Population, has_snap:
         if available and get_settings().public_rate_band_enabled:
             band = intent_rate_band(counts, min_cell)
 
+    # (Item S) owner-unknown assets + the conservative lower bound; None in snapshots written before
+    # item S (unknown, never guessed) and never shown over an empty denominator
+    unassigned_raw = (rate or {}).get("unassigned_assets") if has_snap else None
+    unassigned: int | dict | None = None
+    rate_all = None
+    if unassigned_raw is not None:
+        n = int(unassigned_raw)
+        unassigned = _suppressed(min_cell) if _small(n, min_cell) else n
+        if not hidden and not rate_all_withheld(rate, min_cell):
+            rate_all = rate.get("rate_all_float")
+
     reasons: list[str] = []
     if status == "PROVISIONAL":
         for b in [*(res.get("blockers") or []), *((rate or {}).get("reasons") or [])]:
@@ -303,6 +327,8 @@ def population_summary(db: Session, res: dict, population: Population, has_snap:
         "provisional_reasons": reasons,
         "suppressed": bool(hidden),
         "land_basis": land_basis_of(population, rate),
+        "unassigned_assets": unassigned,
+        "rate_all": rate_all,
     }, bool(hidden)
 
 

@@ -108,6 +108,12 @@ docker compose --profile e2e run --rm --build e2e      # E2E
 - Vitest `tests/units-consent.test.tsx`(공유 호: 공유자마다 선택 상자 '<이름> 동의', 파생 문구 '공유자 3명 중 1명 동의 · 대표 기준 4분의 3 이상 미달 → 미확인', 공유자 수 입력칸 없음, 한 공유자만 PUT, READ_ONLY·CONSENT_REVIEWER 비활성, 409 stale_version 되돌림), `tests/units-all.test.tsx`(마스킹된 이름으로 라벨, 실제 이름은 라벨에 없음, 칩 '건물'·'토지'와 '한 번 입력한 동의가 건물·토지 동의율에 함께 반영됩니다.'), `tests/consent-table.test.tsx`(동의 대상자 관리: 파생 문구 미달/충족, 칩, 읽기 실패 시 모집단 주장 없음, 768px 미만 카드에 같은 소유자별 컨트롤, 토지 탭 빈 상태 → 토지만 탭), `tests/owner-consent.test.tsx`(소유자 관리 동의 패널: 칩·단위별 결과·한 번 PUT·409 OWNER_NOT_IN_ANY_UNIT 되돌림·역할·빈/오류 상태, 목록 칸, 소유 정보의 산정 동의율 칩, 토지만 탭의 건물·토지 소유자), `tests/owners-consent-tabs.test.tsx`(요약 줄: 탭마다 동의, 건물·토지 단위를 더하지 않음).
 - E2E `e2e/owner-populations.spec.ts`: (a) 호·단독·토지만 소유자 지정, 단독 소유자를 토지만 필지에도 지정 → 그 사람의 동의를 **한 번** 입력 → 두 단위 모두 동의, 건물·토지 집계 각 +1, 단독·건물 탭과 동의 대상자 관리 건물/토지 탭에 같은 값; (b) 공유자 3명 호: 1/3·2/3 미달 → 미확인, 3/3 충족 → 동의(서버 결과와 같음). 화면 375/1280 → `docs/design-system/screens/admin-owner-consent-*`, `admin-consents-land-tab-*`. 기존 `units-owner-consent`, `standalone-owner-consent`, `consent-entry`, `owner-dedup`은 라벨('<소유자> 동의')과 문구만 바뀜.
 
+## 3.5b 소유자 미지정과 최소 동의율 (Item S)
+
+- `tests/api/test_unassigned_assets.py`: 소유자 있는/없는 호, 단독, 건물 없는 대·도로 고정 자료에서 스냅숏 `unassigned_assets`·`denominator_all`·`rate_all`(정확한 분수, 하한 ≤ 의사 확인 기준), 세대·단독·토지만 탭 요약과의 일치, 공개·관리자 응답, 작은 셀(5 미만·`rate_all` null), 아무것도 없으면 `null`(0% 아님), 소유자 없는 대만 있으면 0/2.
+- Vitest `public.test.tsx`(최소 수치 머리 숫자·캡션·둘째 줄, 소유자 미지정만 있으면 '산정 불가'+수, 공개 화면에 사유 상자·"잠정 수치라" 문장 없음), `dashboard.test.tsx`(막대=최소 수치, '소유자 미지정' 행).
+- e2e `public.spec.ts`(MOCK 시드의 최소 수치 캡션, 사유 상자 없음), `admin-dashboard.spec.ts`(합성 응답: 47.3% 막대, "소유자가 확인된 137곳 기준 84.7%"), `public-screens.spec.ts` 'unassigned-lower-bound' 스크린숏.
+
 ## 4. 검증하지 않은 것
 
 실제 공공 API 키·응답, HTTPS/TLS 프록시 뒤 배포, 실제 GPU, 운영 DB로의 백업 복구, 다중 워커, 실제 사용자 규모 부하, 자동 접근성 검사(axe), 실제 Safari/모바일 기기.

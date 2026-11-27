@@ -159,6 +159,9 @@ def test_zero_land_denominator_is_unavailable_never_zero_percent(sclient, login_
     db.commit()
     assert land["denominator"] == 0 and land["intent_rate"] is None
     assert "ZERO_DENOMINATOR" in land["reasons"]
+    from app.api.public import reset_public_cache
+
+    reset_public_cache()  # the public summary is cached across requests (and tests)
     pub = sclient.get("/api/public/summary").json()["land"]
     assert pub["status"] == "UNAVAILABLE" and pub["intent_rate"] is None
     assert pub["land_basis"] == "BUILDINGLESS"

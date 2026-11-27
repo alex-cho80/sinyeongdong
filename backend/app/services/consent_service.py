@@ -399,6 +399,19 @@ def rate_json(r: RateResult) -> dict:
     }
 
 
+def with_unassigned(rate: dict, unassigned: int) -> dict:
+    """(Item S) Add the owner-UNKNOWN assets of this population and the conservative LOWER BOUND
+    ``rate_all`` = agree / (units + unassigned): every unassigned asset is assumed to be one more
+    separate owner whose intent is 미확인. One owner may hold several assets, so the true rate can
+    only be >= rate_all; it never overstates. Exact fraction; None when there is nothing at all
+    (never 0% over an empty denominator). The OFFICIAL rate is untouched (an unassigned asset is
+    already an UNVERIFIED_ASSETS blocker)."""
+    den_all = int(rate["denominator"]) + int(unassigned)
+    f = Fraction(int(rate["intent_agree"]), den_all) if den_all else None
+    return {**rate, "unassigned_assets": int(unassigned), "denominator_all": den_all,
+            "rate_all": frac_json(f), "rate_all_float": frac_float(f)}
+
+
 def land_basis(policy: Policy) -> str:
     """(0013) What the 토지 population is, stored with the land rate so every reader (dashboard,
     public page, exports) describes the snapshot it shows, not today's policy."""
@@ -449,6 +462,7 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
     by_vid = {r.voter_id: r for r in rows}
     for res in rates.values():
         _store_unit_results(by_vid, list(res.unit_results))
+    unassigned = data_checks.unassigned_assets(db, scope, policy.land_include_building_lots)
 
     by_source = {
         s.value: n
@@ -473,8 +487,9 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
         "reasons": reasons,
         # data-level reasons forcing 잠정 (OFFICIAL_LIST_MISSING, ...) — apply to BOTH rates
         "blockers": list(blockers),
-        "building_rate": rate_json(rates[Population.BUILDING]),
-        "land_rate": {**rate_json(rates[Population.LAND]), "land_basis": land_basis(policy)},
+        "building_rate": with_unassigned(rate_json(rates[Population.BUILDING]), unassigned["BUILDING"]),
+        "land_rate": {**with_unassigned(rate_json(rates[Population.LAND]), unassigned["LAND"]),
+                      "land_basis": land_basis(policy)},
         # what keeps the rates 잠정 (provisional rule v0): counts per gap kind
         "unverified_breakdown": breakdown,
         "data_source": {

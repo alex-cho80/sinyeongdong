@@ -136,6 +136,29 @@ BLOCKER_KEYS = (
 )
 
 
+def unassigned_assets(db: Session, s: ScopeSql | None = None,
+                      include_building_lots: bool | None = None) -> dict[str, int]:
+    """(Item S) In-scope assets that belong to a population but have NO owner yet, so they create
+    no unit and are missing from the owner-known denominator.
+
+    - BUILDING: 호 without a UNIT owner + buildings WITHOUT a 호 list and without a BUILDING owner
+      (exactly the provisional-rule gaps units_without_ownership + buildings_without_ownership).
+    - LAND: building-less parcels with 지목 '대' and no LAND owner (the 토지만 tab's default basis).
+      Roads / 국공유 (other 지목) are NOT counted per parcel: they follow the PUBLIC-agency rule
+      (one agency = one 토지소유자) once an owner is assigned. With the policy switch
+      ``land_include_building_lots`` the lots under buildings without a LAND owner count too.
+    """
+    s = s or scope_sql(db)
+    lots = land_counts_building_lots(db) if include_building_lots is None else include_building_lots
+    building = (_count(db, BuildingUnit, units_without_ownership_where(), s.unit())
+                + _count(db, Building, buildings_without_ownership_where(), s.building()))
+    land = _count(db, Parcel, ~parcel_has_land_ownership(), ~parcel_has_building(),
+                  Parcel.jimok == "대", s.parcel())
+    if lots:
+        land += _count(db, Parcel, ~parcel_has_land_ownership(), parcel_has_building(), s.parcel())
+    return {"BUILDING": building, "LAND": land}
+
+
 def unverified_breakdown(db: Session, s: ScopeSql | None = None,
                          include_building_lots: bool | None = None) -> dict[str, int]:
     """Counts behind the provisional rule v0 (see module docstring), in scope only. (0013) Lots

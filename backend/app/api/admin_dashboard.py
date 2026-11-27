@@ -119,6 +119,8 @@ _RATE_FIELDS = (
     "intent_agree", "intent_rate_float", "official_agree", "official_rate_float",
     "agree_unverified", "provisional", "reasons", "target", "target_reached",
     "additional_needed", "joint_units", "joint_partial", "land_basis",
+    # (Item S) owner-unknown assets and the lower bound over units + those assets
+    "unassigned_assets", "denominator_all", "rate_all_float",
 )
 
 
@@ -128,6 +130,7 @@ def _rate(rate: dict | None) -> dict | None:
     out = {k: rate.get(k) for k in _RATE_FIELDS}
     out["intent_rate"] = out.pop("intent_rate_float")
     out["official_rate"] = out.pop("official_rate_float")
+    out["rate_all"] = out.pop("rate_all_float")  # None in snapshots written before item S
     if out.get("population") == "LAND" and not out.get("land_basis"):
         out["land_basis"] = "ALL_LOTS"  # stored before 0013: it was computed over all lots
     if out.get("population") != "LAND":

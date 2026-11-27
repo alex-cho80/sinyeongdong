@@ -217,6 +217,20 @@ Input (`PolicyIn`): `land_target_ratio` (exact string `"3/10"` or decimal string
 policy without it leaves the 토지 rate 잠정 (`LAND_TARGET_NOT_SET`). The settings dialog section 5 already
 implements this (`frontend/components/admin/TargetRateDialog.tsx`).
 
+## 6a. (Item S) Owner-unknown assets and the lower bound
+
+- Snapshot `building_rate` / `land_rate` (and the PUT `summary`): `unassigned_assets` (int: in-scope assets of the
+  population with NO owner — 건물: 호 without UNIT owner + 호 없는 건물 without BUILDING owner; 토지: building-less
+  지목 대 without LAND owner), `denominator_all` (= `denominator` + `unassigned_assets`), `rate_all` `{num,den}` | null and
+  `rate_all_float`. Dashboard `latest_snapshot.*_rate`: `unassigned_assets`, `denominator_all`, `rate_all` (float).
+  All absent/null in snapshots written before item S (show the owner-known figure then).
+- Public `building` / `land`: `unassigned_assets` (Count: int or `{suppressed, lt}`; null = unknown) and `rate_all`
+  (float | null; null when withheld by the small-cell rule or nothing at all).
+- UI: while `status` is PROVISIONAL and `unassigned_assets > 0`, the headline is `rate_all` with the caption
+  "소유자 미지정 n곳은 각각 미확인 1명으로 계산한 최소 수치" and the second line "소유자가 확인된 m곳 기준 x%"
+  (`intent_rate`). UNAVAILABLE (no owner-known unit) → 산정 불가 + "소유자 미지정 n곳". OFFICIAL is unchanged.
+- The public page no longer renders `provisional_reasons` (still sent; the admin dashboard shows the reasons).
+
 ## 7. (0013) Which parcels the 토지 동의율 covers
 
 - Policy field `land_include_building_lots` (bool; PolicyIn/Out, default **false**). false = the 토지 population is

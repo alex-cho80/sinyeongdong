@@ -71,6 +71,12 @@ class PopulationSummary(BaseModel):
     # (0013) LAND only: "BUILDINGLESS" = owners of parcels WITHOUT a building (default policy);
     # "ALL_LOTS" = the owners of the lots under buildings are counted too. None for BUILDING.
     land_basis: Literal["BUILDINGLESS", "ALL_LOTS"] | None = None
+    # (Item S) in-scope assets of this population with NO owner yet (호 / 호 없는 건물 / 건물 없는 대);
+    # None = not known (snapshot before item S). Small values follow PUBLIC_MIN_CELL.
+    unassigned_assets: Count | None = None
+    # (Item S) conservative LOWER BOUND agree / (units + unassigned_assets): each unassigned asset is
+    # counted as one more owner whose intent is 미확인, so the true rate is never below it
+    rate_all: float | None = None
 
 
 class PublicSummary(BaseModel):
