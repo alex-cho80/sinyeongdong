@@ -195,3 +195,27 @@ describe("units", () => {
     expect(await screen.findByText("0101")).toBeInTheDocument();
   });
 });
+
+describe("(I) per-building header: 단독주택 without a 세대수", () => {
+  it("shows both register figures, the 주용도·층수·연면적 and the info lines", async () => {
+    const user = userEvent.setup();
+    const house = building({ id: "b9", register_id: "1002124254", name: null, household_count: 0, dwelling_count: 1, floors: 1, total_floor_area_m2: "47.13", main_use_name: "단독주택" });
+    stubFetch("ADMIN", (c) => {
+      if (c.path === "/api/admin/assets/buildings") return json({ items: [house], total: 1 });
+      if (c.path === "/api/admin/assets/buildings/b9") return json(house);
+      if (c.path === "/api/admin/assets/buildings/b9/units") return json({ items: [], total: 0 });
+      return undefined;
+    });
+    renderWithClient(<UnitsView />);
+    await user.click(await screen.findByRole("combobox", { name: "건축물 선택" }));
+    await user.click(await screen.findByRole("option", { name: /1002124254/ }));
+    expect(await screen.findByTestId("building-summary")).toHaveTextContent("주용도 단독주택 · 지상 1층 · 연면적 47.13㎡");
+    await waitFor(() => expect(screen.getByTestId("household-count")).toHaveTextContent("0"));
+    expect(screen.getByTestId("dwelling-count")).toHaveTextContent("1");
+    expect(screen.getByText("건축물대장 기준 세대수")).toBeInTheDocument();
+    expect(screen.getByText("건축물대장 기준 가구수")).toBeInTheDocument();
+    const info = await screen.findByTestId("building-info");
+    expect(info).toHaveTextContent("대장에 세대수가 기재되지 않은 단독주택입니다(가구수 1)");
+    expect(info).toHaveTextContent("단독주택 등은 호 목록이 없습니다");
+  });
+});

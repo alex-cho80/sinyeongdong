@@ -59,7 +59,7 @@ docker compose --profile e2e run --rm --build e2e      # E2E
 
 ## 3.3d 정직한 세대 지표 ((I))
 
-`backend/tests/api/test_public.py`(0으로 적힌 건축물 수·전유부(호) 수와 대상 건축물 수, 호 없음 = null), `tests/api/test_admin_dashboard.py`(같은 묶음), `frontend/tests/public.test.tsx` "(I) …"(이름 '건축물대장 기준 세대수/가구수', ⓘ 안내, 전유부 카드, — 처리), `frontend/tests/dashboard.test.tsx` "(I) …", `e2e/public.spec.ts`(API 값과 화면 일치), 공개 화면 스크린숏 재촬영.
+`backend/tests/api/test_public.py`(0으로 적힌 건축물 수·전유부(호) 수와 대상 건축물 수, 호 없음 = null), `tests/api/test_admin_dashboard.py`(같은 묶음), `frontend/tests/public.test.tsx` "(I) …"(이름 '건축물대장 기준 세대수/가구수', ⓘ 안내, 전유부 카드, — 처리), `frontend/tests/dashboard.test.tsx` "(I) …", `frontend/tests/assets.test.tsx` "(I) per-building header …"(세대 및 전유부 관리의 건축물별 머리글: 대장 기준 세대수·가구수·전유부(호) 수, 주용도·지상 층수·연면적, 세대수 미기재 단독주택 안내·호 목록 없음 안내), `e2e/public.spec.ts`(API 값과 화면 일치), 공개 화면 스크린숏 재촬영.
 
 ## 3.3e 관리자 종합 대시보드 개편 ((J))
 

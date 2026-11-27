@@ -18,12 +18,23 @@ import {
   useListParams,
   useUnitList,
   type AssetOption,
+  type Building,
   type IntentFilter,
   type OwnerState,
   type Unit,
 } from "@/lib/assets";
 import { useSession } from "@/lib/session";
 import { UnitsTable } from "@/components/admin/UnitsTable";
+
+/** "주용도 단독주택 · 지상 1층 · 연면적 47.13㎡" (only the stored values; nothing invented). */
+export function buildingSummary(b: Pick<Building, "main_use_name" | "floors" | "total_floor_area_m2">): string {
+  const parts = [
+    b.main_use_name ? `주용도 ${b.main_use_name}` : null,
+    b.floors != null ? `지상 ${b.floors}층` : null,
+    b.total_floor_area_m2 != null && b.total_floor_area_m2 !== "" ? `연면적 ${Number(b.total_floor_area_m2).toLocaleString("ko-KR", { maximumFractionDigits: 2 })}㎡` : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "주용도·층수·연면적 정보 없음";
+}
 
 export const HOUSEHOLD_NOTE = "건축물대장상의 세대·가구 수는 법적 동의 대상자 수가 아닙니다";
 
@@ -185,26 +196,39 @@ export function UnitsView() {
         </section>
       ) : (
         <>
+          {b.data && (
+            <p data-testid="building-summary" className="text-sm text-muted-foreground">
+              {buildingSummary(b.data)}
+            </p>
+          )}
           <section aria-label="세대·가구 수와 전유부 수" className="grid gap-3 sm:grid-cols-3">
             <div className="rounded-lg border border-border bg-surface p-3">
-              <p className="text-xs text-muted-foreground">건축물대장 세대수</p>
+              <p className="text-xs text-muted-foreground">건축물대장 기준 세대수</p>
               <p data-testid="household-count" className="text-2xl font-bold tabular-nums">
                 {b.data ? (b.data.household_count ?? "—") : "…"}
               </p>
             </div>
             <div className="rounded-lg border border-border bg-surface p-3">
-              <p className="text-xs text-muted-foreground">건축물대장 가구수</p>
+              <p className="text-xs text-muted-foreground">건축물대장 기준 가구수</p>
               <p data-testid="dwelling-count" className="text-2xl font-bold tabular-nums">
                 {b.data ? (b.data.dwelling_count ?? "—") : "…"}
               </p>
             </div>
             <div className="rounded-lg border border-border bg-surface p-3">
-              <p className="text-xs text-muted-foreground">등록된 전유부 수</p>
+              <p className="text-xs text-muted-foreground">전유부(호) 수</p>
               <p data-testid="unit-count" className="text-2xl font-bold tabular-nums">
                 {units.data ? units.data.total : "…"}
               </p>
             </div>
           </section>
+          {b.data && units.data && (
+            <ul data-testid="building-info" className="space-y-1 text-sm text-muted-foreground">
+              {!b.data.household_count && (b.data.dwelling_count ?? 0) >= 1 && (
+                <li>대장에 세대수가 기재되지 않은 단독주택입니다(가구수 {b.data.dwelling_count}).</li>
+              )}
+              {units.data.total === 0 && <li>단독주택 등은 호 목록이 없습니다.</li>}
+            </ul>
+          )}
           <p className="rounded-md bg-consent-pending-soft px-3 py-2 text-sm text-consent-pending-text">{HOUSEHOLD_NOTE}</p>
 
           <SaveStatus message={status} />
