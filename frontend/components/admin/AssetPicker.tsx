@@ -69,7 +69,7 @@ export function AssetPicker({
         autoComplete="off"
         value={text}
         disabled={disabled}
-        placeholder={kind === "parcels" ? "PNU 또는 지번(주소)으로 검색" : "건축물명 또는 대장 번호로 검색"}
+        placeholder={kind === "parcels" ? "PNU 또는 지번(주소)으로 검색" : "건축물명, 대장 번호 또는 지번으로 검색"}
         onFocus={() => setOpen(true)}
         onChange={(e) => {
           setText(e.target.value);

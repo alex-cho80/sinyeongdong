@@ -110,7 +110,7 @@ export function ParcelsView() {
       {user && !canWrite && <p className="text-sm text-muted-foreground">현재 권한으로는 열람만 할 수 있습니다.</p>}
       <SaveStatus message={status} />
 
-      <ListToolbar label="토지 검색" placeholder="PNU 또는 주소" onSearch={list.setQ} pageSize={list.params.pageSize} onPageSize={list.setPageSize} />
+      <ListToolbar label="토지 검색" placeholder="PNU, 지번(예: 214-23) 또는 주소" onSearch={list.setQ} pageSize={list.params.pageSize} onPageSize={list.setPageSize} />
 
       {q.isLoading ? (
         <Skeleton className="h-40 w-full" />

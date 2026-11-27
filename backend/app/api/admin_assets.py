@@ -2,12 +2,12 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import String, cast, delete, exists, func, literal, select
+from sqlalchemy import String, cast, delete, exists, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api._listing import paginate, search_clause
+from app.api._listing import escape_like, paginate, parse_lot, place_clause, search_clause
 from app.audit import write_audit
 from app.db import get_session
 from app.domain.housing import apply_suggestion, suggest_for_building
@@ -92,7 +92,11 @@ def list_parcels(
     db: Session = Depends(get_session),
 ):
     stmt = select(Parcel)
-    cond = search_clause(q, [Parcel.pnu, Parcel.address])
+    # 지번 forms match exactly on the PNU digits; otherwise the PNU / address text
+    cond = None
+    if q:
+        cond = or_(Parcel.pnu.ilike(f"%{escape_like(q)}%", escape="\\"), place_clause(q, Parcel.pnu, Parcel.address)) \
+            if parse_lot(q) is None else or_(Parcel.pnu == q.strip(), place_clause(q, Parcel.pnu, Parcel.address))
     if cond is not None:
         stmt = stmt.where(cond)
     rows, total = paginate(
@@ -211,7 +215,7 @@ def list_buildings(
     db: Session = Depends(get_session),
 ):
     stmt = select(Building)
-    cond = search_clause(q, [Building.register_id, Building.name])
+    cond = _building_search(q)
     if cond is not None:
         stmt = stmt.where(cond)
     rows, total = paginate(
@@ -352,6 +356,20 @@ def list_units(
     return {"items": _unit_owner_consent(db, list(rows)), "total": total}
 
 
+def _building_search(q: str | None):
+    """건축물명 / 대장 번호 text, OR a linked parcel matching q as a 지번 (exact PNU digits) or by
+    address text. EXISTS, so a building on several matching lots is listed once."""
+    if not q:
+        return None
+    on_lot = exists().where(BuildingParcel.building_id == Building.id, BuildingParcel.parcel_id == Parcel.id,
+                            place_clause(q, Parcel.pnu, Parcel.address))
+    if parse_lot(q) is not None:
+        # a 지번: exact lot digits only — a substring of a name / register id ('B-2140', '…213-20')
+        # would bring back exactly the neighbouring lots the user excluded
+        return or_(Building.register_id == q.strip(), on_lot)
+    return or_(search_clause(q, [Building.register_id, Building.name]), on_lot)
+
+
 # ---- (F) every 호 across buildings ---------------------------------------------
 UNITS_ALL_SORT = {
     "building": (Building.register_id,),
@@ -414,7 +432,9 @@ def list_all_units(
         stmt = stmt.where(~_unit_any_consent())
     elif intent is not None:
         stmt = stmt.where(_unit_intent(intent))
-    cond = search_clause(q, [BuildingUnit.dong, BuildingUnit.ho, Building.name, Building.register_id])
+    cond = search_clause(q, [BuildingUnit.dong, BuildingUnit.ho])
+    if q:  # 지번, 건물명/대장 번호 OR 동·호
+        cond = or_(cond, _building_search(q))
     if cond is not None:
         stmt = stmt.where(cond)
     if sort:

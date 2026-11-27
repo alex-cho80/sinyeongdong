@@ -131,3 +131,28 @@ test("(G) 동의 on a 호 without an owner: confirm -> provisional owner badge -
     .toBe("true:AGREE");
   await ctx.close();
 });
+
+test("지번 search: '신영동 299-17' finds the 호 of the building on that lot, '299-1' does not", async ({ browser }) => {
+  const ctx = await contextFor(browser, ADMIN_ROLE);
+  const headers = await csrf(ctx);
+  const p = await ctx.request.post("/api/admin/assets/parcels", {
+    headers, data: { pnu: "1111018600102990017", address: "서울특별시 종로구 신영동 299-17" },
+  });
+  expect(p.status(), await p.text()).toBe(201);
+  const b = await ctx.request.post("/api/admin/assets/buildings", {
+    headers, data: { register_id: "E2E-LOT-299-17", parcel_ids: [((await p.json()) as { id: string }).id] },
+  });
+  expect(b.status(), await b.text()).toBe(201);
+  const bid = ((await b.json()) as { id: string }).id;
+  expect((await ctx.request.post(`/api/admin/assets/buildings/${bid}/units`, { headers, data: { ho: "501" } })).status()).toBe(201);
+
+  const page = await ctx.newPage();
+  await page.goto("/admin/units");
+  await page.getByLabel("호 검색").fill("신영동 299-17");
+  await page.getByRole("button", { name: "검색" }).click();
+  await expect(page.getByRole("row", { name: /501/ })).toBeVisible();
+  await page.getByLabel("호 검색").fill("299-1");
+  await page.getByRole("button", { name: "검색" }).click();
+  await expect(page.getByRole("row", { name: /501/ })).toHaveCount(0);
+  await ctx.close();
+});

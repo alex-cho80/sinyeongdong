@@ -222,7 +222,7 @@ export function BuildingsView() {
       </Link>
 
       <SaveStatus message={status} />
-      <ListToolbar label="건축물 검색" placeholder="건축물명 또는 대장 번호" onSearch={list.setQ} pageSize={list.params.pageSize} onPageSize={list.setPageSize} />
+      <ListToolbar label="건축물 검색" placeholder="건축물명, 대장 번호 또는 지번" onSearch={list.setQ} pageSize={list.params.pageSize} onPageSize={list.setPageSize} />
 
       {q.isLoading ? (
         <Skeleton className="h-40 w-full" />

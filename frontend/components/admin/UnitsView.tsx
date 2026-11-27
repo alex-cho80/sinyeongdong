@@ -179,7 +179,7 @@ export function UnitsView() {
                 ))}
               </select>
             </label>
-            <ListToolbar label="호 검색" placeholder="동·호 또는 건물명" onSearch={list.setQ} pageSize={list.params.pageSize} onPageSize={list.setPageSize} />
+            <ListToolbar label="호 검색" placeholder="지번, 건물명, 동·호 검색" onSearch={list.setQ} pageSize={list.params.pageSize} onPageSize={list.setPageSize} />
           </div>
           <UnitsTable buildingId={null} params={list.params} filters={{ owner, intent }} onSort={list.toggleSort} onPage={list.setPage} />
         </section>

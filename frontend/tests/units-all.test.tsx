@@ -110,3 +110,13 @@ describe("(F) all 호 by default", () => {
     expect(maskName("A")).toBe("A");
   });
 });
+
+describe("지번 search texts", () => {
+  it("the cross-building search and the building picker say they accept 지번", async () => {
+    setup();
+    renderWithClient(<UnitsView />);
+    await screen.findByTestId("units-summary");
+    expect(screen.getByLabelText("호 검색")).toHaveAttribute("placeholder", "지번, 건물명, 동·호 검색");
+    expect(screen.getByRole("combobox", { name: "건축물 선택" })).toHaveAttribute("placeholder", "건축물명, 대장 번호 또는 지번으로 검색");
+  });
+});
