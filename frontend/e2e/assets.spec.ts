@@ -10,7 +10,8 @@ const contextFor = sessions();
 useSeededDatabase(test);
 
 const DATA_ENTRY = "e2e-dataentry@example.org";
-const PNU_NEW = "9999900000000020001";
+const PNU_NEW = "9999900000000020001"; // stays building-less: its owner is a 토지 동의율 target (0013)
+const SEEDED_PNU = "9999900000000000001"; // the seeded 테스트빌라 lot, where the new building goes
 const FORMULA_ADDRESS = "=1+1 시험 필지"; // a cell starting with "=": the export must neutralise it
 
 test("create a parcel, a building and an owner through the UI, add a 1/1 verified ownership and see the consent summary refresh", async ({ browser }) => {
@@ -47,7 +48,9 @@ test("create a parcel, a building and an owner through the UI, add a 1/1 verifie
   await expect(dialog.getByRole("alert")).toContainText("이미 등록된 PNU입니다");
   await dialog.getByRole("button", { name: "취소" }).click();
 
-  // building linked to that parcel: no housing type field, type stays 미분류
+  // a building on the SEEDED lot (not on PNU_NEW): (0013) the 토지 동의율 counts building-less parcels only,
+  // so PNU_NEW must stay building-less for its owner to become a 토지 consent target below.
+  // No housing type field, type stays 미분류.
   await page.getByRole("link", { name: "건축물 관리" }).click();
   await expect(page.getByRole("heading", { name: "건축물 관리", level: 1 })).toBeVisible();
   await page.getByRole("button", { name: "건축물 추가" }).click();
@@ -55,9 +58,9 @@ test("create a parcel, a building and an owner through the UI, add a 1/1 verifie
   await expect(dialog.getByLabel(/housing|주택 유형/i)).toHaveCount(0);
   await dialog.getByLabel(/register_id/).fill("E2E-B15B-1");
   await dialog.getByLabel("건축물명").fill("신규 시험 건축물");
-  await dialog.getByLabel("필지 추가").fill(PNU_NEW);
-  await dialog.getByRole("option", { name: new RegExp(PNU_NEW) }).click();
-  await expect(dialog.getByText(new RegExp(PNU_NEW))).toBeVisible();
+  await dialog.getByLabel("필지 추가").fill(SEEDED_PNU);
+  await dialog.getByRole("option", { name: new RegExp(SEEDED_PNU) }).click();
+  await expect(dialog.getByText(new RegExp(SEEDED_PNU))).toBeVisible();
   await dialog.getByRole("button", { name: "저장" }).click();
   const row = page.getByRole("row", { name: /신규 시험 건축물/ });
   await expect(row).toBeVisible();
@@ -79,10 +82,11 @@ test("create a parcel, a building and an owner through the UI, add a 1/1 verifie
   // an owner alone is not a consent target: the denominator and the 미확인 count are unchanged
   await page.getByRole("link", { name: "동의 대상자 관리" }).click();
   await expect(page.getByTestId("summary-LAND-UNKNOWN")).toHaveText(String(before));
+  await page.getByRole("tab", { name: /토지 동의 대상/ }).click(); // the 토지 units are on their own tab
   await expect(page.getByRole("row", { name: /소유자 D/ })).toHaveCount(0);
   await page.getByRole("link", { name: "소유자 관리" }).click();
 
-  // ownership LAND 1/1 verified
+  // ownership LAND 1/1 verified (on the building-less PNU_NEW -> one 토지 consent target)
   await page.getByRole("button", { name: "소유자 D 소유 정보" }).click();
   const drawer = page.getByRole("dialog", { name: /소유자 D · 소유 정보/ });
   await drawer.getByRole("button", { name: "소유 정보 추가" }).click();
@@ -119,6 +123,7 @@ test("create a parcel, a building and an owner through the UI, add a 1/1 verifie
   // the server recalculated: the consent screen (client-side navigation) shows the new voter unit and count
   await page.getByRole("link", { name: "동의 대상자 관리" }).click();
   await expect(page.getByTestId("summary-LAND-UNKNOWN")).toHaveText(String(before + 1));
+  await page.getByRole("tab", { name: /토지 동의 대상/ }).click();
   const dRow = page.getByRole("row", { name: /소유자 D/ });
   await expect(dRow).toBeVisible();
   await expect(dRow).toContainText(FORMULA_ADDRESS);
@@ -137,6 +142,7 @@ test("create a parcel, a building and an owner through the UI, add a 1/1 verifie
   await page.getByRole("link", { name: "동의 대상자 관리" }).click();
   // the last ownership is gone: the unit is deactivated, count back to the baseline, list refreshed
   await expect(page.getByTestId("summary-LAND-UNKNOWN")).toHaveText(String(before));
+  await page.getByRole("tab", { name: /토지 동의 대상/ }).click();
   await expect(page.getByRole("table").getByText(FORMULA_ADDRESS)).toHaveCount(0); // (the parcel filter still lists it)
   await expect(page.getByRole("row", { name: /소유자 D/ })).toHaveCount(0);
   await ctx.close();
