@@ -424,7 +424,9 @@ def test_next_public_variables_are_not_secret_looking():
         if rel.startswith("frontend/") and "node_modules" not in rel:
             names |= set(re.findall(r"NEXT_PUBLIC_[A-Z0-9_]+", content))
     assert names, "expected at least NEXT_PUBLIC_E2E / NEXT_PUBLIC_SITE_TITLE"
-    assert names <= {"NEXT_PUBLIC_E2E", "NEXT_PUBLIC_SITE_TITLE"}, names  # any new one is reviewed
+    # any new one is reviewed. NEXT_PUBLIC_PAGES_BASE_PATH: the GitHub Pages export's basePath
+    # (e.g. "/sinyeongdong", frontend/pages-site, docs/21), a public URL path
+    assert names <= {"NEXT_PUBLIC_E2E", "NEXT_PUBLIC_SITE_TITLE", "NEXT_PUBLIC_PAGES_BASE_PATH"}, names
     bad = [n for n in names if SENSITIVE_ENV.search(n) or "DATABASE" in n or "BACKEND" in n]
     assert not bad, bad
 

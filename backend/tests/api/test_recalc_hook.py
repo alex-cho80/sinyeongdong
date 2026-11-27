@@ -144,6 +144,10 @@ ALLOW: dict[tuple[str, str], str] = {
         "parcel polygons (Parcel.geom) are map display only, never a calc input",
     ("POST", "/api/admin/connections/fetch-co-owner-ref/{district_id}"):
         "공유지연명 counts/class are warnings/hints only, never a calc input",
+    ("POST", "/api/admin/publish/preview"): "dry run of the public snapshot, no data",
+    ("POST", "/api/admin/publish"): "copies the public summary to GitHub Pages, no data",
+    ("POST", "/api/admin/publish/token"): "publishing credential, no data",
+    ("DELETE", "/api/admin/publish/token"): "publishing credential, no data",
     ("POST", "/api/super/users"): "user accounts",
     ("PATCH", "/api/super/users/{user_id}"): "user accounts",
     ("POST", "/api/super/users/{user_id}/reset-mfa"): "user accounts",

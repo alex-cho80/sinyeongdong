@@ -140,6 +140,12 @@ POLICY: dict[tuple[str, str], Policy] = {
     ("POST", "/api/admin/imports/{batch_id}/approve"): _s(ADMIN_SET, True),
     ("POST", "/api/admin/imports/{batch_id}/discard"): _s(DATA_WRITE, True),
     ("POST", "/api/admin/imports/{batch_id}/rollback"): _s(ADMIN_SET, True),
+    # ---- GitHub Pages publishing of the public snapshot (docs/21) ---------------
+    ("GET", "/api/admin/publish/status"): _s(ADMIN_SET),
+    ("POST", "/api/admin/publish/preview"): _s(ADMIN_SET, True),
+    ("POST", "/api/admin/publish"): _s(ADMIN_SET, True),
+    ("POST", "/api/admin/publish/token"): _s(SUPER_ONLY, True),
+    ("DELETE", "/api/admin/publish/token"): _s(SUPER_ONLY, True),
     # ---- connections (external API keys) --------------------------------------
     ("GET", "/api/admin/connections"): _s(ALL5),
     ("GET", "/api/admin/connections/templates"): _s(ALL5),
