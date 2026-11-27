@@ -333,3 +333,34 @@ E2E_EXIT=0
 ```
 
 (빌드 단계 PASS 73 / FAIL 0, tsc 오류 없음, 저장소 스캔 강제. E2E 건너뜀 1건은 기존 MOCK 시드 전용.) `e2e/settings.spec.ts`는 이제 목록을 구청 확인으로 기록한 뒤에야 OFFICIAL을 기대한다. **미검증**: 실제 구청 확인 문서 형식, 개발 DB 적용(조정자가 실행 예정 — 적용 후 `recalc` 필요).
+
+## 11. 호·건물명·세대별 동의·필지 도형 라운드 (A–E, 2026-11-27, 마이그레이션 0007·0008)
+
+| 항목 | 상태 | 근거 |
+|---|---|---|
+| (A) 빈 건물명 주소 API로 채우기 | 구현. **실데이터에서는 거의 일치하지 않을 것**: `mgmt_bld_no`(건축물대장 PK)와 `bdMgtSn`(도로명 건물관리번호)은 다른 체계(`docs/04` §1) | `test_sync_units_names.py`, `test_admin_assets.py`, `test_admin_dashboard.py::test_fill_building_names_*` |
+| (B) 집합건축물 호(전유공용면적) | 구현. 코드값(집합/전유)·빈 결과 봉투 미검증 | `test_bld_hub.py` 전유공용면적, `test_sync_units_names.py` |
+| (C) 세대별 소유자 지정·동의 입력 | 구현(자동 소유자 생성 없음) | `test_unit_owner_consent.py`, `f/units-consent.test.tsx`, `e2e/units-owner-consent.spec.ts` |
+| (D) 공유지연명정보로 소유자·지분 | **구현 보류**: 공식 명세(apiNum=77, 컬럼정의서 AL_D005)에 성명·주소·지분 없음 | `docs/04` §3a, `docs/15` §3.7 |
+| (E) 연속지적도 필지 도형 | 구현(관리자 실행, 기본 미리 확인). OK 봉투만 실측(조정자) | `test_cadastral.py`, `test_parcel_shapes.py`, `test_fetch_parcel_shapes_api.py`, `f/parcel-shapes.test.tsx`, `f/map.test.tsx` (E) |
+
+실행(자체 프로젝트 `fgsec`, `10.89.65.0/24`, 끝난 뒤 `down -v`; 개발 스택 미접촉):
+
+```
+SEC_PROJECT=fgsec ... scripts/security-checks.sh all
+1112 passed, 1 warning in 172.41s (0:02:52)
+ Test Files  27 passed (27)
+      Tests  377 passed (377)
+16/16 checks passed
+GATE_EXIT=0
+```
+
+(빌드 단계 PASS 73 / FAIL 0, tsc 오류 없음, 저장소 스캔 강제·건너뜀 배너 없음.) 바로 앞 실행은 `test_cli_reencrypt.py` 1건이 실패했다 — 무작위 Fernet 키가 `-`로 시작하면(약 1/64) `--old-key <키>`가 argparse에서 값 없음으로 읽히는 잠복 결함; `--old-key=<키>` 형식으로 고치고 `docs/15` §6.1에 적은 뒤 위 실행이 통과했다.
+
+Playwright E2E(같은 앱 코드, `fgsec`): `44 passed, 1 skipped`(기존 MOCK 시드 전용 건너뜀), 새 `units-owner-consent.spec.ts` 포함.
+
+Alembic(스크래치 DB): `upgrade head` → `alembic check` "No new upgrade operations detected." → `downgrade 0006` → `upgrade head` 성공.
+
+### 11.1 후속 수정 — 일시 오류 분류·재시도·차단기 (실측 반영)
+
+실제 건축HUB 키로 개발 DB를 동기화하던 중 503 다음 200 HTML 응답이 나와 두 필지 만에 차단기가 열렸다(호 42개·건축물 5동만 반영). JSON이 아닌 200은 일시 오류로 재시도하고, 재시도는 2초 기준 지터 백오프·`Retry-After`(60초 상한)를 따르며, 차단기는 재시도를 다 쓴 논리적 호출만 센다. 건축HUB 최소 간격 1.0초. 결과에 `parcels_skipped`·`rerun_resumes`. 테스트 `backend/tests/integration/test_sync_resilience.py`(9). 백엔드 전체(저장소 스캔 강제, 프로젝트 `pmf`): `1121 passed, 1 warning in 157.70s`. 프런트 변경 없음.
