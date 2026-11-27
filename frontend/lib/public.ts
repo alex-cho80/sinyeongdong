@@ -183,10 +183,9 @@ export const publicSummaryOptions = {
 
 // ---- GitHub Pages snapshot (static export, docs/21) -------------------------------------------
 
-/** basePath of the static export (inlined at build time, e.g. "/sinyeongdong"); "" in the app. */
-export const PAGES_BASE_PATH = process.env.NEXT_PUBLIC_PAGES_BASE_PATH ?? "";
-/** Same-origin path of the published snapshot; no host, no /api. */
-export const staticSummaryUrl = () => `${PAGES_BASE_PATH}/public-data/summary.json`;
+/** Same-origin path of the published snapshot under the export's basePath; no host, no /api. The
+ *  basePath is passed in by frontend/pages-site (the main app bundle never reads it). */
+export const staticSummaryUrl = (basePath = "") => `${basePath}/public-data/summary.json`;
 
 /** The published file: the public summary in an envelope written by the backend's publisher. */
 export interface PublishedSnapshot {
@@ -218,8 +217,8 @@ export function readSnapshot(raw: unknown): PublicSummary {
   return { ...s, published_at: typeof d.generated_at === "string" ? d.generated_at : null };
 }
 
-export async function fetchStaticSummary(): Promise<PublicSummary> {
-  const res = await fetch(staticSummaryUrl(), { method: "GET", cache: "no-store", credentials: "omit" });
+export async function fetchStaticSummary(url: string): Promise<PublicSummary> {
+  const res = await fetch(url, { method: "GET", cache: "no-store", credentials: "omit" });
   if (res.status === 404) throw new SnapshotUnavailable("not_published");
   if (!res.ok) throw new ApiError(res.status, `http_${res.status}`, null);
   const body: unknown = await res.json().catch(() => null);
@@ -229,18 +228,17 @@ export async function fetchStaticSummary(): Promise<PublicSummary> {
 /** The file changes only when an admin publishes: a slow poll is enough. */
 export const STATIC_REFRESH_MS = 5 * 60_000;
 
-export const staticSummaryOptions = {
-  queryKey: ["public", "static-summary"] as const,
-  queryFn: fetchStaticSummary,
+export const staticSummaryOptions = (url: string) => ({
+  queryKey: ["public", "static-summary", url] as const,
+  queryFn: () => fetchStaticSummary(url),
   refetchInterval: STATIC_REFRESH_MS,
   refetchOnWindowFocus: true,
   staleTime: 0,
   retry: (count: number, err: unknown) =>
     count < 2 && !(err instanceof SnapshotUnavailable) && !(err as { status?: number }).status,
-};
+});
 
-export type SummarySource = "api" | "static";
-
-/** One page always uses the same source, so the query options never switch under a mounted hook. */
-export const usePublicSummary = (source: SummarySource = "api") =>
-  useQuery<PublicSummary>(source === "static" ? staticSummaryOptions : publicSummaryOptions);
+/** ``staticUrl`` set (the GitHub Pages export): read that file; otherwise GET /api/public/summary.
+ *  One page always uses the same source, so the options never switch under a mounted hook. */
+export const usePublicSummary = (staticUrl?: string) =>
+  useQuery<PublicSummary>(staticUrl ? staticSummaryOptions(staticUrl) : publicSummaryOptions);

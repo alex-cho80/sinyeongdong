@@ -81,32 +81,33 @@ describe("readSnapshot", () => {
   });
 
   it("reads a same-origin path under the basePath, never /api", () => {
+    expect(staticSummaryUrl("/sinyeongdong")).toBe("/sinyeongdong/public-data/summary.json");
     expect(staticSummaryUrl()).toBe("/public-data/summary.json");
   });
 });
 
-describe("PublicDashboard source=static (GitHub Pages)", () => {
+describe("PublicDashboard staticUrl (GitHub Pages)", () => {
   it("renders the published snapshot from summary.json only", async () => {
     const fn = vi.fn(async () => json(ENVELOPE));
     vi.stubGlobal("fetch", fn);
-    renderPublic(<PublicDashboard source="static" />);
+    renderPublic(<PublicDashboard staticUrl="/sinyeongdong/public-data/summary.json" />);
     expect(await screen.findByText("공개 시점")).toBeInTheDocument();
     expect(screen.getAllByText("25.0%").length).toBeGreaterThan(0);
     const urls = fn.mock.calls.map((c) => String((c as unknown[])[0]));
     expect(urls.length).toBeGreaterThan(0);
-    expect(urls.every((u) => u === "/public-data/summary.json")).toBe(true);
+    expect(urls.every((u) => u === "/sinyeongdong/public-data/summary.json")).toBe(true);
   });
 
   it("says nothing is published yet on 404 (never a 0% rate)", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("not found", { status: 404 })));
-    renderPublic(<PublicDashboard source="static" />);
+    renderPublic(<PublicDashboard staticUrl="/sinyeongdong/public-data/summary.json" />);
     expect(await screen.findByText(/아직 공개된 현황이 없습니다/)).toBeInTheDocument();
     expect(screen.queryByText("0.0%")).toBeNull();
   });
 
   it("does not show a mock file", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ ...ENVELOPE, mock_data: true })));
-    renderPublic(<PublicDashboard source="static" />);
+    renderPublic(<PublicDashboard staticUrl="/sinyeongdong/public-data/summary.json" />);
     expect(await screen.findByText(/공개된 현황 파일을 읽을 수 없습니다/)).toBeInTheDocument();
   });
 

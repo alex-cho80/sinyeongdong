@@ -4,7 +4,7 @@ import { BookOpen, ChevronDown, Link2, Lock, TriangleAlert } from "lucide-react"
 import { useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
-import { POPULATION_TITLE, SnapshotUnavailable, populationBasis, type LandBasis, formatDate, formatDateTime, isSuppressed, usePublicSummary, type PopulationSummary, type PublicSummary, type SummarySource } from "@/lib/public";
+import { POPULATION_TITLE, SnapshotUnavailable, populationBasis, type LandBasis, formatDate, formatDateTime, isSuppressed, usePublicSummary, type PopulationSummary, type PublicSummary } from "@/lib/public";
 import { ConsentComposition } from "./ConsentComposition";
 import { ConsentHero, type RateState } from "./ConsentHero";
 import { CountValue, KpiCards } from "./KpiCards";
@@ -266,9 +266,9 @@ function Content({ data }: { data: PublicSummary }) {
   );
 }
 
-/** ``source="static"``: the GitHub Pages export reads the published snapshot file (docs/21). */
-export function PublicDashboard({ source = "api" }: { source?: SummarySource } = {}) {
-  const { data, error, isError, isPending, refetch, isFetching } = usePublicSummary(source);
+/** ``staticUrl``: the GitHub Pages export reads the published snapshot file there (docs/21). */
+export function PublicDashboard({ staticUrl }: { staticUrl?: string } = {}) {
+  const { data, error, isError, isPending, refetch, isFetching } = usePublicSummary(staticUrl);
 
   return (
     <div className="min-h-screen bg-pub-bg font-public text-pub-ink">

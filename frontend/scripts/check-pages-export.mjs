@@ -46,8 +46,8 @@ for (const f of files.filter((x) => /\.(html|js|css|txt|json)$/.test(x))) {
 const index = files.includes("index.html") ? readFileSync(join(root, "index.html"), "utf8") : "";
 if (!/http-equiv="Content-Security-Policy"/i.test(index)) problems.push("CSP meta missing in index.html");
 if (!/noindex/.test(index)) problems.push("robots noindex missing in index.html");
-const js = files.filter((f) => f.endsWith(".js")).map((f) => readFileSync(join(root, f), "utf8")).join("\n");
-if (!js.includes("/public-data/summary.json")) problems.push("the page does not read public-data/summary.json");
+// the page component receives the data URL as a prop (in index.html's RSC payload)
+if (!index.includes("/public-data/summary.json")) problems.push("the page does not read public-data/summary.json");
 
 if (problems.length) {
   console.error(`pages export check FAILED (${problems.length}):\n- ${problems.join("\n- ")}`);
