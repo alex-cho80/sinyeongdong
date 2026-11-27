@@ -121,8 +121,12 @@ def test_building_with_one_listed_parcel_is_in_scope(db_session):
     r = f.rebuild_and_recalc(db).result
     scope = in_scope_assets(db)
     assert b.id in scope.building_ids and u.id in scope.unit_ids
-    # owner 0 (listed lot) -> 토지; the unit owner -> 건물; owners 1..4 own off-list lots now
-    assert r["land_rate"]["denominator"] == 1 and r["building_rate"]["denominator"] == 1
+    # the unit owner -> 건물; owners 1..4 own off-list lots now. (0013) owner 0's listed lot carries
+    # the building, so it is no 토지 동의율 input by default -> 0 land units; with the policy switch
+    # (owners of building lots included) it is the one 토지 unit
+    assert r["land_rate"]["denominator"] == 0 and r["building_rate"]["denominator"] == 1
+    f.approve_policy_land(db, building_lots=True)
+    assert f.rebuild_and_recalc(db).result["land_rate"]["denominator"] == 1
     assert r["unverified_breakdown"]["parcels_without_ownership"] == 0
 
 

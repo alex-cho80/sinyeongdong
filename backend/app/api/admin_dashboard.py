@@ -118,7 +118,7 @@ _RATE_FIELDS = (
     "population", "denominator", "voter_units", "excluded_units", "counts_by_result",
     "intent_agree", "intent_rate_float", "official_agree", "official_rate_float",
     "agree_unverified", "provisional", "reasons", "target", "target_reached",
-    "additional_needed", "joint_units", "joint_partial",
+    "additional_needed", "joint_units", "joint_partial", "land_basis",
 )
 
 
@@ -128,6 +128,10 @@ def _rate(rate: dict | None) -> dict | None:
     out = {k: rate.get(k) for k in _RATE_FIELDS}
     out["intent_rate"] = out.pop("intent_rate_float")
     out["official_rate"] = out.pop("official_rate_float")
+    if out.get("population") == "LAND" and not out.get("land_basis"):
+        out["land_basis"] = "ALL_LOTS"  # stored before 0013: it was computed over all lots
+    if out.get("population") != "LAND":
+        out.pop("land_basis", None)
     return out
 
 

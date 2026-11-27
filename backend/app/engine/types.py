@@ -81,6 +81,12 @@ class Policy:
     # False (default, statute reading): co-owners of land are ONE 토지소유자 (대표 1인 rule).
     # True: every co-owner of land counts as a separate 토지소유자 (switch after the 구청 confirms).
     land_count_each_coowner: bool = False
+    # (0013) Which parcels make up the 토지 population. False (default, the user's rule): only
+    # in-scope parcels with NO building on them (the '토지만 있는 필지'); a LAND ownership of a lot
+    # under a building (대지권 of a 호 owner, the lot of a 단독/근생 stand-in) creates no land unit.
+    # True: owners of the lots under buildings count too (choose only after a legal reading).
+    # The selection itself is done by the service (it needs the building-parcel links).
+    land_include_building_lots: bool = False
 
 
 @dataclass(frozen=True)

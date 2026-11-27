@@ -205,6 +205,7 @@ def _calculation(db: Session) -> Report:
 def _data_gaps(db: Session) -> Report:
     """Same gaps and the same scope as the provisional rule / 데이터 검증 screen."""
     s = scope_sql(db)
+    lots = data_checks.land_counts_building_lots(db)  # (0013) same rule as the calculation
     ub = aliased(Building)
     unverified = (
         select(
@@ -215,10 +216,10 @@ def _data_gaps(db: Session) -> Report:
         .outerjoin(Building, (Ownership.asset_type == AssetType.BUILDING) & (Building.id == Ownership.asset_id))
         .outerjoin(BuildingUnit, (Ownership.asset_type == AssetType.UNIT) & (BuildingUnit.id == Ownership.asset_id))
         .outerjoin(ub, ub.id == BuildingUnit.building_id)
-        .where(Ownership.verified.is_(False), s.ownership())
+        .where(data_checks.unverified_ownerships_where(lots), s.ownership())
         .order_by(Ownership.created_at, Ownership.id)
     )
-    orphan = (select(Parcel.pnu).where(data_checks.orphan_parcels_where(), s.parcel())
+    orphan = (select(Parcel.pnu).where(data_checks.orphan_parcels_where(lots), s.parcel())
               .order_by(Parcel.pnu))
     lonely = (
         select(Building.register_id)

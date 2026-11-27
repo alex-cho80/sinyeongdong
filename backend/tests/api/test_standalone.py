@@ -98,7 +98,7 @@ def test_land_only_parcels_default_to_jimok_dae_with_a_toggle(sclient, login_as,
     assert road["jimok"] == "도로" and road["parcel_ownership_class"] == "LOCAL_GOV"
 
 
-def test_provisional_owner_from_a_building_owns_house_and_free_lot_one_consent_two_rates(sclient, login_as, world, db_session):
+def test_provisional_owner_from_a_building_owns_house_and_free_lot_lot_not_in_land_rate(sclient, login_as, world, db_session):
     csrf = login_as("DATA_ENTRY")
     before = _units(db_session)
     r = sclient.post(f"{A}/buildings/{world['house'].id}/provisional-owner", headers={H: csrf})
@@ -107,8 +107,9 @@ def test_provisional_owner_from_a_building_owns_house_and_free_lot_one_consent_t
     assert body["display_name"] == "신영동 213-3 소유자(미확인)" and body["lots_added"] == 1
     c = body["consent"]
     assert c["result"] == "UNKNOWN" and c["owner_count"] == 1 and c["population"] == "BUILDING"
-    # (0012) one 건물 unit (the house) + one 토지 unit (the lot) — the SAME person
-    assert _units(db_session) == before + 2
+    # (0013) one 건물 unit (the house); the lot is kept (unverified LAND ownership, needed if the
+    # policy switch is ever turned on) but a lot under a building forms no 토지 unit by default
+    assert _units(db_session) == before + 1
     row = db_session.scalar(select(VoterUnitRow).where(VoterUnitRow.voter_id == c["voter_id"]))
     assert [k.split(":")[0] for k in row.asset_ids] == ["BUILDING"]
     owns = db_session.scalars(select(Ownership).where(Ownership.owner_id == body["owner_id"])).all()
@@ -117,10 +118,17 @@ def test_provisional_owner_from_a_building_owns_house_and_free_lot_one_consent_t
     r = sclient.put(f"/api/admin/consents/owners/{m['owner_id']}", json={"intent": "AGREE", "version": m["version"]}, headers={H: csrf})
     assert r.status_code == 200, r.text
     s = r.json()["summary"]
-    assert s["building_rate"]["intent_agree"] == 1 and s["land_rate"]["intent_agree"] == 1  # entered once
+    assert s["building_rate"]["intent_agree"] == 1 and s["land_rate"]["intent_agree"] == 0
     item = next(i for i in _list(sclient, f"{A}/standalone-buildings")["items"] if i["id"] == str(world["house"].id))
     assert item["consent"]["result"] == "AGREE"
-    assert [u["result"] for u in item["land_consents"]] == ["AGREE"]
+    assert item["land_consents"] == []  # its lot is no 토지 unit (building lot)
+    # with the switch (owners of building lots counted) the same one consent counts in both rates
+    from app.models import ConsentPolicy
+
+    newest = db_session.scalar(select(func.max(ConsentPolicy.version))) or 0
+    f.approve_policy_land(db_session, version=newest + 1, building_lots=True)
+    s = f.rebuild_and_recalc(db_session).result
+    assert s["building_rate"]["intent_agree"] == 1 and s["land_rate"]["intent_agree"] == 1
     a = db_session.scalar(select(AuditLog).where(AuditLog.action == "owner.create_provisional"))
     assert a.detail["building_id"] == str(world["house"].id) and "213" not in str(a.detail)
 

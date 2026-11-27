@@ -365,6 +365,12 @@ def cw(db_session, district):
     _own(db, o["unit"], "UNIT", u1)
     _own(db, o["unknown"], "LAND", P["unknown"])
     _own(db, o["disagree"], "LAND", P["disagree"])
+    # (0013) "mixed" needs the land owner of a BUILDING lot to be a unit: that is the policy switch
+    # land_include_building_lots (by default a building lot's owner is no 토지 동의율 input, see
+    # tests/api/test_land_population.py). These tests are about the map's status rules.
+    from tests.factories import approve_policy_land
+
+    approve_policy_land(db, building_lots=True)
     rebuild_voter_units(db)
     vids = {
         "agree": _intent(db, o["agree"], Intent.AGREE),

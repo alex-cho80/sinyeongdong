@@ -145,7 +145,7 @@ def units_of(db, population=None):
 
 
 def approve_policy_land(db, version=1, target=(3, 4), land=(3, 10), land_op="GTE", each=False,
-                        joint=(3, 4), op="GTE"):
+                        joint=(3, 4), op="GTE", building_lots=False):
     """An approved policy WITH a land target (test values only; nothing is seeded in the app)."""
     db.add(ConsentPolicy(
         version=version, approved=True, target_op=op, target_num=target[0], target_den=target[1],
@@ -153,6 +153,7 @@ def approve_policy_land(db, version=1, target=(3, 4), land=(3, 10), land_op="GTE
         land_target_num=None if land is None else land[0],
         land_target_den=None if land is None else land[1],
         land_target_op=None if land is None else land_op, land_count_each_coowner=each,
+        land_include_building_lots=building_lots,
         law_refs=["도시정비법 시행령 제33조"],
     ))
     db.flush()

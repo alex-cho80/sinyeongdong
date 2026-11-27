@@ -38,6 +38,16 @@ def world(db_session):
     return b, u1, u2
 
 
+@pytest.fixture
+def building_lots(db_session, world):
+    """(0013) The 대지권 of a 호 owner sits on a building lot, which by default is no 토지 동의율
+    input. These tests are about the 대지권 mechanism itself, so they run with the policy switch on
+    (owners of building lots counted); the default is covered in test_land_population.py."""
+    f.approve_policy_land(db_session, building_lots=True)
+    f.rebuild_and_recalc(db_session)
+    db_session.commit()
+
+
 def _units(sclient, b):
     r = sclient.get(f"{BASE}/buildings/{b.id}/units")
     assert r.status_code == 200, r.text
@@ -53,7 +63,7 @@ def test_unowned_units_show_no_owner_and_no_consent(sclient, login_as, world, db
     assert db_session.scalar(select(func.count()).select_from(Owner)) == n0  # nothing fabricated
 
 
-def test_assigning_an_owner_enables_consent_through_the_existing_put(sclient, login_as, world):
+def test_assigning_an_owner_enables_consent_through_the_existing_put(sclient, login_as, world, building_lots):
     b, u1, _u2 = world
     csrf = login_as()
     o = sclient.post("/api/admin/people/owners",
@@ -83,7 +93,7 @@ def test_assigning_an_owner_enables_consent_through_the_existing_put(sclient, lo
 
 
 def test_several_ho_owners_are_several_building_units_and_one_land_unit(
-    sclient, login_as, world
+    sclient, login_as, world, building_lots
 ):
     """User decision (d): the 호 owners of a 다세대 are the 대지권 holders of its lot — co-owners of
     that parcel -> ONE 토지 unit (공유 대표 rule), while each 호 stays its own 건물 unit."""

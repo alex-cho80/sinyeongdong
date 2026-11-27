@@ -80,7 +80,10 @@ def test_creates_a_named_provisional_owner_and_returns_the_consent_row(sclient, 
     r = sclient.put(f"/api/admin/consents/owners/{m['owner_id']}",
                     json={"intent": "AGREE", "version": m["version"]}, headers={H: csrf})
     assert r.status_code == 200, r.text
-    assert r.json()["summary"]["land_rate"]["intent_agree"] == 1  # counted in both rates
+    s = r.json()["summary"]
+    assert s["building_rate"]["intent_agree"] == 1
+    # (0013) the 대지권 sits on a building lot: kept (unverified) but no 토지 동의율 input by default
+    assert s["land_rate"]["intent_agree"] == 0 and s["land_rate"]["denominator"] == 0
     a = db_session.scalar(select(AuditLog).where(AuditLog.action == "owner.create_provisional"))
     assert a.detail == {"unit_id": str(u1.id), "owner_id": str(o.id), "lots_added": 1,
                         "origin": "provisional (created from 세대 동의 입력)"}

@@ -229,6 +229,15 @@ def _ratio_float(frac: dict | None) -> float | None:
     return frac["num"] / frac["den"]
 
 
+def land_basis_of(population: Population, rate: dict | None) -> str | None:
+    """(0013) LAND only: "BUILDINGLESS" (parcels without a building) or "ALL_LOTS" (owners of
+    the lots under buildings counted too). A land rate stored before 0013 has no key: it WAS
+    computed over all lots, so it is described as such (never relabelled)."""
+    if population is not Population.LAND or not isinstance(rate, dict):
+        return None
+    return rate.get("land_basis") or "ALL_LOTS"
+
+
 def population_summary(db: Session, res: dict, population: Population, has_snap: bool,
                        min_cell: int) -> tuple[dict, bool]:
     """One population's public block (the same small-cell rules as before 0012, applied to this
@@ -293,6 +302,7 @@ def population_summary(db: Session, res: dict, population: Population, has_snap:
         "trend": trend,
         "provisional_reasons": reasons,
         "suppressed": bool(hidden),
+        "land_basis": land_basis_of(population, rate),
     }, bool(hidden)
 
 

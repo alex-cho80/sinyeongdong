@@ -360,7 +360,8 @@ def test_list_rows_fields_filters_and_paging(sclient, login_as, world, db_sessio
     assert rb["jibun"] == "신영동 1-1" and rb["building_name"] == "신영빌라"
     assert rb["housing_type"] == "MULTI_UNIT" and rb["dong"] == "A" and rb["ho"] == "101"
     assert rb["owner_display_name"] == "이을순"
-    assert rows[va]["jibun"] == "신영동 1-1, 신영동 2-2"
+    # (0013) p1 carries the building: A's LAND of p1 is no 토지 동의율 input, the unit is p2 only
+    assert rows[va]["jibun"] == "신영동 2-2"
     for k in ("result", "agree_count", "owner_count", "threshold", "members"):
         assert k in rb
     (m,) = rb["members"]
@@ -368,8 +369,9 @@ def test_list_rows_fields_filters_and_paging(sclient, login_as, world, db_sessio
               "confirmed_on", "method", "note", "updated_by", "updated_at", "version"):
         assert k in m
     ids = lambda **p: {i["voter_id"] for i in sclient.get(C, params=p).json()["items"]}  # noqa: E731
-    assert ids(building_id=str(world["b1"].id)) == {va, vb}  # the 호 + the building's lot
-    assert ids(parcel_id=str(world["p1"].id)) == {va, vb}
+    # (0013) the building's lot p1 forms no 토지 unit: only the 호
+    assert ids(building_id=str(world["b1"].id)) == {vb}
+    assert ids(parcel_id=str(world["p1"].id)) == {vb}
     assert ids(parcel_id=str(world["p2"].id)) == {va}
     assert ids(intent="AGREE") == {va}
     assert ids(population="BUILDING") == {vb} and ids(population="LAND") == {va}
@@ -400,15 +402,16 @@ def test_the_old_voter_unit_put_is_gone(sclient, login_as, world, db_session):
 
 def test_owner_merge_keeps_the_owner_consent(sclient, login_as, world, db_session):
     """Before 0012 a merge superseded the unit record (re-entry). Now the consent belongs to the
-    owner: B becoming A's co-owner of p1 merges the LAND units, nothing is lost or re-entered,
+    owner: B becoming A's co-owner of p2 merges the LAND units, nothing is lost or re-entered,
     and the merged unit is derived from both owners' own intents."""
     csrf = login_as()
     va = _vid(db_session, world["a"])
     assert _put(sclient, csrf, world["a"], intent="AGREE", version=1).status_code == 200
     r = sclient.post(
         "/api/admin/people/ownerships",
+        # (0013) p2 is building-less; p1 carries the building, so it forms no 토지 unit
         json={"owner_id": str(world["b"].id), "asset_type": "LAND",
-              "asset_id": str(world["p1"].id), "verified": True},
+              "asset_id": str(world["p2"].id), "verified": True},
         headers={H: csrf},
     )
     assert r.status_code == 201, r.text

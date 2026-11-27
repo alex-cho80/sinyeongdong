@@ -94,6 +94,11 @@ class ConsentPolicy(IdTimestampMixin, Base):
     land_count_each_coowner: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false", nullable=False
     )
+    # (0013) False (default) = the 토지 population is the in-scope parcels WITHOUT a building;
+    # True = owners of the lots under buildings are counted in the 토지 rate too.
+    land_include_building_lots: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
 
 
 class VoterUnitRow(IdTimestampMixin, Base):

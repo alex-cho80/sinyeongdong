@@ -102,6 +102,9 @@ class PolicyIn(Strict):
     land_target_op: Literal["GTE", "GT"] | None = None
     # (0012) False = statute (land co-owners are one 토지소유자); True = count each co-owner
     land_count_each_coowner: bool = False
+    # (0013) False (default) = 토지 동의율 over parcels WITHOUT a building only; True = also the
+    # owners of the lots under buildings (choose only after the legal reading is confirmed)
+    land_include_building_lots: bool = False
     # Plain strings are kept for older clients; the settings screen sends LawRef objects.
     law_refs: list[LawRef | Annotated[str, Field(min_length=1, max_length=500)]] = Field(
         min_length=1, max_length=50

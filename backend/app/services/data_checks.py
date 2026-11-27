@@ -33,6 +33,7 @@ from app.models import (
     AssetType,
     BatchStatus,
     Building,
+    BuildingParcel,
     BuildingUnit,
     ConsentRecord,
     District,
@@ -80,8 +81,35 @@ def unit_has_ownership():
     )
 
 
-def orphan_parcels_where():
-    return ~parcel_has_land_ownership()
+def parcel_has_building():
+    return exists().where(BuildingParcel.parcel_id == Parcel.id)
+
+
+def land_ownership_on_building_lot():
+    """This Ownership is a LAND ownership of a lot UNDER a building (대지권 of a 호 owner, the lot
+    of a 단독/근생 owner, …)."""
+    return (Ownership.asset_type == AssetType.LAND) & exists().where(
+        BuildingParcel.parcel_id == Ownership.asset_id)
+
+
+def land_counts_building_lots(db: Session) -> bool:
+    """(0013) The current policy's ``land_include_building_lots``. False (default): the lots under
+    buildings are not an input of any rate (the 토지 동의율 is over parcels WITHOUT a building and
+    the 건물 동의율 over buildings/호), so their LAND ownership facts — a missing lot owner, an
+    unverified 대지권 placeholder — neither create units nor keep a rate provisional."""
+    from app.services.consent_service import current_policy
+
+    return current_policy(db).land_include_building_lots
+
+
+def orphan_parcels_where(include_building_lots: bool = True):
+    cond = ~parcel_has_land_ownership()
+    return cond if include_building_lots else cond & ~parcel_has_building()
+
+
+def unverified_ownerships_where(include_building_lots: bool = True):
+    cond = Ownership.verified.is_(False)
+    return cond if include_building_lots else cond & ~land_ownership_on_building_lot()
 
 
 def buildings_without_ownership_where():
@@ -108,13 +136,16 @@ BLOCKER_KEYS = (
 )
 
 
-def unverified_breakdown(db: Session, s: ScopeSql | None = None) -> dict[str, int]:
-    """Counts behind the provisional rule v0 (see module docstring), in scope only."""
+def unverified_breakdown(db: Session, s: ScopeSql | None = None,
+                         include_building_lots: bool | None = None) -> dict[str, int]:
+    """Counts behind the provisional rule v0 (see module docstring), in scope only. (0013) Lots
+    under buildings count only when the policy puts them in the 토지 population."""
     s = s or scope_sql(db)
+    lots = land_counts_building_lots(db) if include_building_lots is None else include_building_lots
     return {
         "unverified_ownerships": _count(
-            db, Ownership, Ownership.verified.is_(False), s.ownership()),
-        "parcels_without_ownership": _count(db, Parcel, orphan_parcels_where(), s.parcel()),
+            db, Ownership, unverified_ownerships_where(lots), s.ownership()),
+        "parcels_without_ownership": _count(db, Parcel, orphan_parcels_where(lots), s.parcel()),
         "buildings_without_ownership": _count(
             db, Building, buildings_without_ownership_where(), s.building()),
         "units_without_ownership": _count(
@@ -362,7 +393,8 @@ def _owner_rows(_db, rows) -> list[dict]:
 
 
 def _q_unverified(db):
-    return _q_ownerships(Ownership.verified.is_(False), scope_sql(db).ownership())
+    return _q_ownerships(unverified_ownerships_where(land_counts_building_lots(db)),
+                         scope_sql(db).ownership())
 
 
 def _q_ownerships(*where):
@@ -654,7 +686,8 @@ CHECKS: dict[str, Check] = {c.key: c for c in (
           _q_unverified, _r_unverified),
     Check("parcels_without_ownership", "소유자 없는 토지", "blocker",
           "토지 소유 정보가 하나도 없는 필지입니다.",
-          lambda db: _parcels(orphan_parcels_where(), scope_sql(db).parcel()), _parcel_rows),
+          lambda db: _parcels(orphan_parcels_where(land_counts_building_lots(db)),
+                              scope_sql(db).parcel()), _parcel_rows),
     Check("buildings_without_ownership", "소유자 없는 건축물(전유부 없음)", "blocker",
           "전유부가 없는 건축물인데 건물 소유 정보가 없습니다. 전유부가 있는 건축물은 전유부 기준으로 봅니다.",
           lambda db: _buildings(buildings_without_ownership_where(), scope_sql(db).building()),

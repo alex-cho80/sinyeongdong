@@ -144,6 +144,20 @@ WHERE b.id = r.id;
 - 이전 방식 동의 가져오기 배치(`voter_id` 기준)는 0012 이후 **되돌릴 수 없다**(409, 그 기록은 더 이상 동의율을 움직이지 않음). 새 동의 가져오기는 `owner_key`(가져온 소유자의 외부 키) 또는 `owner_id` 열을 쓴다.
 - 되돌리기: `alembic downgrade 0011` — `owner_consents`와 소유자별 이력(이전 복사본 포함)을 **지운다**(0012 이후 입력한 동의 손실, 백업 필수), `B-`/`L-` 단위 행을 지우고 열을 되돌린다. 레거시 기록·이력은 업그레이드 전과 같다. 그 뒤 이전 버전에서 `recalc`. 검증 `tests/integration/test_migration_0012.py`(실제 모양의 0011 행, 건수 전·후·다운그레이드 비교, 재업그레이드).
 
+### 3.6f 0013 (토지 동의율 = 건물이 없는 토지의 소유자) — 백업 후 적용
+
+`docs/09` §0.1. 스키마만 바뀐다(데이터 행 변화 없음). 스크래치 DB에서만 시험했다(`tests/integration/test_migration_0013.py`: 0012→0013→0012→0013, 모든 표의 행 수 동일, 기존 정책 버전 모두 `false`).
+
+1. 백업: `scripts/backup.sh`.
+2. 적용 전 기록: `SELECT count(*) FROM voter_unit_rows WHERE active AND population = 'LAND';` 그리고 최신 스냅샷의 토지 분모 `SELECT result->'land_rate'->>'denominator' FROM calculation_snapshots ORDER BY created_at DESC LIMIT 1;`
+   건물이 없는 필지의 토지 소유 수(새 분모의 상한): `SELECT count(DISTINCT o.owner_id) FROM ownerships o WHERE o.asset_type = 'LAND' AND NOT EXISTS (SELECT 1 FROM building_parcels bp WHERE bp.parcel_id = o.asset_id);`
+3. `alembic upgrade head` (0013): `consent_policies.land_include_building_lots` 추가(기존 버전 모두 `false`, NOT NULL, 기본값 false).
+4. **`python -m app.cli recalc`** (`make recalc`): 건물 필지만 가진 토지 단위를 비활성으로 하고(지우지 않음, 소유자별 동의는 그대로) `land_basis = "BUILDINGLESS"` 스냅샷을 쓴다. 그 전까지 화면은 이전 스냅샷을 '건물이 서 있는 필지의 토지 소유자 포함'으로 표시한다(실제로 그렇게 계산된 결과).
+5. 확인: 토지 분모 = '토지만 있는 필지' 탭(전체 지목 보기)에서 소유자가 있는 필지들의 토지 단위 수. 소유자가 하나도 없으면 토지 동의율은 '산정 불가'.
+6. 이전 동작이 필요하면 슈퍼관리자가 목표 동의율 대화상자에서 '건물이 서 있는 필지의 토지 소유자도 토지 동의율에 포함 (법적 해석 확인 후 선택)'을 체크해 새 정책 버전을 승인한다(승인 = 재구성·재계산).
+
+- 되돌리기: `alembic downgrade 0012` — 열을 지운다(엔진은 다시 모든 필지를 센다), 그 뒤 이전 버전에서 `recalc`.
+
 ### 3.6d 동/호 표기 '호호'·'동동' 수정 (데이터 복구 CLI)
 
 - 건축HUB 전유부 값에는 이미 접미사가 붙어 있다(`다동`, `2층302호`). 예전 코드가 '동'/'호'를 한 번 더 붙여 임시 소유자 이름이 `… 다동동 2층302호호 소유자(미확인)`처럼 저장될 수 있었다. 이제 백엔드 `app/services/unit_labels.py`, 프런트 `lib/units.ts` 한 곳에서만 붙이며 이미 끝나면 붙이지 않는다.

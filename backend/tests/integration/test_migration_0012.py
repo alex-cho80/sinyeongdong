@@ -178,8 +178,21 @@ def test_0012_then_rebuild_builds_two_populations_and_supersedes_legacy(mig_db):
         command.upgrade(cfg, "head")
         with Session(eng) as s:
             rebuild_voter_units(s)
+            default = recalculate(s).result
+            s.commit()
+        # (0013) by default the 토지 population is the parcels WITHOUT a building: p1 and p2 both
+        # carry a building, so no land unit exists and the land rate has no denominator
+        assert default["land_rate"]["denominator"] == 0
+        assert default["land_rate"]["land_basis"] == "BUILDINGLESS"
+        assert default["building_rate"]["denominator"] == 2
+        # the pre-0013 reading (owners of the lots under buildings counted) via the policy flag
+        with eng.begin() as c:
+            c.execute(text("UPDATE consent_policies SET land_include_building_lots = true"))
+        with Session(eng) as s:
+            rebuild_voter_units(s)
             res = recalculate(s).result
             s.commit()
+        assert res["land_rate"]["land_basis"] == "ALL_LOTS"
         with eng.connect() as c:
             legacy_active = c.execute(text(
                 "SELECT count(*) FROM voter_unit_rows WHERE population IS NULL AND active")).scalar()

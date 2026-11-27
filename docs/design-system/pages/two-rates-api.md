@@ -216,3 +216,15 @@ Input (`PolicyIn`): `land_target_ratio` (exact string `"3/10"` or decimal string
 (422 otherwise); `land_count_each_coowner` bool. The land target is **never seeded or suggested**; an approved
 policy without it leaves the 토지 rate 잠정 (`LAND_TARGET_NOT_SET`). The settings dialog section 5 already
 implements this (`frontend/components/admin/TargetRateDialog.tsx`).
+
+## 7. (0013) Which parcels the 토지 동의율 covers
+
+- Policy field `land_include_building_lots` (bool; PolicyIn/Out, default **false**). false = the 토지 population is
+  the in-scope parcels **without a building** (the '토지만 있는 필지' list, any 지목, owner assigned); true = owners of the
+  lots under buildings are counted too.
+- Snapshot `land_rate.land_basis`: `"BUILDINGLESS"` | `"ALL_LOTS"` (dashboard `latest_snapshot.land_rate.land_basis`;
+  a land rate stored before 0013 is reported as `"ALL_LOTS"`). Not present on `building_rate`.
+- Public `land.land_basis`: same values (`building.land_basis` is null). UI copy: BUILDINGLESS → "건물이 없는 토지의
+  소유자 동의율", ALL_LOTS → "건물이 서 있는 필지의 토지 소유자 포함".
+- `policy.land_include_building_lots` is also in the snapshot's `policy` block.
+- Zero land units → `land_rate.denominator` 0, reason `ZERO_DENOMINATOR`, public `status: "UNAVAILABLE"`: show 산정 불가.

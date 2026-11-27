@@ -68,6 +68,9 @@ class PopulationSummary(BaseModel):
     provisional_reasons: list[str] = []
     # True when a small cell hid something in this block
     suppressed: bool = False
+    # (0013) LAND only: "BUILDINGLESS" = owners of parcels WITHOUT a building (default policy);
+    # "ALL_LOTS" = the owners of the lots under buildings are counted too. None for BUILDING.
+    land_basis: Literal["BUILDINGLESS", "ALL_LOTS"] | None = None
 
 
 class PublicSummary(BaseModel):

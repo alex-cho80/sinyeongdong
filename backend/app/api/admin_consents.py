@@ -414,6 +414,8 @@ def _policy_out(
         "land_target_den": p.land_target_den,
         "land_target_op": p.land_target_op,
         "land_count_each_coowner": p.land_count_each_coowner,
+        # (0013) False = 토지 동의율 counts only parcels without a building (default)
+        "land_include_building_lots": p.land_include_building_lots,
         "law_refs": p.law_refs,
         "created_at": p.created_at,
         # from the policy.create audit row (no extra column): who made the version and why
@@ -470,6 +472,7 @@ def _land(body: PolicyIn) -> dict:
         "land_target_den": None if f is None else f.denominator,
         "land_target_op": None if f is None else body.land_target_op,
         "land_count_each_coowner": body.land_count_each_coowner,
+        "land_include_building_lots": body.land_include_building_lots,
     }
 
 

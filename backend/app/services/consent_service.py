@@ -19,7 +19,7 @@ import uuid
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from fractions import Fraction
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, true
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -64,6 +64,7 @@ PROVISIONAL_POLICY = Policy(
     land_target_ratio=None,
     land_target_op="GTE",
     land_count_each_coowner=False,
+    land_include_building_lots=False,
 )
 
 _LOCK_KEY = 2026_1126_07
@@ -136,6 +137,7 @@ def current_policy(db: Session) -> Policy:
         land_target_ratio=row.land_target_fraction,
         land_target_op=(row.land_target_op or "GTE"),  # type: ignore[arg-type]
         land_count_each_coowner=row.land_count_each_coowner,
+        land_include_building_lots=row.land_include_building_lots,
     )
 
 
@@ -160,6 +162,7 @@ def policy_json(p: Policy) -> dict:
         "land_target_ratio": frac_json(p.land_target_ratio),
         "land_target_op": p.land_target_op if p.land_target_ratio is not None else None,
         "land_count_each_coowner": p.land_count_each_coowner,
+        "land_include_building_lots": p.land_include_building_lots,
     }
 
 
@@ -210,6 +213,22 @@ def owner_history(db: Session, owner_id: uuid.UUID, before, after, actor_id) -> 
 
 
 # ---- voter units ------------------------------------------------------------
+def on_building_lot():
+    """SQL: this LAND ownership's parcel has a building on it (a building-parcel link)."""
+    return data_checks.land_ownership_on_building_lot()
+
+
+def land_population_filter(policy: Policy):
+    """(0013) Which ownerships may form units. By default (``land_include_building_lots`` False)
+    a LAND ownership of a lot UNDER a building never creates a 토지 unit: the 토지 population is the
+    in-scope parcels without a building (the '토지만 있는 필지' list, any 지목). The ownership rows
+    stay (unverified 대지권 / stand-in lots are kept for the policy switch); they just do not
+    count. BUILDING/UNIT ownerships are never affected."""
+    if policy.land_include_building_lots:
+        return true()
+    return ~on_building_lot()
+
+
 def rebuild_voter_units(db: Session) -> list[VoterUnitRow]:
     """Recompute BOTH populations from owners/ownerships and UPSERT the units by voter_id.
 
@@ -223,7 +242,9 @@ def rebuild_voter_units(db: Session) -> list[VoterUnitRow]:
     owners = db.scalars(select(Owner)).all()
     # Only ownerships of IN-SCOPE assets (official 편입 필지 list) create voter
     # units; an owner whose only ownerships are outside gets none (OUTSIDE_DISTRICT).
-    ownerships = db.scalars(select(Ownership).where(scope_sql(db).ownership())).all()
+    ownerships = db.scalars(
+        select(Ownership).where(scope_sql(db).ownership(), land_population_filter(policy))
+    ).all()
     pops = build_population_units(
         [EOwner(str(o.id), OwnerKind(o.kind), o.agency_id, o.whereabouts_unknown)
          for o in owners],
@@ -378,6 +399,12 @@ def rate_json(r: RateResult) -> dict:
     }
 
 
+def land_basis(policy: Policy) -> str:
+    """(0013) What the 토지 population is, stored with the land rate so every reader (dashboard,
+    public page, exports) describes the snapshot it shows, not today's policy."""
+    return "ALL_LOTS" if policy.land_include_building_lots else "BUILDINGLESS"
+
+
 def _store_unit_results(rows: dict[str, VoterUnitRow], results: list[UnitResult]) -> None:
     for ur in results:
         row = rows.get(ur.voter_id)
@@ -447,7 +474,7 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
         # data-level reasons forcing 잠정 (OFFICIAL_LIST_MISSING, ...) — apply to BOTH rates
         "blockers": list(blockers),
         "building_rate": rate_json(rates[Population.BUILDING]),
-        "land_rate": rate_json(rates[Population.LAND]),
+        "land_rate": {**rate_json(rates[Population.LAND]), "land_basis": land_basis(policy)},
         # what keeps the rates 잠정 (provisional rule v0): counts per gap kind
         "unverified_breakdown": breakdown,
         "data_source": {
