@@ -153,7 +153,7 @@ describe("ValidationView", () => {
     const table = await screen.findByRole("table", { name: "소유자 없는 전유부 목록" });
     expect(within(table).getByText("유닛빌라 (R-1)")).toBeInTheDocument();
     expect(within(table).getByText("102")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /세대 및 전유부 관리/ })).toHaveAttribute("href", "/admin/units");
+    expect(screen.getByRole("link", { name: /세대·건물 소유자\/동의/ })).toHaveAttribute("href", "/admin/units");
     expect(api.calls.every((c) => c.method === "GET")).toBe(true);
     expect(screen.queryByRole("button", { name: /저장|삭제|수정|승인/ })).toBeNull();
   });

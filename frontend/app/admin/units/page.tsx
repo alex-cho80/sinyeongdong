@@ -1,7 +1,12 @@
-import { UnitsView } from "@/components/admin/UnitsView";
+import { Suspense } from "react";
+import { OwnersConsentView } from "@/components/admin/OwnersConsentView";
 
-export const metadata = { title: "세대 및 전유부 관리" };
+export const metadata = { title: "세대·건물 소유자/동의" };
 
 export default function Page() {
-  return <UnitsView />;
+  return (
+    <Suspense>
+      <OwnersConsentView />
+    </Suspense>
+  );
 }

@@ -43,7 +43,7 @@ import {
   type StandaloneBuilding,
 } from "@/lib/standalone";
 
-type Kind = "buildings" | "parcels";
+export type Kind = "buildings" | "parcels";
 
 interface Row {
   id: string;
@@ -106,7 +106,7 @@ const INTENT_OPTIONS: [IntentFilter, string][] = [
   ["NONE", "입력 불가(소유자 없음)"],
 ];
 
-function AssetConsentTable({ kind }: { kind: Kind }) {
+export function AssetConsentTable({ kind }: { kind: Kind }) {
   const qc = useQueryClient();
   const { user } = useSession();
   const canWrite = canWriteAssets(user);
@@ -484,46 +484,6 @@ function AssetConsentTable({ kind }: { kind: Kind }) {
           }}
         />
       )}
-    </div>
-  );
-}
-
-/**
- * (L) 단독·건물 소유자/동의 — buildings WITHOUT a 호 list (단독주택·다가구·근린생활시설 …) and parcels
- * with no building. Same owner + consent flow as the 세대 list; an explicit user action creates a
- * provisional owner (never automatic).
- */
-export function StandaloneView() {
-  const [tab, setTab] = useState<Kind>("buildings");
-  return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">단독·건물 소유자/동의</h1>
-      <p className="max-w-prose text-sm text-muted-foreground">
-        호 목록이 없는 건축물(단독주택·다가구·근린생활시설 등)과 건축물이 없는 토지의 소유자와 동의를 입력합니다. 건물에 임시 소유자를 만들면, 아직 소유자가 없는 그
-        건물의 필지도 같은 임시 소유자가 가지며, 그 사람의 동의 한 번이 건물·토지 동의율에 함께 반영됩니다. 건물과 토지의 소유자가 다르면 &lsquo;소유자 지정&rsquo;으로 각각 실제 소유자를 지정하세요.
-      </p>
-      <div role="tablist" aria-label="대상 종류" className="flex gap-2 border-b border-border">
-        {(
-          [
-            ["buildings", "건물 (호 목록 없음)"],
-            ["parcels", "토지만 있는 필지"],
-          ] as const
-        ).map(([k, l]) => (
-          <button
-            key={k}
-            type="button"
-            role="tab"
-            aria-selected={tab === k}
-            onClick={() => setTab(k)}
-            className={`-mb-px min-h-11 border-b-2 px-3 text-sm font-semibold ${tab === k ? "border-primary text-primary" : "border-transparent text-muted-foreground"}`}
-          >
-            {l}
-          </button>
-        ))}
-      </div>
-      <div role="tabpanel">
-        <AssetConsentTable key={tab} kind={tab} />
-      </div>
     </div>
   );
 }

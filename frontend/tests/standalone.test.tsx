@@ -2,7 +2,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { StandaloneView } from "@/components/admin/StandaloneView";
+import { AssetConsentTable } from "@/components/admin/StandaloneView";
 import { workItems } from "@/components/admin/DashboardView";
 import { setCsrfToken } from "@/lib/api";
 import { setProvisionalConfirmSkipped } from "@/lib/assets";
@@ -50,7 +50,7 @@ function setup(role = "DATA_ENTRY", handler: (c: Call) => Response | undefined =
 describe("(L) buildings without a 호 list", () => {
   it("lists them with 주용도, register figures, counts; ownerless rows offer the provisional path", async () => {
     setup();
-    renderWithClient(<StandaloneView />);
+    renderWithClient(<AssetConsentTable kind="buildings" />);
     expect(await screen.findByTestId("standalone-summary")).toHaveTextContent("건물 87 · 소유자 미지정 87 · 동의 0");
     const row = screen.getByRole("row", { name: /이름 없음 · 신영동 213-3/ });
     expect(row).toHaveTextContent("단독주택");
@@ -68,7 +68,7 @@ describe("(L) buildings without a 호 list", () => {
           ? json(putOk(consent({ intent: "AGREE", version: 2 })))
           : undefined,
     );
-    renderWithClient(<StandaloneView />);
+    renderWithClient(<AssetConsentTable kind="buildings" />);
     const row = await screen.findByRole("row", { name: /이름 없음 · 신영동 213-3/ });
     await user.click(within(row).getByRole("combobox", { name: /동의 상태/ }));
     await user.click(await screen.findByRole("option", { name: "동의" }));
@@ -83,7 +83,7 @@ describe("(L) buildings without a 호 list", () => {
   it("소유자 지정 offers the lot's owner (same owner as the lot) and posts a BUILDING ownership", async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     const api = setup("ADMIN", (c) => (c.method === "POST" && c.path === "/api/admin/people/ownerships" ? json({ id: "w1" }, 201) : undefined));
-    renderWithClient(<StandaloneView />);
+    renderWithClient(<AssetConsentTable kind="buildings" />);
     await user.click(await screen.findByRole("button", { name: "가상상회 소유자 지정" }));
     const dlg = await screen.findByRole("dialog");
     const group = within(dlg).getByRole("radiogroup", { name: "필지 소유자와 같은 소유자" });
@@ -96,7 +96,7 @@ describe("(L) buildings without a 호 list", () => {
 
   it("bulk is ADMIN only", async () => {
     setup("ADMIN");
-    renderWithClient(<StandaloneView />);
+    renderWithClient(<AssetConsentTable kind="buildings" />);
     expect(await screen.findByRole("button", { name: /선택한 건물에 임시 소유자 만들기/ })).toBeInTheDocument();
   });
 });
@@ -105,8 +105,7 @@ describe("(L) land-only parcels", () => {
   it("roads hidden by default (toggle sends all_land); a road / 국공유 parcel hints PUBLIC in the dialog", async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     const api = setup("ADMIN");
-    renderWithClient(<StandaloneView />);
-    await user.click(await screen.findByRole("tab", { name: "토지만 있는 필지" }));
+    renderWithClient(<AssetConsentTable kind="parcels" />);
     const row = await screen.findByRole("row", { name: /신영동 900/ });
     expect(row).toHaveTextContent("소유구분(참고) 공유지(시·도·군유지)");
     await user.click(screen.getByRole("checkbox", { name: "도로·공공 필지도 보기" }));
@@ -125,7 +124,7 @@ describe("(L) dashboard work queue", () => {
     } as never;
     const items = workItems(d);
     const b = items.find((i) => i.key === "standalone")!;
-    expect([b.done, b.detail, b.href]).toEqual([false, "87건", "/admin/standalone"]);
+    expect([b.done, b.detail, b.href]).toEqual([false, "87건", "/admin/units?tab=buildings"]);
     expect(items.find((i) => i.key === "land")!.detail).toBe("3필지");
   });
 });

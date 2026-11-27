@@ -120,7 +120,7 @@ const INTENT_OPTIONS: [IntentFilter, string][] = [
  * 세대 및 전유부 관리. By default every 호 across buildings (owner state, consent, filters, counts);
  * picking a building narrows to that building's units with 대장 세대·가구 수 shown apart.
  */
-export function UnitsView() {
+export function UnitsView({ embedded = false }: { embedded?: boolean } = {}) {
   const { user } = useSession();
   const canWrite = canWriteAssets(user);
   const [building, setBuilding] = useState<AssetOption | null>(null);
@@ -134,7 +134,7 @@ export function UnitsView() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">세대 및 전유부 관리</h1>
+      {!embedded && <h1 className="text-2xl font-semibold">세대 및 전유부 관리</h1>}
       <p className="text-sm text-muted-foreground">
         호마다 소유자를 지정하면 그 자리에서 동의 상태를 입력할 수 있습니다. 소유자는 직접 지정해야 하며 자동으로 만들지 않습니다. 미회신은 비동의가 아닙니다.
       </p>

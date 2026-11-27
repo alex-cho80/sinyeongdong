@@ -197,6 +197,8 @@ def _work(db: Session) -> dict:
         land_only_where(s), ~exists().where(Ownership.asset_type == AssetType.LAND, Ownership.asset_id == Parcel.id))) or 0
     return {"parcel_list_status": status, "units_without_owner": int(no_owner),
             "buildings_without_owner": int(no_bld_owner), "land_only_without_owner": int(no_land_owner),
+            # (P) groups of owners whose normalised names are equal (a person must be ONE owner)
+            "duplicate_owner_names": data_checks._total(db, data_checks._q_duplicate_names(db)),
             "validation_warnings": total("warning"), "validation_blockers": total("blocker")}
 
 

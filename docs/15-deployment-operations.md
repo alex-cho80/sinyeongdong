@@ -274,3 +274,8 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend pyt
 5. 백엔드 접근 로그에서 서로 다른 클라이언트 IP가 찍히는지 확인(한 IP만 보이면 §4 설정 오류).
 6. `scripts/security-checks.sh all` 통과(`docs/17`).
 7. 백업 일정 + 스크래치 복구 시험 + 키 별도 보관.
+
+## 13. 메뉴 통합 ((P)) 운영 메모
+
+- '세대 및 전유부 관리'와 '단독·건물 소유자/동의'는 한 메뉴 **'세대·건물 소유자/동의'**(`/admin/units`, 탭 `?tab=units|buildings|land`)가 되었다. 예전 주소 `/admin/standalone`(및 `?tab=land`)은 해당 탭으로 이동하므로 북마크를 바꿀 필요가 없다. 마이그레이션 없음.
+- 데이터 검증에 경고 `duplicate_owner_names`가 추가되었다(잠정 사유 아님). 건수가 있으면 같은 사람인지 확인하고, 같은 사람이면 소유 정보를 한쪽 소유자로 옮긴다. 소유자 합치기 기능은 item Q 이후 제공.

@@ -1,5 +1,5 @@
 /**
- * (L) 단독·건물 소유자/동의 on the real stack: a 단독주택 without a 호 list -> choose 동의 -> confirm ->
+ * (L) 단독·건물 tab of 세대·건물 소유자/동의 (P) on the real stack: a 단독주택 without a 호 list -> choose 동의 -> confirm ->
  * a provisional owner (building + its free lot) -> 동의 saved; the number of voter units grows by
  * exactly one. With SCREENSHOTS=1 it also saves empty / working shots at 375 and 1280.
  * Synthetic data only (e2e seeder + admin API).
@@ -28,12 +28,21 @@ test("empty database: designed empty states on both tabs", async ({ browser }) =
   await seeder("clear"); // removes the role users too: the e2e super admin logs in
   const ctx = await contextFor(browser, SUPER);
   const page = await ctx.newPage();
+  // (P) the old route still works: it redirects to the 단독·건물 tab of the merged menu
   await page.goto("/admin/standalone");
-  await expect(page.getByRole("heading", { name: "단독·건물 소유자/동의", level: 1 })).toBeVisible();
+  await expect(page).toHaveURL(/\/admin\/units\?tab=buildings$/);
+  await expect(page.getByRole("heading", { name: "세대·건물 소유자/동의", level: 1 })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "단독·건물" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByText("호 목록이 없는 건축물(단독주택·근린생활시설 등)이 없습니다.")).toBeVisible();
   await shoot(page, "empty");
-  await page.getByRole("tab", { name: "토지만 있는 필지" }).click();
+  await page.getByRole("tab", { name: "토지만" }).click();
+  await expect(page).toHaveURL(/\?tab=land$/);
   await expect(page.getByText(/건축물이 없는 대지\(지목 '대'\)가 없습니다/)).toBeVisible();
+  await page.goto("/admin/standalone?tab=land");
+  await expect(page).toHaveURL(/\/admin\/units\?tab=land$/);
+  await page.getByRole("tab", { name: "공동주택 호" }).click();
+  await expect(page).toHaveURL(/\/admin\/units$/);
+  await expect(page.getByTestId("owners-summary")).toContainText("호 0 · 소유자 미지정 0");
   await ctx.close();
 });
 
@@ -54,7 +63,7 @@ test("a 단독주택: choose 동의 -> confirm -> saved; voter units +1 exactly"
   const before = await units();
 
   const page = await ctx.newPage();
-  await page.goto("/admin/standalone");
+  await page.goto("/admin/units?tab=buildings");
   await page.getByLabel("건물 검색").fill("213-3");
   await page.getByRole("button", { name: "검색" }).click();
   const row = page.getByRole("row", { name: /신영동 213-3/ });

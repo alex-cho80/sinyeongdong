@@ -108,7 +108,8 @@ EXPECTED_ALWAYS = {
     "joint_partial": 0,  # (0012) covered in test_joint_counts.py
     "legacy_joint_consents": 0,  # (0012) covered in test_legacy_snapshot.py
     "co_owner_count_mismatch": 0,
-    "provisional_owners": 0,  # (G) covered in test_provisional_owner.py  # (D') no 공유지연명 reference fetched (test_co_owner_checks.py)
+    "provisional_owners": 0,  # (G) covered in test_provisional_owner.py
+    "duplicate_owner_names": 1,  # (P) the seeded 동명이인 pair (covered in test_owner_dedup.py)  # (D') no 공유지연명 reference fetched (test_co_owner_checks.py)
     "public_land_private_owner": 0,
 }
 CONDITIONAL = ("parcels_without_geometry", "parcels_outside_official_list",

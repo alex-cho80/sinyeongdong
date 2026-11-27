@@ -611,6 +611,31 @@ def _r_public_private(db, rows) -> list[dict]:
             for r, cls in zip(_parcel_rows(db, [x[:4] for x in rows]), [x[4] for x in rows])]
 
 
+# ---- (P) duplicate owner names (normalised: spaces removed, case folded) -------------------------
+def _norm_name():
+    return func.lower(func.regexp_replace(Owner.display_name, r"\s+", "", "g"))
+
+
+def _q_duplicate_names(_db):
+    n = _norm_name()
+    return (select(n.label("k"), func.min(Owner.display_name), func.count(Owner.id), func.array_agg(cast(Owner.id, String)))
+            .group_by(n).having(func.count(Owner.id) > 1).order_by(n))
+
+
+def _mask(name: str) -> str:
+    c = list("".join(name.split()))
+    if len(c) <= 1:
+        return "".join(c)
+    if len(c) == 2:
+        return c[0] + "*"
+    return c[0] + "*" * (len(c) - 2) + c[-1]
+
+
+def _r_duplicate_names(_db, rows) -> list[dict]:
+    return [{"display_name": _mask(name), "owner_count": int(cnt), "owner_ids": sorted(ids)}
+            for _k, name, cnt, ids in rows]
+
+
 CHECKS: dict[str, Check] = {c.key: c for c in (
     Check("official_list_missing", "편입 필지 목록 없음", "blocker",
           "정비구역 편입 필지 목록(공식 목록)이 없습니다. 목록이 없으면 저장된 모든 자료로 "
@@ -678,6 +703,10 @@ CHECKS: dict[str, Check] = {c.key: c for c in (
           "세대 동의 입력에서 만든 임시 소유자('… 소유자(미확인)')입니다. 소유 정보가 검증되지 않아 동의율은 "
           "잠정입니다. 소유자 명부를 확보하면 이름을 확정하거나 실제 소유자로 바꾸세요.",
           lambda db: _owners(Owner.is_provisional.is_(True)), _owner_rows),
+    Check("duplicate_owner_names", "이름이 같은 소유자(중복 의심)", "warning",
+          "공백·대소문자를 무시하면 이름이 같은 소유자들입니다. 한 사람이 여러 자산을 가지면 소유자는 한 명이어야 "
+          "합니다(다물권자 1인). 같은 사람이면 한 소유자로 정리하세요(소유 정보를 한쪽으로 옮김). 자동으로 합치지 않습니다.",
+          _q_duplicate_names, _r_duplicate_names),
     Check("owners_without_ownerships", "소유 정보 없는 소유자", "info",
           "소유 정보가 없어 동의 대상에 포함되지 않는 소유자입니다.",
           lambda _db: _owners(~_owner_has_ownership), _owner_rows),

@@ -75,6 +75,7 @@ const SHAPE: Record<string, Shape> = {
   owners_whereabouts_unknown: "owner",
   owners_without_ownerships: "owner",
   same_name_owners: "same_name",
+  duplicate_owner_names: "same_name", // (P) normalised names, masked by the backend
   parcels_without_geometry: "parcel",
   parcels_outside_official_list: "parcel",
   official_parcels_not_fetched: "parcel",
@@ -172,7 +173,7 @@ export function linkFor(check: string): { href: string; label: string } {
     case "building":
       return { href: "/admin/buildings", label: "건축물 관리" };
     case "unit":
-      return { href: "/admin/units", label: "세대 및 전유부 관리" };
+      return { href: "/admin/units", label: "세대·건물 소유자/동의" };
     case "owner":
     case "ownership":
     case "same_name":

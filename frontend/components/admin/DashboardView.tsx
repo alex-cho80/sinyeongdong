@@ -222,15 +222,17 @@ export function workItems(d: Dashboard): WorkItem[] {
     items.push({ key: "owners", label: "소유자 미지정 호", done: w.units_without_owner === 0, detail: `${formatNumber(w.units_without_owner)}호`, href: "/admin/units" });
     // (L) 단독 등 호 목록 없는 건물과 토지만 있는 필지
     if (w.buildings_without_owner !== undefined)
-      items.push({ key: "standalone", label: "소유자 미지정 건물(단독 등)", done: w.buildings_without_owner === 0, detail: `${formatNumber(w.buildings_without_owner)}건`, href: "/admin/standalone" });
+      items.push({ key: "standalone", label: "소유자 미지정 건물(단독 등)", done: w.buildings_without_owner === 0, detail: `${formatNumber(w.buildings_without_owner)}건`, href: "/admin/units?tab=buildings" });
     if (w.land_only_without_owner !== undefined)
-      items.push({ key: "land", label: "소유자 미지정 토지(대지)", done: w.land_only_without_owner === 0, detail: `${formatNumber(w.land_only_without_owner)}필지`, href: "/admin/standalone" });
+      items.push({ key: "land", label: "소유자 미지정 토지(대지)", done: w.land_only_without_owner === 0, detail: `${formatNumber(w.land_only_without_owner)}필지`, href: "/admin/units?tab=land" });
   }
   items.push({ key: "housing", label: "건물 유형 미분류", done: d.unclassified_buildings === 0, detail: `${formatNumber(d.unclassified_buildings)}건`, href: "/admin/buildings/housing" });
   if (w) {
     const n = w.validation_warnings + w.validation_blockers;
     items.push({ key: "validation", label: "데이터 검증 경고", done: n === 0, detail: `${formatNumber(n)}건`, href: "/admin/validation" });
   }
+  if (w?.duplicate_owner_names !== undefined)
+    items.push({ key: "duplicates", label: "중복 의심 소유자(이름 같음) 확인", done: w.duplicate_owner_names === 0, detail: `${formatNumber(w.duplicate_owner_names)}건`, href: "/admin/owners" });
   if ((d.provisional_owners ?? 0) > 0)
     items.push({ key: "provisional", label: "임시 소유자 확정", done: false, detail: `${formatNumber(d.provisional_owners!)}명`, href: "/admin/owners" });
   return [...items.filter((i) => !i.done), ...items.filter((i) => i.done)];

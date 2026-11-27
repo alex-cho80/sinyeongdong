@@ -149,6 +149,7 @@ def _require_contact_role(actor: User) -> None:
 def list_owners(
     q: str | None = Query(default=None, max_length=200),
     provisional: bool | None = None,
+    same_name: str | None = Query(default=None, max_length=200),
     sort: str | None = Query(default=None, max_length=40),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
@@ -161,6 +162,11 @@ def list_owners(
     cond = search_clause(q, [Owner.display_name, Owner.agency_id])
     if cond is not None:
         stmt = stmt.where(cond)
+    key = "".join((same_name or "").split()).lower()
+    if key:  # (P) '같은 사람인가요?': normalised exact name match (spaces removed, case-folded)
+        from app.services.data_checks import _norm_name
+
+        stmt = stmt.where(_norm_name() == key)
     rows, total = paginate(
         db, stmt, id_col=Owner.id, sortable=OWNER_SORT, sort=sort,
         default_sort=Owner.created_at.desc(), page=page, page_size=page_size,

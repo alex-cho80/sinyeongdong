@@ -352,7 +352,7 @@ export function ConsentTable({ caps, editor, population = "BUILDING" }: { caps: 
                       </span>
                       <a href="/admin/units" data-testid="consents-empty-cta"
                         className="inline-flex h-11 items-center rounded-md bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                        세대 및 전유부 관리로 가기 →
+                        세대·건물 소유자/동의로 가기 →
                       </a>
                       <span>호마다 소유자를 지정하면 여기와 세대 목록에서 동의를 입력할 수 있습니다.</span>
                     </span>
