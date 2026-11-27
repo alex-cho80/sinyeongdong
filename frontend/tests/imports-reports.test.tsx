@@ -19,9 +19,11 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+// (0012) the same rate figures on both populations' rows; `over` changes the building rate
+const RATE = (over: Record<string, unknown> = {}) => ({ denominator: 3, intent_rate: 0.3333, official_rate: 0.1, provisional: true, ...over });
 const SNAP = (over: Record<string, unknown> = {}) => ({
-  as_of: "2026-11-26", created_at: "x", policy_version: 0, provisional: true, denominator: 3, intent_rate: 0.3333, official_rate: 0.1,
-  target_reached: null, counts_by_intent: null, unverified_asset_count: 0, ...over,
+  as_of: "2026-11-26", created_at: "x", policy_version: 0, provisional: true, building_rate: RATE(over), land_rate: RATE(over),
+  unverified_asset_count: 0,
 });
 const dashboard = (snap: unknown) => ({ connections: [], counts_by_source: {}, counts_by_source_detail: {}, unclassified_buildings: 0, unmatched_parcels: 0, boundary: "UNAVAILABLE", latest_snapshot: snap });
 
@@ -185,16 +187,16 @@ describe("reports", () => {
   it("calculation null rate → 산정 불가", async () => {
     stubFetch("ADMIN", dash(SNAP({ intent_rate: null, official_rate: null, denominator: null })));
     renderWithClient(<ReportsView />);
-    expect(await screen.findByTestId("snap-intent")).toHaveTextContent("산정 불가");
-    expect(screen.getByTestId("snap-official")).toHaveTextContent("산정 불가");
-    expect(screen.getByTestId("snap-denominator")).toHaveTextContent("산정 불가");
+    expect(await screen.findByTestId("snap-intent-BUILDING")).toHaveTextContent("산정 불가");
+    expect(screen.getByTestId("snap-official-LAND")).toHaveTextContent("산정 불가");
+    expect(screen.getByTestId("snap-denominator-BUILDING")).toHaveTextContent("산정 불가");
     expect(screen.getByTestId("snapshot")).not.toHaveTextContent("0.0%");
   });
 
   it("a real rate renders as a percentage", async () => {
     stubFetch("ADMIN", dash(SNAP()));
     renderWithClient(<ReportsView />);
-    expect(await screen.findByTestId("snap-intent")).toHaveTextContent("33.3%");
-    expect(screen.getByTestId("snap-official")).toHaveTextContent("10.0%");
+    expect(await screen.findByTestId("snap-intent-BUILDING")).toHaveTextContent("33.3%");
+    expect(screen.getByTestId("snap-official-LAND")).toHaveTextContent("10.0%");
   });
 });

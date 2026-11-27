@@ -5,6 +5,7 @@ import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
 import { FormError, TextField } from "@/components/admin/form-bits";
 import { IntentSelect } from "@/components/admin/IntentSelect";
+import { MemberConsent } from "@/components/admin/MemberConsent";
 import { Pager, SortTh, SourceBadge, STICKY_TD, TableFrame } from "@/components/admin/list-controls";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -146,9 +147,11 @@ export function UnitsTable({
     setCreating((s) => new Set(s).add(u.id));
     try {
       const r = await createProvisionalOwner(u.id);
-      if (r.consent) {
-        setChosen((m) => ({ ...m, [r.consent!.voter_id]: { intent, version: r.consent!.version } }));
-        editor.submit(r.consent, { intent });
+      const member = r.consent?.members.find((m) => m.owner_id === r.owner_id) ?? r.consent?.members[0];
+      if (member && member.version !== null) {
+        // (0012) consent is per OWNER: the new stand-in's own record
+        setChosen((m) => ({ ...m, [member.owner_id]: { intent, version: member.version! } }));
+        editor.submit(member, { intent });
         toast.success(`임시 소유자 "${r.display_name}"를 만들고 동의 상태를 기록했습니다.`);
       } else {
         toast.message(`임시 소유자 "${r.display_name}"를 만들었습니다. 이 호는 산정 대상이 아니어서 동의는 기록하지 않았습니다.`);
@@ -254,31 +257,31 @@ export function UnitsTable({
   const consentCell = (u: Unit, label: string) => {
     const owners = u.owners ?? [];
     const c = u.consent ?? null;
-    const pick = c && chosen[c.voter_id] && chosen[c.voter_id]!.version >= c.version ? chosen[c.voter_id]!.intent : null;
+    if (owners.length > 0 && c)
+      // (0012) one select per OWNER; a 공유 호 shows each owner and the derived result
+      return (
+        <MemberConsent unit={c} editor={editor} caps={caps} label={label} mask={across ? maskName : undefined} chosen={chosen}
+          onChosen={(ownerId, intent, version) => setChosen((m) => ({ ...m, [ownerId]: { intent, version } }))} />
+      );
     return (
       <>
         <IntentSelect
           aria-label={`${label} 동의 상태`}
-          value={pick ?? c?.intent ?? "UNKNOWN"}
+          value="UNKNOWN"
           // (G) enabled without an owner too: choosing a value then creates a provisional owner
-          disabled={owners.length === 0 ? !caps.data || creating.has(u.id) : !c || !caps.data}
-          busy={creating.has(u.id) || (!!c && editor.busy.has(`${c.voter_id}:intent`))}
+          disabled={owners.length === 0 ? !caps.data || creating.has(u.id) : true}
+          busy={creating.has(u.id)}
           onChange={(intent) => {
-            if (owners.length === 0) return chooseWithoutOwner(u, intent);
-            if (!c) return;
-            setChosen((m) => ({ ...m, [c.voter_id]: { intent, version: c.version } }));
-            editor.submit(c, { intent });
+            if (owners.length === 0) chooseWithoutOwner(u, intent);
           }}
         />
         {owners.length === 0 ? (
           <p className="mt-1 text-xs text-muted-foreground">
             {caps.data ? "동의 상태를 고르면 임시 소유자를 만들고 기록합니다." : "소유자를 지정하면 동의를 입력할 수 있습니다."}
           </p>
-        ) : !c ? (
+        ) : (
           <p className="mt-1 text-xs text-muted-foreground">산정 대상이 아닙니다(편입 필지 목록 밖이거나 재계산 전).</p>
-        ) : (c.owner_count ?? 1) > 1 || owners.length > 1 ? (
-          <p className="mt-1 text-xs text-muted-foreground">공유 대상: 동의는 공유자 전체에 대해 하나로 기록됩니다.</p>
-        ) : null}
+        )}
       </>
     );
   };

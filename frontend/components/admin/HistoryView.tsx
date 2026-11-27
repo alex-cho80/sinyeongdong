@@ -212,7 +212,7 @@ function ConsentTab() {
                 <th scope="row" className={cn(TD, "whitespace-nowrap text-left font-normal", STICKY_TD)}>
                   {formatDateTime(r.changed_at)}
                 </th>
-                <td className={cn(TD, "font-mono text-xs")}>{r.voter_id}</td>
+                <td className={cn(TD, "font-mono text-xs")}>{r.owner_id ? `소유자 ${r.owner_id.slice(0, 8)}…` : r.voter_id}</td>
                 <td className={TD}>
                   <Lines lines={consentDiff(r)} />
                 </td>

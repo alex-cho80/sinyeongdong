@@ -3,17 +3,20 @@
  * files): `SCREENSHOTS=1 npx playwright test e2e/public-screens.spec.ts`. Light theme, 375/768/1280.
  * Full-page shots of the page as it first loads: the '자세한 현황 보기' details are collapsed below
  * 1024px and open at 1280.
- *  - empty:            the real page on an empty e2e database (seeder clear)
- *  - provisional:      the real page after the synthetic MOCK seed `e2e/seed_public_mock.py` (applied from
- *                      the host with `docker compose --profile e2e exec -T backend-e2e python - < …`; it
- *                      carries a synthetic approved 3/4 target); skipped unless the database is MOCK-seeded
- *  - official-target:  a synthetic OFFICIAL summary with the approved target 4분의 3 이상 (page.route; no
- *                      seeder can produce an OFFICIAL result: it needs an approved policy, a confirmed list
- *                      and verified assets)
- *  - no-target:        a synthetic provisional summary with numbers and no approved target (page.route)
- *  - suppressed:       the user's case (동의 45, 비동의/보류 5 미만, 미확인 0), band flag off (page.route)
- *  - suppressed-band:  the same with PUBLIC_RATE_BAND_ENABLED (intent_rate_band 45, what the backend
- *                      computes for that view) (page.route)
+ * (0012) the page shows TWO rate cards, 건물 동의율 and 토지 동의율 (never a combined rate):
+ *  - empty:                   the real page on an empty e2e database (seeder clear)
+ *  - provisional:             the real page after the synthetic MOCK seed `e2e/seed_public_mock.py`
+ *                             (applied from the host with `docker compose --profile e2e exec -T backend-e2e
+ *                             python - < …`; building target 3/4, NO land target); skipped unless MOCK-seeded
+ *  - provisional-both:        synthetic: both rates 잠정 with numbers, both targets approved (page.route)
+ *  - official-both:           synthetic: both rates OFFICIAL with their approved targets (page.route; no
+ *                             seeder can produce an OFFICIAL result: it needs an approved policy, a confirmed
+ *                             list and verified assets)
+ *  - land-target-missing:     synthetic: 건물 OFFICIAL with its target, 토지 잠정 because no land target is
+ *                             set (LAND_TARGET_NOT_SET; the land target is never seeded) (page.route)
+ *  - no-target:               synthetic: both 잠정, no approved policy at all (page.route)
+ *  - suppressed:              the user's case on the 건물 card (동의 45, 비동의/보류 5 미만, 미확인 0), band off
+ *  - suppressed-band:         the same with PUBLIC_RATE_BAND_ENABLED (intent_rate_band 45)
  * Synthetic data only; no external request is made.
  */
 import { expect, test, type Page } from "@playwright/test";
@@ -29,7 +32,8 @@ async function shoot(page: Page, state: string) {
   for (const w of WIDTHS) {
     await page.setViewportSize({ width: w, height: 900 });
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "달성 동의율", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "건물 동의율", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "토지 동의율", exact: true })).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(400); // charts settle (ECharts animation is short)
     // the Next dev-tools badge exists only on the dev server, never in production: keep it out of the shots
@@ -43,29 +47,40 @@ async function shoot(page: Page, state: string) {
 const COMMON = {
   as_of: "2026-11-27", updated_at: "2026-11-27T05:40:00Z", parcels: 151, buildings: 113,
   households: 125, households_unknown_buildings: 0, households_zero_buildings: 83, dwellings: 124, dwellings_unknown_buildings: 0,
-  exclusive_units: 148, exclusive_units_buildings: 19,
+  exclusive_units: 148, exclusive_units_buildings: 19, min_cell: 5,
   data_source: "REAL", basis_note: "합성 예시 데이터입니다(스크린숏용).",
-};
-const NUMBERS = {
-  voter_units: 268,
-  counts: { agree: 172, agree_incomplete_joint: 6, disagree: 31, pending: 22, unknown: 37 },
-  intent_rate: 172 / 268,
-  trend: Array.from({ length: 14 }, (_, i) => ({ date: `2026-11-${String(14 + i).padStart(2, "0")}`, intent_rate: 0.42 + i * 0.016 })),
   by_housing_type: [{ type: "다세대주택", count: 58 }, { type: "단독주택", count: 31 }, { type: "다가구주택", count: 17 }, { type: "기타", count: { suppressed: true, lt: 5 } }],
 };
-const SUPPRESSED = {
-  ...COMMON, as_of: "2026-11-28", updated_at: "2026-11-28T02:10:00Z", voter_units: null,
-  counts: { agree: 45, agree_incomplete_joint: 0, disagree: { suppressed: true, lt: 5 }, pending: { suppressed: true, lt: 5 }, unknown: 0 },
-  intent_rate: null, official_rate: null, official_status: "PROVISIONAL", target_ratio: null, target: null, additional_needed: null,
-  trend: [], by_housing_type: [{ type: "단독주택", count: 83 }, { type: "다세대주택", count: 19 }, { type: "기타", count: { suppressed: true, lt: 5 } }],
-  provisional_reasons: ["편입 필지 목록 미확인 (잠정)"],
-};
+const trend = (start: number, step: number) =>
+  Array.from({ length: 14 }, (_, i) => ({ date: `2026-11-${String(14 + i).padStart(2, "0")}`, intent_rate: start + i * step }));
+const T_BUILDING = { num: 3, den: 4, op: "GTE" };
+const T_LAND = { num: 3, den: 10, op: "GTE" }; // a synthetic screenshot value, never a product default
+
+type Status = "PROVISIONAL" | "OFFICIAL";
+function block(pop: "BUILDING" | "LAND", status: Status, target: typeof T_BUILDING | null, reasons: string[] = []) {
+  const b = pop === "BUILDING"
+    ? { voter_units: 268, counts: { agree: 172, disagree: 31, pending: 22, unknown: 43 }, official: 0.612, trend: trend(0.42, 0.016) }
+    : { voter_units: 96, counts: { agree: 41, disagree: 12, pending: 9, unknown: 34 }, official: 0.396, trend: trend(0.3, 0.009) };
+  const intent = b.counts.agree / b.voter_units;
+  const official = status === "OFFICIAL";
+  const ratio = target ? target.num / target.den : null;
+  return {
+    population: pop, voter_units: b.voter_units, counts: b.counts, intent_rate: intent,
+    official_rate: official ? b.official : null, status,
+    target_ratio: official ? ratio : null, target,
+    additional_needed: official && ratio !== null ? Math.max(0, Math.ceil(ratio * b.voter_units) - Math.round(b.official * b.voter_units)) : null,
+    intent_rate_band: null, trend: b.trend, provisional_reasons: reasons, suppressed: false,
+  };
+}
 
 async function serve(page: Page, body: object) {
   await page.route("**/api/public/summary", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) }),
   );
 }
+
+const LIST = "편입 필지 목록 미확인 (잠정)";
+const LAND_MISSING = "토지 목표 동의율 미설정 (잠정)";
 
 test("empty database", async ({ page }) => {
   await seeder("clear");
@@ -74,33 +89,53 @@ test("empty database", async ({ page }) => {
 });
 
 test("provisional with numbers (synthetic MOCK seed)", async ({ page }) => {
-  const d = (await (await page.request.get("/api/public/summary")).json()) as { data_source: string; voter_units: number | null };
-  test.skip(d.data_source !== "MOCK" || d.voter_units === null, "needs seed_public_mock.py applied first");
+  const d = (await (await page.request.get("/api/public/summary")).json()) as { data_source: string; building: { voter_units: number | null } };
+  test.skip(d.data_source !== "MOCK" || d.building?.voter_units == null, "needs seed_public_mock.py applied first");
   await shoot(page, "provisional");
 });
 
-test("official with the approved target (synthetic summary)", async ({ page }) => {
-  await serve(page, {
-    ...COMMON, ...NUMBERS, official_rate: 0.612, official_status: "OFFICIAL", target_ratio: 0.75,
-    target: { num: 3, den: 4, op: "GTE" }, additional_needed: 37, provisional_reasons: [],
-  });
-  await shoot(page, "official-target");
+test("both rates provisional, both targets approved (synthetic summary)", async ({ page }) => {
+  await serve(page, { ...COMMON, building: block("BUILDING", "PROVISIONAL", T_BUILDING, [LIST]), land: block("LAND", "PROVISIONAL", T_LAND, [LIST]) });
+  await shoot(page, "provisional-both");
+});
+
+test("both rates official with their targets (synthetic summary)", async ({ page }) => {
+  await serve(page, { ...COMMON, building: block("BUILDING", "OFFICIAL", T_BUILDING), land: block("LAND", "OFFICIAL", T_LAND) });
+  await shoot(page, "official-both");
+});
+
+test("one target missing: 건물 official, 토지 잠정 without a land target (synthetic summary)", async ({ page }) => {
+  await serve(page, { ...COMMON, building: block("BUILDING", "OFFICIAL", T_BUILDING), land: block("LAND", "PROVISIONAL", null, [LAND_MISSING]) });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/");
+  await expect(page.getByTestId("target-percent-BUILDING")).toHaveText("75%");
+  await expect(page.getByTestId("target-pending-LAND")).toBeVisible();
+  await expect(page.getByTestId("hero-LAND").getByTestId("provisional-reasons")).toContainText(LAND_MISSING);
+  await shoot(page, "land-target-missing");
 });
 
 test("no approved target (synthetic provisional summary)", async ({ page }) => {
-  await serve(page, {
-    ...COMMON, ...NUMBERS, official_rate: 0.31, official_status: "PROVISIONAL", target_ratio: null, target: null,
-    additional_needed: null, provisional_reasons: ["편입 필지 목록 미확인 (잠정)"],
-  });
+  await serve(page, { ...COMMON, building: block("BUILDING", "PROVISIONAL", null, [LIST]), land: block("LAND", "PROVISIONAL", null, [LIST]) });
   await shoot(page, "no-target");
 });
 
-test("suppressed (the user's real case: 동의 45, 비동의/보류 5 미만, 미확인 0)", async ({ page }) => {
-  await serve(page, { ...SUPPRESSED, intent_rate_band: null });
+const SUPPRESSED_BUILDING = {
+  ...block("BUILDING", "PROVISIONAL", null, [LIST]), voter_units: null,
+  counts: { agree: 45, disagree: { suppressed: true, lt: 5 }, pending: { suppressed: true, lt: 5 }, unknown: 0 },
+  intent_rate: null, trend: [], suppressed: true,
+};
+const SUPPRESSED = {
+  ...COMMON, as_of: "2026-11-28", updated_at: "2026-11-28T02:10:00Z",
+  by_housing_type: [{ type: "단독주택", count: 83 }, { type: "다세대주택", count: 19 }, { type: "기타", count: { suppressed: true, lt: 5 } }],
+  land: block("LAND", "PROVISIONAL", null, [LIST]),
+};
+
+test("suppressed (the user's real case on the 건물 card: 동의 45, 비동의/보류 5 미만, 미확인 0)", async ({ page }) => {
+  await serve(page, { ...SUPPRESSED, building: { ...SUPPRESSED_BUILDING, intent_rate_band: null } });
   await shoot(page, "suppressed");
 });
 
 test("suppressed with the band flag on (intent_rate_band 45)", async ({ page }) => {
-  await serve(page, { ...SUPPRESSED, intent_rate_band: 45 });
+  await serve(page, { ...SUPPRESSED, building: { ...SUPPRESSED_BUILDING, intent_rate_band: 45 } });
   await shoot(page, "suppressed-band");
 });

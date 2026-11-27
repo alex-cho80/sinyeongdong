@@ -7,11 +7,12 @@ import { useSetConsent, type ConsentRow } from "@/lib/consents";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), message: vi.fn() }, Toaster: () => null }));
 
-const ROW = {
-  voter_id: "v-1", jibun: null, building_name: null, housing_type: null, dong: null, ho: null, owner_display_name: "A",
-  excluded: false, unit_reasons: [], active: true, intent: "UNKNOWN", document_submitted: false, document_verified: false,
-  confirmed_on: null, agreed_on: null, method: null, note: null, joint_agree_count: null, joint_total_count: null, owner_count: 1, updated_by: null, updated_at: null, version: 1,
-} as ConsentRow;
+// (0012) the editable row is ONE owner's consent
+const ROW: ConsentRow = {
+  owner_id: "o-1", display_name: "A", is_provisional: false, whereabouts_unknown: false, kind: "PRIVATE",
+  intent: "UNKNOWN", document_submitted: false, document_verified: false, confirmed_on: null, agreed_on: null,
+  method: null, note: null, version: 1, updated_by: null, updated_at: null,
+};
 
 function Harness() {
   const e = useSetConsent(); // the consent screen's usage: no map options
@@ -26,13 +27,13 @@ describe("consent screen usage", () => {
     const urls: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       urls.push(String(input));
-      return new Response(JSON.stringify({ row: { ...ROW, intent: "AGREE", version: 2 }, summary: null }), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify({ consent: { ...ROW, intent: "AGREE", version: 2 }, units: [], summary: null }), { status: 200, headers: { "content-type": "application/json" } });
     }));
     const qc = new QueryClient();
     const spy = vi.spyOn(qc, "invalidateQueries");
     render(<QueryClientProvider client={qc}><Harness /></QueryClientProvider>);
     await userEvent.click(screen.getByText("save"));
-    await waitFor(() => expect(urls.some((u) => u.startsWith("/api/admin/consents/v-1"))).toBe(true));
+    await waitFor(() => expect(urls.some((u) => u.startsWith("/api/admin/consents/owners/o-1"))).toBe(true));
     await new Promise((r) => setTimeout(r, 400)); // longer than the map's refresh debounce
     expect(urls.filter((u) => u.includes("/gis/"))).toEqual([]);
     expect(spy.mock.calls.filter(([f]) => JSON.stringify((f as { queryKey?: unknown }).queryKey).includes("gis"))).toEqual([]);

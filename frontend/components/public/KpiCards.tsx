@@ -44,8 +44,11 @@ export const REGISTER_NOTE = "대장에 0 또는 빈 값인 단독주택이 있�
  */
 export function KpiCards({ data }: { data: PublicSummary }) {
   const kpis: Kpi[] = [
-    { key: "target", label: "전체 동의 대상", Icon: Users, count: data.voter_units },
-    { key: "extra", label: "추가 필요 동의", Icon: UserPlus, count: data.additional_needed },
+    // (0012) per population, never combined
+    { key: "target-building", label: "건물 동의 대상", Icon: Users, count: data.building.voter_units },
+    { key: "target-land", label: "토지 동의 대상", Icon: Users, count: data.land.voter_units },
+    { key: "extra-building", label: "건물 추가 필요 동의", Icon: UserPlus, count: data.building.additional_needed },
+    { key: "extra-land", label: "토지 추가 필요 동의", Icon: UserPlus, count: data.land.additional_needed },
     { key: "parcels", label: "전체 필지", Icon: LandPlot, total: data.parcels },
     { key: "buildings", label: "전체 건축물", Icon: Building2, total: data.buildings },
     {

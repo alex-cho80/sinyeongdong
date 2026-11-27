@@ -11,6 +11,7 @@ import { setCsrfToken } from "@/lib/api";
 import { setProvisionalConfirmSkipped } from "@/lib/assets";
 import { json, stubFetch, type Call } from "./admin-mock";
 import { renderWithClient } from "./render";
+import { putOk, unitOf } from "./consent-fixture";
 
 const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), message: vi.fn(), warning: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }));
@@ -22,12 +23,14 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const consentRow = (over: Record<string, unknown> = {}) => ({
+const consentRowFlat = (over: Record<string, unknown> = {}) => ({
   voter_id: "V-9", jibun: "신영동 214-39", building_name: "가빌라", housing_type: "MULTI_UNIT", dong: "가", ho: "101",
   owner_display_name: "가빌라 가동 101호 소유자(미확인)", excluded: false, unit_reasons: [], active: true, intent: "UNKNOWN",
   document_submitted: false, document_verified: false, confirmed_on: null, agreed_on: null, method: null, note: null,
   joint_agree_count: null, joint_total_count: null, owner_count: 1, updated_by: null, updated_at: null, version: 1, ...over,
 });
+// (0012) a single-owner unit whose member is the owner o9 (consent is per owner)
+const consentRow = (over: Record<string, unknown> = {}) => unitOf(consentRowFlat(over), "o9");
 const unit = (over: Record<string, unknown> = {}) => ({
   id: "u1", building_id: "b1", dong: "가", ho: "101", register_unit_id: null, source: "API",
   created_at: "2026-11-27T00:00:00Z", updated_at: "2026-11-27T00:00:00Z", owners: [], consent: null, ...over,
@@ -51,8 +54,8 @@ function renderTable(role: string, items: unknown[], handler: (c: Call) => Respo
 const created = (c: Call) =>
   c.method === "POST" && c.path === "/api/admin/assets/units/u1/provisional-owner"
     ? json({ owner_id: "o9", display_name: "가빌라 가동 101호 소유자(미확인)", consent: consentRow() }, 201)
-    : c.method === "PUT" && c.path === "/api/admin/consents/V-9"
-      ? json({ row: consentRow({ intent: "AGREE", version: 2 }), summary: null })
+    : c.method === "PUT" && c.path === "/api/admin/consents/owners/o9"
+      ? json(putOk(consentRow({ intent: "AGREE", version: 2 })))
       : undefined;
 
 async function choose(user: ReturnType<typeof userEvent.setup>, label: string, option: string) {
@@ -70,9 +73,9 @@ describe("(G) 동의 without an owner", () => {
     expect(dlg).toHaveTextContent("동의율은 계속 잠정입니다");
     expect(of("POST", /provisional-owner/)).toHaveLength(0); // nothing before the confirmation
     await user.click(within(dlg).getByRole("button", { name: "확인" }));
-    await waitFor(() => expect(of("PUT", /\/api\/admin\/consents\/V-9$/)).toHaveLength(1));
+    await waitFor(() => expect(of("PUT", /\/api\/admin\/consents\/owners\/o9$/)).toHaveLength(1));
     expect(of("POST", /provisional-owner/)).toHaveLength(1);
-    expect(of("PUT", /\/api\/admin\/consents\/V-9$/)[0]!.body).toEqual({ intent: "AGREE", version: 1 });
+    expect(of("PUT", /\/api\/admin\/consents\/owners\/o9$/)[0]!.body).toEqual({ intent: "AGREE", version: 1 });
     expect(toastMock.success).toHaveBeenCalledWith(expect.stringContaining("임시 소유자"));
   });
 
@@ -119,7 +122,7 @@ describe("(G) a provisional owner on the row", () => {
     const { user, of } = renderTable("ADMIN", [provisional], (c) => {
       if (c.path === "/api/admin/people/owners" && c.method === "GET") return json({ items: [{ id: "o1", kind: "PRIVATE", display_name: "김실명" }], total: 1 });
       if (c.path === "/api/admin/assets/units/u1/replace-provisional-owner")
-        return json({ old_voter_id: "V-9", consent_reentry_required: true, consent: consentRow({ voter_id: "V-10" }) });
+        return json({ old_owner_id: "V-9", consent_reentry_required: true, consent: consentRow({ voter_id: "V-10" }) });
       return undefined;
     });
     await user.click(await screen.findByRole("button", { name: "가 101 실제 소유자로 바꾸기" }));

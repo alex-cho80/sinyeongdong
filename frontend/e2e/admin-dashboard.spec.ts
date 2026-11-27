@@ -50,8 +50,10 @@ test("working state: rates, reasons with fix links, composition and coverage", a
     await open(page, w);
     const snap = page.getByTestId("snapshot");
     await expect(snap).toBeVisible();
-    await expect(snap.getByRole("heading", { name: "의사 확인 기준 동의율" })).toBeVisible();
-    await expect(snap.getByRole("list", { name: "동의 현황" })).toBeVisible();
+    // (0012) one card per rate: 건물 동의율 and 토지 동의율
+    await expect(snap.getByTestId("dash-rate-BUILDING")).toBeVisible();
+    await expect(snap.getByTestId("dash-rate-LAND")).toBeVisible();
+    await expect(snap.getByTestId("land-target-missing")).toHaveCount(0); // no approved policy yet: a different reason
     // no owner names / contact on the dashboard (the seeder's owners are "소유자 A", "소유자 B" …)
     await expect(page.locator("main")).not.toContainText(/소유자 [A-Z](?![A-Za-z])/);
     await expect(page.locator("main")).not.toContainText(/010-\d{3,4}-\d{4}/);

@@ -8,6 +8,7 @@ import { setCsrfToken } from "@/lib/api";
 import { setProvisionalConfirmSkipped } from "@/lib/assets";
 import { json, stubFetch, type Call } from "./admin-mock";
 import { renderWithClient } from "./render";
+import { putOk, unitOf } from "./consent-fixture";
 
 const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), message: vi.fn(), warning: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }));
@@ -18,12 +19,14 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const consent = (over: Record<string, unknown> = {}) => ({
+const consentFlat = (over: Record<string, unknown> = {}) => ({
   voter_id: "V-7", jibun: "신영동 213-3", building_name: null, housing_type: "DETACHED", dong: null, ho: null,
   owner_display_name: "신영동 213-3 소유자(미확인)", excluded: false, unit_reasons: [], active: true, intent: "UNKNOWN",
   document_submitted: false, document_verified: false, confirmed_on: null, agreed_on: null, method: null, note: null,
   joint_agree_count: null, joint_total_count: null, owner_count: 1, updated_by: null, updated_at: null, version: 1, ...over,
 });
+// (0012) a single-owner unit whose member is the owner o9 (consent is per owner)
+const consent = (over: Record<string, unknown> = {}) => unitOf(consentFlat(over), "o9");
 const house = {
   id: "b1", register_id: "1002124254", name: null, parcel_address: "서울특별시 종로구 신영동 213-3", main_use_name: "단독주택",
   household_count: 0, dwelling_count: 1, housing_type: "DETACHED", owners: [], consent: null, lot_owners: [],
@@ -61,8 +64,8 @@ describe("(L) buildings without a 호 list", () => {
     const api = setup("DATA_ENTRY", (c) =>
       c.method === "POST" && c.path === "/api/admin/assets/buildings/b1/provisional-owner"
         ? json({ owner_id: "o9", display_name: "신영동 213-3 소유자(미확인)", lots_added: 1, consent: consent() }, 201)
-        : c.method === "PUT" && c.path === "/api/admin/consents/V-7"
-          ? json({ row: consent({ intent: "AGREE", version: 2 }), summary: null })
+        : c.method === "PUT" && c.path === "/api/admin/consents/owners/o9"
+          ? json(putOk(consent({ intent: "AGREE", version: 2 })))
           : undefined,
     );
     renderWithClient(<StandaloneView />);
@@ -70,10 +73,10 @@ describe("(L) buildings without a 호 list", () => {
     await user.click(within(row).getByRole("combobox", { name: /동의 상태/ }));
     await user.click(await screen.findByRole("option", { name: "동의" }));
     const dlg = await screen.findByRole("alertdialog");
-    expect(dlg).toHaveTextContent("이 건물의 필지도 같은 임시 소유자로 묶어 한 명의 동의 대상이 됩니다");
+    expect(dlg).toHaveTextContent("한 번 입력한 동의가 건물 동의율과 토지 동의율에 함께 반영됩니다");
     await user.click(within(dlg).getByRole("button", { name: "확인" }));
-    await waitFor(() => expect(api.of("PUT", /\/consents\/V-7$/)).toHaveLength(1));
-    expect(api.of("PUT", /\/consents\/V-7$/)[0]!.body).toEqual({ intent: "AGREE", version: 1 });
+    await waitFor(() => expect(api.of("PUT", /\/consents\/owners\/o9$/)).toHaveLength(1));
+    expect(api.of("PUT", /\/consents\/owners\/o9$/)[0]!.body).toEqual({ intent: "AGREE", version: 1 });
     expect(toastMock.success).toHaveBeenCalledWith(expect.stringContaining("필지 1개 포함"));
   });
 

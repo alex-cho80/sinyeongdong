@@ -8,18 +8,36 @@ export interface DashConnection {
   last_error: string | null;
 }
 
+/** (0012) one population's rate on the dashboard (건물 / 토지); never combined. */
+export interface DashRate {
+  population: "BUILDING" | "LAND";
+  denominator: number | null;
+  voter_units?: number | null;
+  excluded_units?: number | null;
+  counts_by_result: Record<string, number> | null;
+  intent_agree: number | null;
+  intent_rate: number | null;
+  official_agree: number | null;
+  official_rate: number | null;
+  agree_unverified?: number | null;
+  provisional: boolean | null;
+  reasons: string[] | null;
+  target: { num: number; den: number; op: "GTE" | "GT" } | null;
+  target_reached: boolean | null;
+  additional_needed: number | null;
+  joint_units?: number | null;
+  joint_partial?: number | null;
+}
+
 export interface DashSnapshot {
   as_of: string | null;
   created_at: string;
   policy_version: number;
+  /** either rate provisional */
   provisional: boolean | null;
-  denominator: number | null;
-  intent_rate: number | null;
-  official_rate: number | null;
-  target_reached: boolean | null;
-  counts_by_intent: Record<string, number> | null;
-  /** AGREE units in neither rate: co-owner consent not established (counts_by_intent.AGREE includes them) */
-  agree_incomplete_joint?: number | null;
+  /** null = no current figure (an outdated snapshot from before 0012: recalculate) */
+  building_rate: DashRate | null;
+  land_rate: DashRate | null;
   unverified_asset_count: number | null;
   /** data-level reasons that keep the result 잠정 (absent on old snapshots) */
   blockers?: string[] | null;
@@ -47,7 +65,8 @@ export const BLOCKER_LABELS: Record<string, string> = {
   OFFICIAL_LIST_UNCONFIRMED:
     "구청 확인 전 편입 필지 목록 — 공식 수치 아님. 구청 확인이 기록될 때까지 동의율은 잠정으로만 표시됩니다.",
   SNAPSHOT_OUTDATED:
-    "이전 버전에서 계산된 결과라 편입 목록·시험 데이터 점검이 빠져 있어 잠정으로 표시합니다. 재계산(recalc)하면 최신 기준으로 바뀝니다.",
+    "이전 버전(건물·토지 동의율 분리 전)에서 계산된 결과라 두 동의율을 표시하지 않습니다. 재계산(recalc)하면 최신 기준으로 바뀝니다.",
+  LAND_TARGET_NOT_SET: "승인된 정책에 토지 목표 동의율이 없어 토지 동의율은 잠정입니다. 시스템 설정에서 토지 목표를 입력·승인하세요.",
 };
 
 export interface Dashboard {

@@ -9,6 +9,7 @@ import { setCsrfToken } from "@/lib/api";
 import { buildingLabel, displayBuildingName } from "@/lib/assets";
 import type { SyncReport } from "@/lib/connections";
 import { json, stubFetch, type Call } from "./admin-mock";
+import { putOk, unitOf } from "./consent-fixture";
 
 const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), message: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }));
@@ -60,12 +61,14 @@ describe("(A)(B) sync report", () => {
 });
 
 // ---- (C) ------------------------------------------------------------------------------------
-const consentRow = (over: Record<string, unknown> = {}) => ({
+const consentRowFlat = (over: Record<string, unknown> = {}) => ({
   voter_id: "V-1", jibun: "신영동 214-39", building_name: null, housing_type: "MULTI_UNIT", dong: null, ho: "101호",
   owner_display_name: "김소유", excluded: false, unit_reasons: [], active: true, intent: "UNKNOWN",
   document_submitted: false, document_verified: false, confirmed_on: null, agreed_on: null, method: null, note: null,
   joint_agree_count: null, joint_total_count: null, owner_count: 1, updated_by: null, updated_at: null, version: 1, ...over,
 });
+// (0012) a single-owner unit whose member is the owner o1 (consent is per owner)
+const consentRow = (over: Record<string, unknown> = {}) => unitOf(consentRowFlat(over), "o1");
 const unit = (over: Record<string, unknown> = {}) => ({
   id: "u1", building_id: "b1", dong: null, ho: "101호", register_unit_id: "R-U1", source: "API",
   created_at: "2026-11-27T00:00:00Z", updated_at: "2026-11-27T00:00:00Z", owners: [], consent: null, ...over,
@@ -145,14 +148,14 @@ describe("(C) 세대 list: owner state and consent", () => {
   it("an owned 호 shows the owner and saves consent through the existing PUT with its version", async () => {
     const owned = unit({ owners: [{ owner_id: "o1", display_name: "김소유" }], consent: consentRow({ version: 4 }) });
     const { user, of } = renderTable("ADMIN", [owned], (c) =>
-      c.method === "PUT" && c.path === "/api/admin/consents/V-1" ? json({ row: consentRow({ intent: "AGREE", version: 5 }), summary: null }) : undefined,
+      c.method === "PUT" && c.path === "/api/admin/consents/owners/o1" ? json(putOk(consentRow({ intent: "AGREE", version: 5 }))) : undefined,
     );
     const row = await screen.findByRole("row", { name: /101호/ });
     expect(within(row).getByText("김소유")).toBeInTheDocument();
     await user.click(within(row).getByRole("combobox", { name: "101호 동의 상태" }));
     await user.click(await screen.findByRole("option", { name: "동의" }));
-    await waitFor(() => expect(of("PUT", /\/api\/admin\/consents\/V-1$/)).toHaveLength(1));
-    expect(of("PUT", /\/api\/admin\/consents\/V-1$/)[0]!.body).toEqual({ intent: "AGREE", version: 4 });
+    await waitFor(() => expect(of("PUT", /\/api\/admin\/consents\/owners\/o1$/)).toHaveLength(1));
+    expect(of("PUT", /\/api\/admin\/consents\/owners\/o1$/)[0]!.body).toEqual({ intent: "AGREE", version: 4 });
   });
 
   it("an owner outside the calculation is said so; read-only roles cannot assign or edit", async () => {

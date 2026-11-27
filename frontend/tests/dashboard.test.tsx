@@ -7,16 +7,20 @@ import { json, stubFetch } from "./admin-mock";
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), message: vi.fn() }, Toaster: () => null }));
 vi.mock("@/components/public/EChart", () => ({ default: () => <div data-testid="echart" /> }));
 
+const RATE = (population: string, over: Record<string, unknown> = {}) => ({
+  population, denominator: 10, counts_by_result: { AGREE: 4, DISAGREE: 1, PENDING: 0, UNKNOWN: 5 }, intent_agree: 4,
+  intent_rate: 0.4, official_agree: 0, official_rate: null, provisional: true, reasons: [], target: null,
+  target_reached: null, additional_needed: null, joint_units: 0, joint_partial: 0, ...over,
+});
+
+/** (0012) two rates, never combined */
 const SNAP = {
   as_of: "2026-11-20",
   created_at: "2026-11-26T03:04:00Z",
   policy_version: 0,
   provisional: true,
-  denominator: 10,
-  intent_rate: 0.4,
-  official_rate: 0.3,
-  target_reached: null,
-  counts_by_intent: { AGREE: 4, DISAGREE: 1, PENDING: 0, UNKNOWN: 5 },
+  building_rate: RATE("BUILDING"),
+  land_rate: RATE("LAND", { denominator: 4, counts_by_result: { AGREE: 1, DISAGREE: 0, PENDING: 1, UNKNOWN: 2 }, intent_rate: 0.25 }),
   unverified_asset_count: 2,
 };
 
@@ -43,14 +47,10 @@ const PUBLIC = {
   households_unknown_buildings: 0,
   dwellings: 9,
   dwellings_unknown_buildings: 0,
-  voter_units: 10,
-  counts: { agree: 4, disagree: 1, pending: 0, unknown: 5 },
-  intent_rate: 0.4,
-  official_rate: null,
-  official_status: "UNAVAILABLE",
-  target_ratio: 0.5,
-  additional_needed: null,
-  trend: [],
+  building: { population: "BUILDING", voter_units: 10, counts: { agree: 4, disagree: 1, pending: 0, unknown: 5 }, intent_rate: 0.4,
+    official_rate: null, status: "UNAVAILABLE", target_ratio: null, target: null, additional_needed: null, trend: [], provisional_reasons: [] },
+  land: { population: "LAND", voter_units: 4, counts: { agree: 1, disagree: 0, pending: 1, unknown: 2 }, intent_rate: 0.25,
+    official_rate: null, status: "PROVISIONAL", target_ratio: null, target: null, additional_needed: null, trend: [], provisional_reasons: [] },
   by_housing_type: [],
   data_source: "REAL",
   basis_note: "x",
@@ -123,19 +123,41 @@ describe("DashboardView", () => {
     expect(list).toHaveTextContent("면적 기준 판정은 아직 구현되지 않아");
   });
 
-  it("R3: an outdated (legacy) snapshot is explained, never shown as a raw code", async () => {
-    setup({ ...DASH, latest_snapshot: { ...SNAP, official_rate: null, blockers: ["SNAPSHOT_OUTDATED"] } });
+  it("R3/0012: an outdated snapshot (both rates null) is explained, never shown as a raw code or a number", async () => {
+    setup({ ...DASH, latest_snapshot: { ...SNAP, building_rate: null, land_rate: null, blockers: ["SNAPSHOT_OUTDATED"] } });
     const list = await screen.findByTestId("snapshot-blockers");
-    expect(list).toHaveTextContent("이전 버전에서 계산된 결과");
+    expect(list).toHaveTextContent("이전 버전(건물·토지 동의율 분리 전)에서 계산된 결과");
     expect(list).not.toHaveTextContent("SNAPSHOT_OUTDATED");
+    const snap = screen.getByTestId("snapshot");
+    expect(within(snap).getAllByText("산정 불가")).toHaveLength(2);
+    expect(snap.textContent).not.toMatch(/\d+\.\d%/);
   });
 
-  it("pre-merge fix 3: AGREE units not in the rates are counted separately on the snapshot", async () => {
-    setup({ ...DASH, latest_snapshot: { ...SNAP, agree_incomplete_joint: 3 } });
-    const row = await screen.findByTestId("snapshot-incomplete-joint");
-    expect(row).toHaveTextContent("공유자 동의 확인 중");
+  it("0012: partly agreed 공유 units are counted separately on each rate card", async () => {
+    setup({ ...DASH, latest_snapshot: { ...SNAP, land_rate: RATE("LAND", { joint_partial: 3 }) } });
+    const row = await screen.findByTestId("snapshot-joint-partial-LAND");
+    expect(row).toHaveTextContent("공유 대상 중 기준 미달");
     expect(row).toHaveTextContent("3건");
     expect(within(row).getByRole("link")).toHaveAttribute("href", "/admin/validation");
+  });
+
+  it("0012: two rate cards side by side; the target marker only for an OFFICIAL result with a target", async () => {
+    setup({ ...DASH, latest_snapshot: { ...SNAP,
+      building_rate: RATE("BUILDING", { provisional: true, target: { num: 3, den: 4, op: "GTE" } }),
+      land_rate: RATE("LAND", { provisional: false, official_rate: 0.4, target: { num: 3, den: 10, op: "GTE" }, target_reached: true, additional_needed: 0 }) } });
+    const b = await screen.findByTestId("dash-rate-BUILDING");
+    const l = screen.getByTestId("dash-rate-LAND");
+    expect(b).toHaveTextContent("건물 동의율");
+    expect(l).toHaveTextContent("토지 동의율");
+    expect(within(b).queryByTestId("target-marker")).toBeNull(); // provisional: no marker
+    expect(b).toHaveTextContent("목표 75% 이상 — 잠정이라 판정하지 않습니다");
+    expect(within(l).getByTestId("target-marker")).toHaveTextContent("동의 기준 30.0%");
+    expect(l).toHaveTextContent("공식 동의율 40.0% · 목표 달성");
+  });
+
+  it("0012: a missing land target is said in words on the land card", async () => {
+    setup({ ...DASH, latest_snapshot: { ...SNAP, land_rate: RATE("LAND", { reasons: ["LAND_TARGET_NOT_SET"] }) } });
+    expect(await screen.findByTestId("land-target-missing")).toHaveTextContent("토지 목표 동의율이 없어");
   });
 
   it("no MOCK rows: no emphasis", async () => {
@@ -145,7 +167,7 @@ describe("DashboardView", () => {
   });
 
   it("null rates render 산정 불가, never 0%; provisional official rate is labelled 잠정", async () => {
-    setup({ ...DASH, latest_snapshot: { ...SNAP, intent_rate: null, official_rate: null } });
+    setup({ ...DASH, latest_snapshot: { ...SNAP, building_rate: RATE("BUILDING", { intent_rate: null }), land_rate: RATE("LAND", { intent_rate: null }) } });
     const snap = await screen.findByTestId("snapshot");
     expect(within(snap).getAllByText("산정 불가")).toHaveLength(2);
     expect(snap.textContent).not.toContain("0.0%");
@@ -155,8 +177,8 @@ describe("DashboardView", () => {
   it("shows rates, 산정 기준일 and 마지막 갱신 from the snapshot", async () => {
     setup(DASH);
     const snap = await screen.findByTestId("snapshot");
-    expect(snap).toHaveTextContent("40.0%");
-    expect(snap).toHaveTextContent("30.0%");
+    expect(screen.getByTestId("dash-rate-BUILDING")).toHaveTextContent("40.0%");
+    expect(screen.getByTestId("dash-rate-LAND")).toHaveTextContent("25.0%");
     expect(snap).toHaveTextContent("잠정");
     expect(snap).toHaveTextContent("2026년 11월 20일");
     expect(snap).toHaveTextContent("마지막 갱신");
@@ -170,7 +192,8 @@ describe("DashboardView", () => {
   it("public preview uses the public summary (official UNAVAILABLE -> 산정 불가)", async () => {
     setup(DASH);
     const pv = await screen.findByTestId("public-preview");
-    expect(await within(pv).findByText("산정 불가")).toBeInTheDocument();
+    expect(await within(pv).findByText("산정 불가")).toBeInTheDocument(); // building UNAVAILABLE
+    expect(pv).toHaveTextContent("토지 동의율 (의사 확인 기준)25.0% (잠정)");
   });
 
   it("quick links", async () => {
@@ -231,12 +254,13 @@ describe("(J) admin dashboard redesign", () => {
     expect(within(q).getAllByRole("link", { name: "처리하기 →" }).map((a) => a.getAttribute("href"))).toContain("/admin/units");
   });
 
-  it("composition uses admin raw counts with the incomplete-joint cell separate; no shares when the rate is undetermined", async () => {
-    setup({ ...FULL, latest_snapshot: { ...SNAP, agree_incomplete_joint: 1 } });
-    const snap = await screen.findByTestId("snapshot");
-    expect(within(snap).getByText("동의").closest("li")).toHaveTextContent(/^동의3/); // AGREE 4 - incomplete 1
-    expect(within(snap).getByText("공유자 동의 확인 중").closest("li")).toHaveTextContent("1");
-    expect(within(snap).getByTestId("composition-bar")).toBeInTheDocument();
+  it("composition per rate uses the derived admin counts (four cells, no 공유자 확인 중 cell); no shares when undetermined", async () => {
+    setup({ ...FULL, latest_snapshot: { ...SNAP, land_rate: RATE("LAND", { intent_rate: null }) } });
+    const b = await screen.findByTestId("dash-rate-BUILDING");
+    expect(within(b).getByText("동의").closest("li")).toHaveTextContent(/^동의4/);
+    expect(within(b).queryByText("공유자 동의 확인 중")).toBeNull();
+    expect(within(b).getByTestId("composition-bar")).toBeInTheDocument();
+    expect(within(screen.getByTestId("dash-rate-LAND")).queryByTestId("composition-bar")).toBeNull();
   });
 
   it("coverage KPIs and recent activity (counts only, no file names)", async () => {

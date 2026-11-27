@@ -158,27 +158,28 @@ describe("ValidationView", () => {
     expect(screen.queryByRole("button", { name: /저장|삭제|수정|승인/ })).toBeNull();
   });
 
-  it("pre-merge fix 3/6: incomplete co-owner consent list explains the reason and links to the consent screen", async () => {
+  it("(0012) partly agreed 공유 units: population, agree count, owner count and the derived result in words", async () => {
     const user = userEvent.setup();
-    const check = { check: "agree_incomplete_joint", label_ko: "공유자 동의 확인 중(동의율 미반영)", severity: "warning", description_ko: "d", available: true, count: 2 };
+    const check = { check: "joint_partial", label_ko: "공유 동의 대상 — 기준 미달(동의율 미반영)", severity: "warning", description_ko: "d", available: true, count: 2 };
     stubFetch("READ_ONLY", (c) => {
       if (c.path === "/api/admin/validation/summary") return json({ items: [check] });
-      if (c.path === "/api/admin/validation/agree_incomplete_joint")
+      if (c.path === "/api/admin/validation/joint_partial")
         return json({
-          check: "agree_incomplete_joint", available: true, total: 2,
+          check: "joint_partial", available: true, total: 2,
           items: [
-            { voter_id: "V-1", owner_display_name: "갑, 을", owner_count: 3, joint_agree_count: 2, joint_total_count: 2, reason: "JOINT_COUNT_STALE" },
-            { voter_id: "V-2", owner_display_name: "병, 정", owner_count: 2, joint_agree_count: null, joint_total_count: null, reason: "JOINT_COUNTS_MISSING" },
+            { voter_id: "L-1", population: "LAND", owner_display_name: "갑, 을, 병", owner_count: 3, agree_count: 2, result: "UNKNOWN" },
+            { voter_id: "B-2", population: "BUILDING", owner_display_name: "병, 정", owner_count: 2, agree_count: 1, result: "DISAGREE" },
           ],
         });
       return undefined;
     });
     renderWithClient(<ValidationView />);
-    await user.click(await screen.findByRole("button", { name: "공유자 동의 확인 중(동의율 미반영) 목록 보기" }));
-    const table = await screen.findByRole("table", { name: "공유자 동의 확인 중(동의율 미반영) 목록" });
-    expect(within(table).getByText(/현재 소유자 수와 다름/)).toBeInTheDocument();
-    expect(within(table).getByText(/공유자 동의 수 미입력/)).toBeInTheDocument();
-    expect(table).not.toHaveTextContent("JOINT_");
+    await user.click(await screen.findByRole("button", { name: "공유 동의 대상 — 기준 미달(동의율 미반영) 목록 보기" }));
+    const table = await screen.findByRole("table", { name: "공유 동의 대상 — 기준 미달(동의율 미반영) 목록" });
+    expect(within(table).getByText("토지")).toBeInTheDocument();
+    expect(within(table).getByText("미확인")).toBeInTheDocument();
+    expect(within(table).getByText("비동의")).toBeInTheDocument();
+    expect(table).not.toHaveTextContent("UNKNOWN");
     expect(screen.getByRole("link", { name: /동의 대상자 관리/ })).toHaveAttribute("href", "/admin/consents");
   });
 
