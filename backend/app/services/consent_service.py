@@ -422,6 +422,45 @@ def with_unassigned(rate: dict, unassigned: int) -> dict:
             "rate_all": frac_json(f), "rate_all_float": frac_float(f)}
 
 
+def building_composition(db: Session, scope, units: list[VoterUnit]) -> dict:
+    """(Item S-4) How the 건물 동의 대상 (``denominator_all``) is made up, for the admin dashboard only:
+
+    - ``units_total`` 호 in scope + ``standalone_total`` buildings WITHOUT a 호 list = ``assets_total``
+      (the same asset definition as ``data_checks.unassigned_assets`` / the provisional rule v0);
+    - ``unassigned_units`` / ``unassigned_buildings``: of those, no owner yet (sum = ``unassigned_assets``);
+    - ``owned_assets`` = assets_total − unassigned; ``owner_units`` = the counted units (= ``denominator``);
+    - ``not_counted_assets``: owned assets none of whose units is counted (all owners 소재불명, or a
+      재산관리청 left out by the 0014 policy) — kept apart so the next figure means only what it says;
+    - ``merged_by_multi_owner`` = (owned_assets − not_counted_assets) − owner_units: assets that
+      collapse into one unit because one owner (or one co-owner group) holds several (다물권자 1인,
+      시행령 제33조제1항제1호 다목). A NET figure: None (unknown, never a negative or a made-up 0) when
+      the units outnumber their assets (e.g. a 국공유·사유 shared 호 counted for both).
+
+    Identity (when merged is not None): assets_total − not_counted_assets − merged_by_multi_owner
+    = owner_units + unassigned = ``denominator_all``."""
+    unit_ids, standalone_ids = data_checks.building_population_assets(db, scope)
+    split = data_checks.unassigned_building_split(db, scope)
+    pop_keys = ({asset_key(AssetType.UNIT, i) for i in unit_ids}
+                | {asset_key(AssetType.BUILDING, i) for i in standalone_ids})
+    counted = [u for u in units if not u.excluded]
+    counted_keys = {a for u in counted for a in u.asset_ids} & pop_keys
+    assets_total = len(unit_ids) + len(standalone_ids)
+    owned = assets_total - split["units"] - split["buildings"]
+    not_counted = owned - len(counted_keys)
+    net = len(counted_keys) - len(counted)
+    return {
+        "units_total": len(unit_ids),
+        "standalone_total": len(standalone_ids),
+        "assets_total": assets_total,
+        "owned_assets": owned,
+        "not_counted_assets": not_counted if not_counted >= 0 else None,
+        "owner_units": len(counted),
+        "merged_by_multi_owner": net if net >= 0 and not_counted >= 0 else None,
+        "unassigned_units": split["units"],
+        "unassigned_buildings": split["buildings"],
+    }
+
+
 def public_units_excluded(db: Session, scope, policy: Policy) -> dict[str, int]:
     """(0014) How many 재산관리청 units the policy left out, per population (PUBLIC owners are one
     unit per agency); 0 while ``exclude_public_owners`` is off."""
@@ -520,7 +559,9 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
         # data-level reasons forcing 잠정 (OFFICIAL_LIST_MISSING, ...) — apply to BOTH rates
         "blockers": list(blockers),
         "building_rate": {**with_unassigned(rate_json(rates[Population.BUILDING]), unassigned["BUILDING"]),
-                          **_public_out(policy, public_out["BUILDING"])},
+                          **_public_out(policy, public_out["BUILDING"]),
+                          # (S-4) admin-only: what the 건물 동의 대상 is made of (absent in older snapshots)
+                          "composition": building_composition(db, scope, pops[Population.BUILDING])},
         "land_rate": {**with_unassigned(rate_json(rates[Population.LAND]), unassigned["LAND"]),
                       "land_basis": land_basis(policy), **_public_out(policy, public_out["LAND"])},
         # what keeps the rates 잠정 (provisional rule v0): counts per gap kind

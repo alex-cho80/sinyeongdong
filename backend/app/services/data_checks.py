@@ -151,6 +151,21 @@ BLOCKER_KEYS = (
 )
 
 
+def unassigned_building_split(db: Session, s: ScopeSql) -> dict[str, int]:
+    """(Item S) The BUILDING population's owner-unknown assets, split: 호 without a UNIT owner and
+    buildings WITHOUT a 호 list and without a BUILDING owner (the sum is ``unassigned_assets``)."""
+    return {"units": _count(db, BuildingUnit, units_without_ownership_where(), s.unit()),
+            "buildings": _count(db, Building, buildings_without_ownership_where(), s.building())}
+
+
+def building_population_assets(db: Session, s: ScopeSql) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
+    """The assets of the BUILDING population, in scope: (호 ids, ids of buildings WITHOUT a 호 list).
+    A building with a 호 list is represented by its 호 only (as in the provisional rule v0)."""
+    units = set(db.scalars(select(BuildingUnit.id).where(s.unit())))
+    standalone = set(db.scalars(select(Building.id).where(~building_has_units(), s.building())))
+    return units, standalone
+
+
 def unassigned_assets(db: Session, s: ScopeSql | None = None,
                       include_building_lots: bool | None = None) -> dict[str, int]:
     """(Item S) In-scope assets that belong to a population but have NO owner yet, so they create
@@ -165,9 +180,9 @@ def unassigned_assets(db: Session, s: ScopeSql | None = None,
     """
     s = s or scope_sql(db)
     lots = land_counts_building_lots(db) if include_building_lots is None else include_building_lots
-    building = (_count(db, BuildingUnit, units_without_ownership_where(), s.unit())
-                + _count(db, Building, buildings_without_ownership_where(), s.building()))
-    land = _count(db, Parcel, ~parcel_has_land_ownership(), ~parcel_has_building(),
+    split = unassigned_building_split(db, s)
+    building = split["units"] + split["buildings"]
+    land =_count(db, Parcel, ~parcel_has_land_ownership(), ~parcel_has_building(),
                   Parcel.jimok == "대", s.parcel())
     if lots:
         land += _count(db, Parcel, ~parcel_has_land_ownership(), parcel_has_building(), s.parcel())
