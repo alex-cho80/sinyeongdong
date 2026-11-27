@@ -123,6 +123,27 @@ WHERE b.id = r.id;
 - 세대 및 전유부 관리에서 소유자 없는 호의 동의를 고르면(확인 후) 임시 소유자가 생긴다(`docs/09` §3.3 Ruling). 임시 소유자가 있는 동안 공식 동의율은 나오지 않는다. 데이터 검증 "임시 소유자 — 명부 확보 후 확정"과 대시보드 숫자로 남은 수를 확인하고, 명부를 확보하면 이름 확정 또는 실제 소유자로 바꾼다.
 - 되돌리기: `downgrade 0010`(열 제거, 임시 소유자 행 자체는 남음 — 지우려면 먼저 소유자 관리에서 정리). 검증 `test_0011_adds_is_provisional_default_false_and_downgrades`. 운영 DB에는 아직 적용 전.
 
+### 3.6e 0012 (소유자별 동의 · 건물/토지 두 동의율) — **배포 순서 필수**
+
+`docs/09` §0. 개발 DB에는 사용자가 입력한 실제 동의 기록이 있다. **반드시 백업 후** 적용한다(이 변경은 스크래치 DB에서만 시험했고, 개발 DB에는 적용하지 않았다).
+
+1. 백업: `scripts/backup.sh` (복구 시험은 `TARGET_DB=consent_restore_check scripts/restore.sh …`).
+2. 적용 전 건수 확인(기록용):
+   `SELECT count(*) FROM consent_records; SELECT count(*) FROM consent_histories; SELECT count(*) FROM voter_unit_rows WHERE active;`
+   그리고 이전할 수 없는 공유 기록 수: `SELECT count(*) FROM voter_unit_rows u JOIN consent_records r USING (voter_id) WHERE u.active AND jsonb_array_length(u.owner_ids) > 1 AND (r.intent <> 'UNKNOWN' OR r.joint_agree_count IS NOT NULL);`
+3. `alembic upgrade head` (0012). 데이터 이전 규칙:
+   - **활성** 레거시 단위의 기록 중 소유자 1명 단위, 또는 PUBLIC(같은 재산관리청) 단위 → 그 단위의 **모든 소유자**에게 `owner_consents` 행을 만들고 의사·제출·검증·확인일·방법·메모·동의일·수정자를 그대로 복사(version 1). 레거시 기록에는 `migrated_to_owners = true`, 소유자마다 이력 한 줄(`owner_id` + 레거시 `voter_id`, `after.migrated_from_voter_id`, `system: true`).
+   - **PRIVATE 공유 단위(소유자 2명 이상)의 기록은 복사하지 않는다** — "n명 중 m명 동의"만 있어 누가 동의했는지 알 수 없다. 그 소유자들은 재계산 때 `미확인`으로 시작하고, 레거시 기록(의사·공유자 수 그대로)은 데이터 검증 **'이전 방식 공유 동의 기록 — 소유자별 재입력 필요'**(`legacy_joint_consents`)와 동의 대상자 관리의 재검토 목록(`GET /api/admin/consents/superseded`)에 남는다. **공유자 각자의 동의를 다시 입력해야 한다.**
+   - 비활성(이미 대체된) 단위의 기록, 소유자가 지워진 단위의 기록은 옮기지 않고 그대로 둔다. 레거시 기록·이력은 **하나도 지우지 않는다.**
+   - 정책 `land_target_*`은 모두 NULL(토지 목표는 시드하지 않음), `land_count_each_coowner = false`.
+4. 적용 후 확인: `SELECT count(*) FROM owner_consents;` = 이전된 소유자 수, `consent_records` 수는 그대로, `consent_histories` 수 = 이전 + 이전된 소유자 수.
+5. **`python -m app.cli recalc`** (개발 스택 `make recalc`): 레거시 `V-` 단위를 모두 비활성으로 하고 `B-`/`L-` 단위를 만들며, 단위가 생긴 소유자에게 동의 기록(UNKNOWN)을 만들고, `building_rate`/`land_rate`가 있는 스냅샷을 쓴다. 그 전까지 공개·대시보드는 두 동의율 모두 "재계산 전 이전 결과 (잠정)"·산정 불가로 보인다(이전의 합친 동의율을 다른 이름으로 보이지 않음).
+6. 슈퍼관리자가 시스템 설정 → 목표 동의율에서 **토지 목표(예: 30% 이상)를 직접 입력·승인**한다. 그 전까지 토지 동의율은 `LAND_TARGET_NOT_SET`으로 잠정.
+7. 기존 호 소유자에게는 대지권(토지 소유권)이 자동으로 생기지 않는다(자동 생성은 0012 이후 호 소유자 지정·임시 소유자 생성 때만). 기존 다세대의 대지 소유는 소유 정보 화면 또는 가져오기로 입력해야 토지 동의율에 들어간다.
+
+- 이전 방식 동의 가져오기 배치(`voter_id` 기준)는 0012 이후 **되돌릴 수 없다**(409, 그 기록은 더 이상 동의율을 움직이지 않음). 새 동의 가져오기는 `owner_key`(가져온 소유자의 외부 키) 또는 `owner_id` 열을 쓴다.
+- 되돌리기: `alembic downgrade 0011` — `owner_consents`와 소유자별 이력(이전 복사본 포함)을 **지운다**(0012 이후 입력한 동의 손실, 백업 필수), `B-`/`L-` 단위 행을 지우고 열을 되돌린다. 레거시 기록·이력은 업그레이드 전과 같다. 그 뒤 이전 버전에서 `recalc`. 검증 `tests/integration/test_migration_0012.py`(실제 모양의 0011 행, 건수 전·후·다운그레이드 비교, 재업그레이드).
+
 ### 3.6d 동/호 표기 '호호'·'동동' 수정 (데이터 복구 CLI)
 
 - 건축HUB 전유부 값에는 이미 접미사가 붙어 있다(`다동`, `2층302호`). 예전 코드가 '동'/'호'를 한 번 더 붙여 임시 소유자 이름이 `… 다동동 2층302호호 소유자(미확인)`처럼 저장될 수 있었다. 이제 백엔드 `app/services/unit_labels.py`, 프런트 `lib/units.ts` 한 곳에서만 붙이며 이미 끝나면 붙이지 않는다.

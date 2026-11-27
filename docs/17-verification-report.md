@@ -22,6 +22,8 @@
 
 SKIP 1건: `e2e/public.spec.ts:76` "shows the 시험 데이터 banner and real rates on a MOCK-seeded database" — 기본 실행에서는 MOCK 시드를 하지 않으므로 **설계상 SKIP**(수동 시드 필요). 통과가 아니다.
 
+> **0012 (소유자별 동의 · 건물/토지 두 동의율) 1단계(백엔드) 검증은 §13에 있다.**
+
 ## 2. 이번 재실행 원문 (발췌)
 
 명령:

@@ -93,6 +93,12 @@ docker compose --profile e2e run --rm --build e2e      # E2E
 
 `backend/tests/integration/test_co_owner.py`(문서 출력표 모양의 손 fixture: 일련번호 중복 제거·문서화된 요청 변수, 전체 페이지 읽기, 다른 PNU 무시·MIXED, 자료 없음 3종, 소유구분 이름→등급 16종, 오류 코드 매핑·키 제거, 비JSON·503 일시 오류·알 수 없는 형태 진단, 401·잘못된 PNU), `tests/integration/test_co_owner_ref.py`(미리 확인 무기록·감사, 저장·멱등·소유자 미생성·감사에 PNU·일련번호 없음, **추가 필드 미저장**, UNKNOWN 원 코드 보고, 연결 테스트 필요, 재시도·Fatal 중단·차단기), `tests/api/test_co_owner_ref_api.py`(권한·CSRF·기본 미리 확인·404·토지 API 필드), `tests/api/test_co_owner_checks.py`(불일치 경고·동의율 불변·입력 전체 인원 불일치·자료 없음 무경고·국공유지 개인 소유자), `tests/integration/test_migration.py::test_0010_*`, `frontend/tests/co-owner-ref.test.tsx`(실행 화면, 힌트·경고 로직, 검증 목록 열, 토지 목록 열·대화상자, 소유 정보 대화상자 힌트), `frontend/tests/consent-table.test.tsx` "(D′) …".
 
+## 3.5 소유자별 동의 · 건물/토지 두 동의율 (0012)
+
+- 엔진 `backend/tests/engine/test_rates.py`: 기존 단언(0 분모 → null, 미검증 동의서 공식 제외, 이상/초과 계산, 잠정이면 판정 없음 …)은 같은 의도로 **소유자별 입력**으로 옮김. 추가: 파생 결과 표(동의/도달 가능 미확인/보류/도달 불가 비동의, 정확한 분수 3/4), 정책 공유 비율 사용, 공유 단위 공식 = 검증된 구성원 수 기준, 같은 기관 여러 기록 = 전원 동의, 네 칸 합 = 분모, 대지 공유 호 소유자 5명 = 건물 5 + 토지 1, 한 번 입력한 동의가 두 동의율에, `land_count_each_coowner`, 토지 목표 없음 → 토지만 잠정(`LAND_TARGET_NOT_SET`), 토지 목표의 이상/초과, 차단 사유는 두 동의율 모두, 무작위 성질 시험(칸 합·공식 ≤ 의사, 동의 추가 시 단조).
+- API: `test_admin_consents.py`(소유자별 PUT·낙관적 잠금·이력·검증 규칙·역할, 목록의 `population`/`members`/`result`/필터, 이전 PUT 없음, 정책 토지 목표·스위치·짝 검증·토지 목표 없는 승인 허용), `test_joint_counts.py`(공유 파생·기관 기록·`joint_partial` 검증/대시보드/내보내기·공개 칸·이전 스냅샷 미표시·소유자별 가져오기), `test_unit_owner_consent.py`(호 소유자 지정 → 미검증 대지권, 호 2명 = 건물 2·토지 1, 이미 가진 필지 중복 없음), `test_standalone.py`·`test_provisional_owner.py`(임시 소유자 + 대지권, 교체 시 대지권 이동·이전 동의 이력 종료), `test_public.py`(블록별 숨김 독립, 블록별 목표, 토지 목표 없음 사유), `test_legacy_snapshot.py`(0012 이전 스냅샷 → 두 동의율 모두 산정 불가, 레거시 공유 기록 재입력 목록), `test_imports.py`(owner_id/owner_key 가져오기, 0012 이전 배치 되돌리기 409).
+- 마이그레이션 `backend/tests/integration/test_migration_0012.py`: **스크래치 DB**(`consent_migration_test`)에 실제 모양의 0011 행(사용자, 소유자 8, 필지·건물·호·소유권, 레거시 단위 8개와 기록 8·이력 7, 승인 정책, 레거시 스냅샷) → 0012: 기록·단위·소유자·소유권·스냅샷·정책 수 **불변**, 이력 = 7 + 이전된 소유자 6, 단일·기관 단위 값 그대로 복사, 공유 단위 미복사·기록 그대로, 비활성·소유자 없는 단위 미복사, 토지 목표 NULL, 제약(소유자당 1행, 이력 주체, 토지 목표+연산자) → 다운그레이드 후 건수·이력 행이 업그레이드 전과 **동일** → 재업그레이드 동일. 이어서 앱 재구성으로 레거시 단위 비활성·두 모집단 생성·공유 소유자 UNKNOWN 시작 확인.
+
 ## 4. 검증하지 않은 것
 
 실제 공공 API 키·응답, HTTPS/TLS 프록시 뒤 배포, 실제 GPU, 운영 DB로의 백업 복구, 다중 워커, 실제 사용자 규모 부하, 자동 접근성 검사(axe), 실제 Safari/모바일 기기.
