@@ -345,6 +345,8 @@ def test_roster_intent_never_overrides_a_recorded_intent(sclient, login_as, up, 
     assert s["consents_to_apply"] == 0 and s["intent_notes"] == 1
     item = rows_of(sclient, r.json()["id"])[2]
     assert [n["code"] for n in item["notes"]] == ["INTENT_DIFFERS"]
+    assert s["note_rows"] == 1  # applied (이름 확정) but listed under 확인 필요 as well
+    assert 2 in rows_of(sclient, r.json()["id"], "review") and not rows_of(sclient, r.json()["id"], "ok")
     assert approve(sclient, csrf, r.json()["id"]).status_code == 200
     db_session.expire_all()
     rec = db_session.scalar(select(OwnerConsent).where(OwnerConsent.owner_id == pid))

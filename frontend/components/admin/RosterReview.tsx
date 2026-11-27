@@ -75,8 +75,8 @@ export function RosterReview({ batch, canApprove, busy, onBatch, onApprove, onDi
 
   const tabs: [RosterFilter, string, number][] = [
     ["all", "전체", s.rows],
-    ["review", "확인 필요", c.review_rows + s.error_rows + s.duplicates + c.intent_notes],
-    ["ok", "OK", c.ok_rows],
+    ["review", "확인 필요", c.review_rows + s.error_rows + s.duplicates + (c.note_rows ?? 0)],
+    ["ok", "OK", c.ok_rows - (c.note_rows ?? 0)],
   ];
   const total = rows.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE));
@@ -298,7 +298,7 @@ function RowView({ r, disabled, decide }: { r: RosterRow; disabled: boolean; dec
             ))}
           </select>
         )}
-        {r.existing.length > 0 && r.group && (
+        {r.existing.length > 0 && r.group && r.action !== "RENAME" && (
           <select
             aria-label={`${r.row}행 소유자 선택`}
             disabled={disabled}

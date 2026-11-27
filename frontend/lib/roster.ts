@@ -21,6 +21,8 @@ export interface RosterCounts {
   decisions_required: number;
   consents_to_apply: number;
   intent_notes: number;
+  /** applied rows that still carry a note (also listed under 확인 필요) */
+  note_rows?: number;
   same_name_owners: number;
   sig?: string;
 }

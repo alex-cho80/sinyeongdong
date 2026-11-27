@@ -634,6 +634,8 @@ def plan(db: Session, entries: list[dict], decisions: dict | None) -> tuple[dict
         "decisions_required": decisions_required,
         "consents_to_apply": sum(1 for t in targets.values() if t["consent_patch"]),
         "intent_notes": sum(1 for e in live if any(n.startswith("INTENT") for n in e["plan"]["notes"])),
+        # applied rows that still carry a note (shown under 확인 필요 too)
+        "note_rows": sum(1 for e in live if e["plan"]["action"] != "SKIP" and e["plan"]["notes"]),
         "same_name_owners": same_name,
     }
     summary["sig"] = _sig({
@@ -841,11 +843,15 @@ def rollback_conflicts(db: Session, batch) -> list[dict]:
         if o is None:
             continue
         reason = None
-        ver = db.scalar(select(OwnerConsent.version).where(OwnerConsent.owner_id == o.id))
+        rec = db.execute(select(OwnerConsent.version, OwnerConsent.intent)
+                         .where(OwnerConsent.owner_id == o.id)).first()
+        recorded = undo.get("consent_versions", {}).get(oid)
+        # a record the rebuild created later (no unit at approve time) and nobody edited is fine
+        untouched_new = recorded is None and rec is not None and rec[0] == 1 and Intent(rec[1]) is Intent.UNKNOWN
         others = db.scalars(select(Ownership.id).where(Ownership.owner_id == o.id)).all()
         if changed(o, fp):
             reason = "edited_since_import"
-        elif ver != undo.get("consent_versions", {}).get(oid):
+        elif (rec[0] if rec else None) != recorded and not untouched_new:
             reason = "has_consent_history"
         elif any(i not in created_owns for i in others):
             reason = "referenced_by_other_rows"
