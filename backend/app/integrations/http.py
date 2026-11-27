@@ -32,6 +32,22 @@ def safe_get(
 
     Error messages never include the URL, query string or headers (they may carry keys).
     """
+    return safe_request("GET", url, params=params, headers=headers, timeout_s=timeout_s,
+                        transport=transport)
+
+
+def safe_request(
+    method: str,
+    url: str,
+    *,
+    params: dict | None = None,
+    headers: dict | None = None,
+    json_body: object | None = None,
+    timeout_s: float = 10,
+    transport: httpx.BaseTransport | None = None,
+) -> httpx.Response:
+    """``safe_get`` for any method (GitHub Pages publishing needs PUT with a JSON body): same SSRF
+    guard (one lookup, DNS pinning), no redirects, capped bodies, mapped errors."""
     host, addrs = net.resolve_validated(url)  # one lookup; every address validated
     base = httpx.URL(url)
     merged = dict(headers or {})
@@ -44,7 +60,8 @@ def safe_get(
         for ip in addrs:
             try:
                 req = client.build_request(
-                    "GET", base.copy_with(host=ip), params=params, headers=merged,
+                    method, base.copy_with(host=ip), params=params, headers=merged,
+                    json=json_body,
                     extensions={"sni_hostname": host},  # SNI + cert check use the hostname
                 )
                 raw = client.send(req, stream=True)

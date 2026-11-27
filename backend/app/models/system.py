@@ -15,6 +15,9 @@ class ServiceKind(str, Enum):
     LAND_REGISTER = "LAND_REGISTER"
     CUSTOM = "CUSTOM"
     MOCK = "MOCK"
+    # (0015) the GitHub token that publishes the public snapshot to GitHub Pages (docs/21). Not a
+    # public-data source: managed only by /api/admin/publish/*, never listed, tested or synced.
+    GITHUB_PAGES = "GITHUB_PAGES"
 
 
 class BatchStatus(str, Enum):
