@@ -106,6 +106,22 @@ class PolicyIn(Strict):
         min_length=1, max_length=50
     )
     approved: bool = False
+    # Why this version was made, typed by the user (settings screen requires it; optional
+    # for older clients). Kept as text in the policy.create audit row, never elsewhere.
+    change_reason: str | None = Field(default=None, max_length=500)
+    # Optimistic concurrency: the newest version number the client saw (0 = none yet).
+    # When given and another version was created since, the PUT is refused with 409.
+    expected_latest_version: int | None = Field(default=None, ge=0)
+    # The earlier version whose values the form was prefilled from (audit only).
+    based_on_version: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def _reason_not_blank(self):
+        if self.change_reason is not None:
+            self.change_reason = self.change_reason.strip()
+            if not self.change_reason:
+                raise ValueError("change_reason must not be blank")
+        return self
 
     @model_validator(mode="after")
     def _approved_needs_target(self):

@@ -18,6 +18,7 @@ from app.engine.rates import explain_unit
 from app.engine.types import Intent
 from app.models import (
     AssetType,
+    AuditLog,
     Building,
     BuildingParcel,
     BuildingUnit,
@@ -299,7 +300,10 @@ def _frac_text(f) -> str | None:
     return None if f is None else f"{f.numerator}/{f.denominator}"
 
 
-def _policy_out(p: ConsentPolicy, approver_email: str | None = None) -> dict:
+def _policy_out(
+    p: ConsentPolicy, approver_email: str | None = None, created: dict | None = None
+) -> dict:
+    created = created or {}
     return {
         "id": p.id,
         "version": p.version,
@@ -319,7 +323,32 @@ def _policy_out(p: ConsentPolicy, approver_email: str | None = None) -> dict:
         "area_requirement_applies": p.area_requirement_applies,
         "law_refs": p.law_refs,
         "created_at": p.created_at,
+        # from the policy.create audit row (no extra column): who made the version and why
+        "created_by_email": created.get("email"),
+        "change_reason": created.get("reason"),
+        "based_on_version": created.get("based_on"),
     }
+
+
+def _creation_info(db: Session, versions: list[int]) -> dict[int, dict]:
+    """version -> {email, reason, based_on} read from the policy.create audit rows."""
+    if not versions:
+        return {}
+    rows = db.execute(
+        select(AuditLog.target, AuditLog.actor_id, AuditLog.detail)
+        .where(AuditLog.action == "policy.create",
+               AuditLog.target.in_([f"policy:{v}" for v in versions]))
+    ).all()
+    emails = _emails(db, {a for _, a, _ in rows})
+    out: dict[int, dict] = {}
+    for target, actor, detail in rows:
+        d = detail if isinstance(detail, dict) else {}
+        out[int(target.split(":", 1)[1])] = {
+            "email": emails.get(actor),
+            "reason": d.get("reason") if isinstance(d.get("reason"), str) else None,
+            "based_on": d.get("based_on") if isinstance(d.get("based_on"), int) else None,
+        }
+    return out
 
 
 @router.get("/policies")
@@ -327,9 +356,10 @@ def list_policies(_: User = Depends(READ), db: Session = Depends(get_session)):
     rows = db.scalars(select(ConsentPolicy).order_by(ConsentPolicy.version.desc())).all()
     active = svc.current_policy(db)
     who = _emails(db, {p.approved_by for p in rows})
+    made = _creation_info(db, [p.version for p in rows])
     return _json({
         "active": {**svc.policy_json(active), "provisional": not active.approved},
-        "items": [_policy_out(p, who.get(p.approved_by)) for p in rows],
+        "items": [_policy_out(p, who.get(p.approved_by), made.get(p.version)) for p in rows],
     })
 
 
@@ -351,7 +381,13 @@ def put_policy(
         raise HTTPException(status_code=422, detail=svc.AREA_RULE_NOT_IMPLEMENTED)
     try:
         svc.acquire_lock(db)  # serialise version allocation
-        version = (db.scalar(select(func.max(ConsentPolicy.version))) or 0) + 1
+        latest = db.scalar(select(func.max(ConsentPolicy.version))) or 0
+        if body.expected_latest_version is not None and body.expected_latest_version != latest:
+            # someone else saved a version since this form was opened (concurrent edit)
+            raise HTTPException(status_code=409, detail="policy changed")
+        if body.based_on_version is not None and body.based_on_version > latest:
+            raise HTTPException(status_code=422, detail="policy not found")
+        version = latest + 1
         p = ConsentPolicy(
             version=version,
             approved=body.approved,
@@ -367,17 +403,20 @@ def put_policy(
         )
         db.add(p)
         db.flush()
-        write_audit(
-            db, actor.id, "policy.create", f"policy:{version}",
-            {"version": version, "approved": body.approved},
-        )
+        detail: dict = {"version": version, "approved": body.approved}
+        if body.change_reason is not None:  # user-typed reason: the only free text kept here
+            detail["reason"] = body.change_reason
+        if body.based_on_version is not None:
+            detail["based_on"] = body.based_on_version
+        write_audit(db, actor.id, "policy.create", f"policy:{version}", detail)
         if body.approved:  # a draft is not a calculation input
             hooks.after_data_change(db)
         db.commit()
     except Exception:
         db.rollback()
         raise
-    return _json(_policy_out(p, actor.email if body.approved else None), 201)
+    made = {"email": actor.email, "reason": body.change_reason, "based_on": body.based_on_version}
+    return _json(_policy_out(p, actor.email if body.approved else None, made), 201)
 
 
 @router.post("/policies/{version}/approve")

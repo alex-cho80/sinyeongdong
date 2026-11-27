@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { CheckField, FormError, SaveStatus, TextField } from "@/components/admin/form-bits";
 import { STICKY_TD, TableFrame } from "@/components/admin/list-controls";
+import { TargetRateCard } from "@/components/admin/TargetRateCard";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
@@ -328,6 +329,7 @@ export function PoliciesPanel() {
 
   return (
     <div className="space-y-4">
+      <TargetRateCard data={data} />
       <Effective active={active} />
       <Explanation />
       <SaveStatus message={status} />
