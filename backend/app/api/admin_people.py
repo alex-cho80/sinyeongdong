@@ -145,6 +145,15 @@ def _require_contact_role(actor: User) -> None:
 
 
 # ---- owners -----------------------------------------------------------------
+@router.get("/agencies")
+def list_agencies(_: User = Depends(READ), db: Session = Depends(get_session)):
+    """재산관리청 names already in use (the PUBLIC owners' grouping key), for the owner dialog's
+    suggestions so a repeated agency is typed identically. Names only (no owner data)."""
+    names = db.scalars(select(Owner.agency_id).where(Owner.agency_id.is_not(None))
+                       .distinct().order_by(Owner.agency_id))
+    return {"items": [n for n in names if n]}
+
+
 @router.get("/owners")
 def list_owners(
     q: str | None = Query(default=None, max_length=200),

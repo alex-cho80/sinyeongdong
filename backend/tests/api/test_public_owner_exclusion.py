@@ -168,3 +168,46 @@ def test_correcting_an_owner_kind_is_audited_and_recalculates(sclient, login_as,
     csrf = login_as("READ_ONLY")
     assert sclient.put(f"/api/admin/people/owners/{t.id}", json={"kind": "PRIVATE"},
                        headers={H: csrf}).status_code == 403
+
+
+# ---- 재산관리청 is a NAME the user types (grouping key), not an official code ------------------------
+OWNERS = "/api/admin/people/owners"
+
+
+def test_korean_agency_names_are_accepted_normalised_and_suggested(sclient, login_as, db_session):
+    csrf = login_as("ADMIN")
+    r = sclient.post(OWNERS, json={"kind": "PUBLIC", "display_name": "서울특별시", "agency_id": "  서울특별시  "},
+                     headers={H: csrf})
+    assert r.status_code == 201, r.text
+    assert r.json()["agency_id"] == "서울특별시"  # trimmed
+    r = sclient.post(OWNERS, json={"kind": "PUBLIC", "display_name": "서울시 도로", "agency_id": "서울 \t 특별시   도로과"},
+                     headers={H: csrf})
+    assert r.status_code == 201 and r.json()["agency_id"] == "서울 특별시 도로과"  # inner whitespace collapsed
+    # older English/ID values stay valid
+    r = sclient.post(OWNERS, json={"kind": "PUBLIC", "display_name": "기관", "agency_id": "SEOUL-01"}, headers={H: csrf})
+    assert r.status_code == 201 and r.json()["agency_id"] == "SEOUL-01"
+    # control characters and over-long names are refused; blank is "missing" for PUBLIC
+    for bad in ("서울\x00특별시", "서울\x1b특별시", "가" * 65, "   "):
+        assert sclient.post(OWNERS, json={"kind": "PUBLIC", "display_name": "x", "agency_id": bad},
+                            headers={H: csrf}).status_code == 422, bad
+    # an edit: PRIVATE -> PUBLIC with a Korean name, normalised the same way
+    o = sclient.post(OWNERS, json={"kind": "PRIVATE", "display_name": "종로구청"}, headers={H: csrf}).json()
+    r = sclient.put(f"{OWNERS}/{o['id']}", json={"kind": "PUBLIC", "agency_id": " 종로구 "}, headers={H: csrf})
+    assert r.status_code == 200 and r.json()["agency_id"] == "종로구"
+    # suggestions: the names in use, distinct and sorted, for every admin role
+    login_as("READ_ONLY")
+    got = sclient.get("/api/admin/people/agencies").json()["items"]
+    assert set(got) == {"서울특별시", "서울 특별시 도로과", "SEOUL-01", "종로구"} and len(got) == 4
+
+
+def test_the_same_agency_name_is_one_unit_different_names_are_separate(db_session):
+    from app.schemas.admin import OwnerCreate
+
+    db = db_session
+    ms = [OwnerCreate.model_validate({"kind": "PUBLIC", "display_name": n, "agency_id": a})
+          for n, a in (("서울시 1", "서울특별시 "), ("서울시 2", " 서울특별시"), ("종로구", "종로구"))]
+    for i, m in enumerate(ms):
+        o = f.owner(db, m.display_name, kind=OwnerKind.PUBLIC, agency=m.agency_id)
+        f.parcel(db, f"11110182001003{i:05d}", o, jimok="대")
+    land = f.rebuild_and_recalc(db).result["land_rate"]
+    assert land["denominator"] == 2  # 서울특별시 (two records, one name) + 종로구

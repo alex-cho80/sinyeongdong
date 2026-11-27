@@ -121,6 +121,11 @@ docker compose --profile e2e run --rm --build e2e      # E2E
 - Vitest: 대화상자 체크박스(기본 해제, 문구, 확인 창, 전송, 수정 시 비교표), 카드 표시, 대시보드 '산정 제외(국·공유지 소유자)' 행(옵션 꺼지면 없음), 소유자 목록 '산정 제외(공공)'(옵션 켜졌을 때만), 종류 변경 시 기관 ID 함께 전송, 공개 현황 읽는 법 문장(옵션 켜졌을 때만).
 - e2e `owner-populations.spec.ts` (0014): 건물 없는 대지의 PUBLIC 소유자 — 기본 산정, 옵션 켜면 제외(토지만 목록 배지, 대시보드 행), 끄면 다시 산정.
 
+## 3.5d 재산관리청 이름 입력 (소유자 관리)
+
+- API `test_public_owner_exclusion.py::test_korean_agency_names_are_accepted_normalised_and_suggested`: 한글 이름 허용, 앞뒤 공백 제거·연속 공백 축소, 기존 영문/코드 값 유효, 제어 문자·65자·공백만은 422, PRIVATE→PUBLIC 수정도 같은 정규화, `GET /people/agencies` 목록(READ_ONLY 포함). `…same_agency_name_is_one_unit…`: 공백만 다른 같은 이름 = 한 단위, 다른 이름 = 다른 단위.
+- Vitest `owners.test.tsx`: 라벨 '재산관리청 이름 (예: 서울특별시, 종로구, 국토교통부)'과 도움말(접근성 설명), '기관 ID' 문구 없음, 기관처럼 보이는 표시명(서울특별시)이면 종류를 공공으로 바꿀 때 미리 채움(수정 가능), 사람 이름(김민구)은 채우지 않음, 저장 시 공백 정리, 이미 쓰인 이름 자동 완성(datalist).
+
 ## 4. 검증하지 않은 것
 
 실제 공공 API 키·응답, HTTPS/TLS 프록시 뒤 배포, 실제 GPU, 운영 DB로의 백업 복구, 다중 워커, 실제 사용자 규모 부하, 자동 접근성 검사(axe), 실제 Safari/모바일 기기.

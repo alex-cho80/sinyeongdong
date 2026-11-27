@@ -50,7 +50,7 @@ describe("owners", () => {
 
     await user.selectOptions(kind, "PUBLIC");
     await user.click(within(dialog).getByRole("button", { name: "저장" }));
-    expect(await within(dialog).findByText(/재산관리청\(기관 ID\)을 입력/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/재산관리청 이름을 입력해야 합니다/)).toBeInTheDocument();
     expect(api.of("POST", /owners$/)).toHaveLength(0);
 
     await user.type(within(dialog).getByLabelText(/재산관리청/), "A-1");
@@ -78,20 +78,54 @@ describe("owners", () => {
     expect(screen.queryByTestId("public-excluded-badge")).toBeNull();
   });
 
-  it("(0014) changing an owner's kind to PUBLIC sends the 재산관리청 with it", async () => {
+  it("(0014) 종류 → 공공 on '서울특별시': the 재산관리청 이름 is prefilled from the 표시명 (editable), labelled as a name, with suggestions", async () => {
     const user = userEvent.setup();
-    const api = stubFetch("ADMIN", (c) => (c.method === "PUT" ? json(owner({ kind: "PUBLIC", agency_id: "SEOUL" })) : base([owner({ display_name: "서울특별시" })])(c)));
+    const api = stubFetch("ADMIN", (c) => {
+      if (c.path === "/api/admin/people/agencies") return json({ items: ["서울특별시", "종로구"] });
+      if (c.method === "PUT") return json(owner({ kind: "PUBLIC", agency_id: "서울특별시" }));
+      return base([owner({ display_name: "서울특별시" })])(c);
+    });
     renderWithClient(<OwnersView />);
     await screen.findByRole("rowheader", { name: /서울특별시/ });
     await user.click(screen.getByRole("button", { name: "서울특별시 수정" }));
     const dialog = await screen.findByRole("dialog", { name: "소유자 수정" });
     await user.selectOptions(within(dialog).getByLabelText("종류") as HTMLSelectElement, "PUBLIC");
-    await user.click(within(dialog).getByRole("button", { name: "저장" }));
-    expect(await within(dialog).findByText(/재산관리청\(기관 ID\)을 입력/)).toBeInTheDocument();
-    await user.type(within(dialog).getByLabelText(/재산관리청/), "SEOUL");
+    const field = within(dialog).getByLabelText(/재산관리청 이름 \(예: 서울특별시, 종로구, 국토교통부\)/);
+    expect(field).toHaveValue("서울특별시");
+    expect(field).toHaveAccessibleDescription(
+      "같은 재산관리청은 같은 이름으로 입력하세요. 이 이름이 같으면 한 곳으로, 다르면 각각 다른 곳으로 산정됩니다. 정식 기관 코드가 아니라 구분용 이름입니다.",
+    );
+    expect(dialog).not.toHaveTextContent("기관 ID");
+    const options = await waitFor(() => {
+      const o = [...within(dialog).getByTestId("agency-suggestions").querySelectorAll("option")].map((x) => x.value);
+      expect(o).toHaveLength(2);
+      return o;
+    });
+    expect(options).toEqual(["서울특별시", "종로구"]);
     await user.click(within(dialog).getByRole("button", { name: "저장" }));
     await waitFor(() => expect(api.of("PUT", /owners\/o1$/)).toHaveLength(1));
-    expect(api.of("PUT", /owners\/o1$/)[0]!.body).toMatchObject({ kind: "PUBLIC", agency_id: "SEOUL" });
+    expect(api.of("PUT", /owners\/o1$/)[0]!.body).toMatchObject({ kind: "PUBLIC", agency_id: "서울특별시" });
+  });
+
+  it("(0014) a person-like 표시명 is not prefilled; the typed 재산관리청 이름 is trimmed and spaces collapsed", async () => {
+    const user = userEvent.setup();
+    const api = stubFetch("ADMIN", (c) => {
+      if (c.path === "/api/admin/people/agencies") return json({ items: [] });
+      if (c.method === "PUT") return json(owner({ kind: "PUBLIC", agency_id: "종로구 청" }));
+      return base([owner({ display_name: "김민구" })])(c);
+    });
+    renderWithClient(<OwnersView />);
+    await user.click(await screen.findByRole("button", { name: "김민구 수정" }));
+    const dialog = await screen.findByRole("dialog", { name: "소유자 수정" });
+    await user.selectOptions(within(dialog).getByLabelText("종류") as HTMLSelectElement, "PUBLIC");
+    const field = within(dialog).getByLabelText(/재산관리청 이름/);
+    expect(field).toHaveValue("");
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    expect(await within(dialog).findByText("공공 소유자는 재산관리청 이름을 입력해야 합니다.")).toBeInTheDocument();
+    await user.type(field, "  종로구    청 ");
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(api.of("PUT", /owners\/o1$/)).toHaveLength(1));
+    expect(api.of("PUT", /owners\/o1$/)[0]!.body).toMatchObject({ kind: "PUBLIC", agency_id: "종로구 청" });
   });
 
   it("contact column/field absent for non-admin", async () => {
