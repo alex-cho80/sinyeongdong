@@ -93,3 +93,54 @@ Checks kept: contrast (navy/ink/muted on white/#F8FAFC ≥ 4.5:1; marker navy on
 
 (M) shots are of the first load: 375/768 show the details collapsed, 1280 open. The provisional row now carries
 the seed's synthetic approved 3/4 target (marker, no verdict).
+
+## (0012) Two rates in one hero — supersedes the hero/screens above
+
+Contract: `two-rates-api.md` §5 (`building` / `land` blocks, no combined rate). Design pass with `ui-ux-pro-max`
+(`--domain chart "comparison two metrics side by side progress toward goal target marker"` → *Bullet chart*,
+target = dark 3px marker, value labelled beside it; `--domain chart "two series line chart trend"` → distinct
+carriers per series, so the two trends stay **two small charts** with their own sr-only tables;
+`--domain ux` → mobile-first, stack on small screens, 44px targets). Source: `components/public/ConsentHero.tsx`
+(`ConsentHero` + `RateColumn`), `PublicDashboard.tsx`.
+
+1. **Hero = one card** (top accent border) titled `동의율 현황` (h2) + "건물과 토지는 따로 계산합니다 (합치지 않음)".
+   Inside, two columns (`md:grid-cols-2`, vertical divider; **stacked below 768px, 건물 first**):
+   `건물 동의율` (h3, "건물·호 소유자 기준") and `토지 동의율` (h3, "토지 소유자 수 기준"). Each column:
+   - **chip** 잠정 / 공식 / 미확정 — 공식 only when the official rate is a number (OFFICIAL with a withheld rate: no chip);
+   - **달성 동의율** numeral (text-5xl/6xl) + basis line (`의사 확인 기준 · 잠정` / `공식 동의율 · 의사 확인 기준 n%`);
+   - **목표 동의율** beside it as a **percent only** (`75%`, `약 66.7%`) + "승인된 정책 기준", only with that
+     population's approved `target`; without one the foot line `ⓘ 목표 동의율은 정책 승인 후 표시됩니다` (건물) /
+     `ⓘ 토지 목표 동의율은 정책에서 정해지면 표시됩니다` (토지);
+   - **thick bar** (h-6) with the target marker (`목표 30%`) only with a target; aria-valuetext keeps 이상/초과;
+   - **verdict** only for an OFFICIAL figure with a target: `목표까지 13.8%p` (+ `추가 동의 37건 필요`) or
+     `목표 도달 (공식)`; otherwise the explicit **no-verdict line** (`data-testid="no-verdict"`): 잠정 수치라… /
+     공식 동의율이 비공개라… / 목표가 정해지지 않아… / 동의율이 없어… (the empty state shows its panel instead);
+   - missing rate = the three (K) headlines per column (`아직 자료 없음` + panel, `일부 집계 비공개` + reason +
+     `동의 확인 n건` (+ band box when enabled), `산정 불가(검증 전)`); hiding is per population;
+   - `공식 동의율이 아닌 이유` (amber) per column with that block's own `provisional_reasons`.
+2. **자세한 현황 보기** (unchanged disclosure): per-population composition cards (`건물 동의율 동의 현황` /
+   `토지 동의율 동의 현황`, basis + `동의 대상 n단위 / n명(단위)`, legend list named per population), KPI cards
+   (건물/토지 동의 대상, 건물/토지 추가 필요 동의 + area figures), two trend charts, 건축물 유형별, 현황 읽는 법.
+3. **현황 읽는 법** adds: `건물 동의율과 토지 동의율` (따로, 합치지 않음, 목표도 각각), `한 사람의 동의는 두 동의율에
+   모두` (건물과 토지를 함께 가진 사람의 동의는 한 번 확인되면 두 동의율에 모두 반영), `토지는 소유자 수 기준`
+   (면적 아님; 공유는 공유자 기준을 채워야 동의).
+
+Data rules kept: unknown ≠ 0% (no bar/percent without a number), 미확인 ≠ 비동의, 보류 ≠ 미확인, 공식 badge only
+with a number, no verdict for a provisional figure, no personal data, no external requests, Pretendard self-hosted,
+contrast ≥ 4.5:1, 44px summary, focus ring, reduced motion. With the dev `PUBLIC_MIN_CELL=1` nothing is hidden;
+the suppressed shots use a synthetic `min_cell: 5` response.
+
+### Screens (0012; `SCREENSHOTS=1 npx playwright test e2e/public-screens.spec.ts`; synthetic data)
+
+| State | 375 | 768 | 1280 |
+|---|---|---|---|
+| Empty DB | ![](../screens/public-empty-375.png) | ![](../screens/public-empty-768.png) | ![](../screens/public-empty-1280.png) |
+| MOCK seed (건물 잠정 + 목표 75%, 토지 잠정 목표 없음) | ![](../screens/public-provisional-375.png) | ![](../screens/public-provisional-768.png) | ![](../screens/public-provisional-1280.png) |
+| Provisional both, both targets | ![](../screens/public-provisional-both-375.png) | ![](../screens/public-provisional-both-768.png) | ![](../screens/public-provisional-both-1280.png) |
+| Official both, both targets | ![](../screens/public-official-both-375.png) | ![](../screens/public-official-both-768.png) | ![](../screens/public-official-both-1280.png) |
+| One target missing (건물 공식, 토지 잠정 목표 미설정) | ![](../screens/public-land-target-missing-375.png) | ![](../screens/public-land-target-missing-768.png) | ![](../screens/public-land-target-missing-1280.png) |
+| No approved target | ![](../screens/public-no-target-375.png) | ![](../screens/public-no-target-768.png) | ![](../screens/public-no-target-1280.png) |
+| Suppressed (건물 block, min_cell 5) | ![](../screens/public-suppressed-375.png) | ![](../screens/public-suppressed-768.png) | ![](../screens/public-suppressed-1280.png) |
+| Suppressed + band 45 | ![](../screens/public-suppressed-band-375.png) | ![](../screens/public-suppressed-band-768.png) | ![](../screens/public-suppressed-band-1280.png) |
+
+`public-official-target-*.png` are pre-0012 shots (one combined rate) kept for history only.
