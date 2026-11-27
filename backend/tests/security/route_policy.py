@@ -139,6 +139,8 @@ POLICY: dict[tuple[str, str], Policy] = {
     ("POST", "/api/admin/imports/{batch_id}/approve"): _s(ADMIN_SET, True),
     ("POST", "/api/admin/imports/{batch_id}/discard"): _s(DATA_WRITE, True),
     ("POST", "/api/admin/imports/{batch_id}/rollback"): _s(ADMIN_SET, True),
+    ("GET", "/api/admin/imports/{batch_id}/roster-rows"): _s(ALL5),
+    ("POST", "/api/admin/imports/{batch_id}/roster-decisions"): _s(DATA_WRITE, True),
     # ---- connections (external API keys) --------------------------------------
     ("GET", "/api/admin/connections"): _s(ALL5),
     ("GET", "/api/admin/connections/templates"): _s(ALL5),

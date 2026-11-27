@@ -411,11 +411,16 @@ def test_requests_carrying_rrn_style_fields_are_rejected(
                      data={"kind": "owners"}, headers={H: csrf})
     assert r.status_code in (201, 422)
     if r.status_code == 201:
-        # an unknown "rrn" column is dropped, never read: not echoed, not stored anywhere
+        # (item U) a personal-identifier column is REFUSED (row error, cells never read): not
+        # echoed, not stored anywhere; the rows can only be approved by skipping them
         assert not has_token(r.text, "900101-1234567") and not has_token(r.text, "900101")
+        assert r.json()["summary"]["error_rows"] == 1
+        assert r.json()["summary"]["errors"][0]["field"] == "personal_id"
         bid = r.json()["id"]
         assert sclient.post(f"/api/admin/imports/{bid}/approve",
-                            json={"skip_error_rows": False}, headers={H: csrf}).status_code == 200
+                            json={"skip_error_rows": False}, headers={H: csrf}).status_code == 409
+        assert sclient.post(f"/api/admin/imports/{bid}/approve",
+                            json={"skip_error_rows": True}, headers={H: csrf}).status_code == 200
         assert "900101" not in sclient.get(f"/api/admin/imports/{bid}").text
     assert not [t for t, row in _all_rows(db_session) if "900101" in row]
 
