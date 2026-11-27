@@ -104,6 +104,15 @@
 - 오류: 토지임야(§3)와 같은 10개 코드(URL_TYPE … UNKNOWN_ERROR). 성공·"자료 없음" 봉투는 실제 키 없이 **미검증**(§3의 `response` 봉투 totalCount 0 패턴과 같을 것으로 추정).
 - 개인정보: 소유구분과 공유인 수는 개인 식별 정보가 아니지만, 공유인일련번호를 필지와 묶으면 소유 관계 정보가 된다 — 쓰게 되면 관리자 전용, 감사는 건수만.
 
+## 3b. 연속지적도 — V-World 2D 데이터 API (`req/data`, `LP_PA_CBND_BUBUN`)
+
+- 공식 레퍼런스: https://www.vworld.kr/dev/v4dv_2ddataguide2_s002.do?svcIde=cadastral (2D데이터 API 2.0, 연속지적도, 제공처 국토교통부, 갱신일 2026-11-16; 2026-11-27 열람). 요청 URL `https://api.vworld.kr/req/data`.
+- 요청파라미터(공식 표): `service`(O, data 기본), `version`(O, 2.0 기본), `request`(M, `GetFeature`), `key`(M), `format`(O, json 기본/xml), `errorFormat`(O), `size`(O, 기본 10, 1~1000), `page`(O, 기본 1), `data`(M, `LP_PA_CBND_BUBUN`), `geomFilter`(표에는 M이지만 "단일검색=Y" 속성인 `pnu`를 attrFilter에 넣으면 생략 가능), `attrFilter`(형식 `속성명:연산자:값`, 예 **`pnu:=:<19자리>`**), `columns`, `geometry`(true 기본), `attribute`(true 기본), `buffer`, **`crs`(O, 기본 EPSG:4326)**, `callback`, `domain`(O, 키 발급 시 URL).
+- 속성(공식 표): `pnu`, `jibun`, `bonbun`, `bubun`, `ag_geom`, `addr`, `gosi_year`, `gosi_month`, `jiga`(지가). **이 시스템은 도형과 `pnu`(대조용)만 쓰고 나머지 속성(공시지가 등)은 저장·기록하지 않는다.**
+- 응답: `response.status` = `OK` / `NOT_FOUND`(결과없음) / `ERROR`, `record{total,current}`, `page{total,current,size}`, `result`(json이면 GeoJSON). 오류 응답 `error{level, code, text}`, 코드 PARAM_REQUIRED, INVALID_TYPE, INVALID_RANGE, INVALID_KEY, INCORRECT_KEY, UNAVAILABLE_KEY, OVER_REQUEST_LIMIT, SYSTEM_ERROR, UNKNOWN_ERROR. 지원좌표계 EPSG:4326(기본)·4019·3857/900913·5180/5185·5181/5186·5182·5183/5187·5184/5188·5179.
+- **실측(조정자, 2026-11-27, 토지대장 연결의 같은 키·도메인)**: `service=data, request=GetFeature, data=LP_PA_CBND_BUBUN, attrFilter=pnu:=:<pnu>, format=json, crs=EPSG:4326, size=5` → HTTP 200, `{"response":{"status":"OK",…,"result":{"featureCollection":{"features":[{"type":"Feature","geometry":{"type":"MultiPolygon","coordinates":[[[[126.96…,37.60…],…]]]},"properties":{…}}]}}}}` — featureCollection에 `crs` 멤버 없음, 좌표는 경도,위도 순. `NOT_FOUND`·`ERROR` 봉투는 **실측 안 됨**(공식 표대로 방어적으로 해석; 비JSON은 일시 오류로 재시도).
+- 시스템 반영: 별도 관리자 실행(`POST /api/admin/gis/fetch-parcel-shapes/{district_id}`, 기본 미리 확인)만, 정기 동기화에 넣지 않는다. 토지대장 연결(테스트 성공)의 키·도메인을 그대로 쓰며, 그 연결 주소의 호스트에 `/req/data`를 붙인다. 검증(GeoJSON 규칙·대한민국 범위·유효성·축 순서 의심), 파일로 올린 도형은 덮어쓰지 않음, 대장 면적과 10% 넘게 다르면 경고만, 공식 정비구역 경계는 만들거나 바꾸지 않음. `parcels.geom_source = API_VWORLD_CBND`(마이그레이션 0008).
+
 ## 4. PNU(고유번호) 구성과 platGbCd 대응 — 근거
 
 1. 「부동산종합공부시스템 운영 및 관리규정」(국토교통부 훈령 제1965호, 2026.6.30) 제19조①: "고유번호는 행정구역코드 10자리(시ㆍ도 2, 시ㆍ군ㆍ구 3, 읍ㆍ면ㆍ동 3, 리 2), 대장구분 1자리, 본번 4자리, 부번 4자리를 합한 19자리로 구성한다." (국가법령정보, korean-law MCP로 조회)

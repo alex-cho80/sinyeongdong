@@ -57,6 +57,10 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend pyt
 - HTTPS 리버스 프록시를 앞에 두면 Next가 보는 그 프록시 주소도 `FORWARDED_ALLOW_IPS`에 추가합니다(빠뜨리면 모든 방문자가 한 IP로 보임, `docs/15` §4). `/api/*` 프록시 시간 제한은 `NEXT_PROXY_TIMEOUT_MS`(기본 1,800,000ms = 30분, 구역 동기화 최대 시간).
 - 백엔드는 단일 워커이며 공개 캐시·레이트리밋·로그인 잠금은 프로세스 메모리에 있습니다(재시작하면 초기화).
 
+### 마이그레이션 0006~0008 이후
+
+`alembic upgrade head` 뒤 `docs/15` §3.4~3.7을 확인하세요: 0006 편입 필지 목록 구청 확인 상태(적용 후 `recalc`), 0007 건물명 출처(구역 동기화가 집합건축물의 호와 빈 건물명을 채움), 0008 필지 도형 출처(필지 모양 가져오기 — V-World 키에 2D데이터 API 필요). 공유지연명정보 연계는 보류(§3.7).
+
 ### 재산정 (`recalc`)
 
 `python -m app.cli recalc`(또는 개발 스택 `make recalc`): 동의 대상 단위를 다시 만들고 동의율을 재산정합니다(감사 로그 기록). 산정 엔진이 바뀐 버전을 배포한 뒤 한 번 실행하세요. 더 이상 만들어지지 않는 단위는 지우지 않고 비활성으로 남겨 재검토 목록에 표시합니다.

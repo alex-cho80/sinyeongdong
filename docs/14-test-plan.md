@@ -41,6 +41,10 @@ docker compose --profile e2e run --rm --build e2e      # E2E
 
 `backend/tests/integration/test_bld_hub.py`(전유공용면적 어댑터: 필드·전유/공용·빈 결과 봉투·표제부 집합/동명칭), `tests/integration/test_sync_units_names.py`(집합 필지 호 가져오기·멱등·동 매핑·세대수 보고·단계 실패, 건물명 정확 번호 일치·불일치·관리자 이름 보호·names 단계만 실행), `tests/integration/test_migration.py::test_0007_*`, `tests/api/test_admin_assets.py`(이름 출처·주소), `tests/api/test_admin_dashboard.py::test_fill_building_names_endpoint_*`, `tests/api/test_unit_owner_consent.py`, `frontend/tests/units-consent.test.tsx`, `e2e/units-owner-consent.spec.ts`(호에 소유자 지정 후 동의).
 
+## 3.3 필지 모양 (연속지적도, 0008)
+
+`backend/tests/integration/test_cadastral.py`(OK FeatureCollection·다른 PNU·중복·NOT_FOUND·ERROR 코드 매핑·비JSON 일시 오류·알 수 없는 형태 진단·401·잘못된 PNU), `tests/integration/test_parcel_shapes.py`(미리 확인 무기록, 저장·출처·멱등, 속성 미저장, 면적 경고, 축 순서·자기교차·닫히지 않은 링, 파일 도형 유지, 연결 테스트 필요, Fatal 중단·차단기), `tests/api/test_fetch_parcel_shapes_api.py`(권한·CSRF·기본 미리 확인·404), `tests/integration/test_migration.py::test_0007_*`(0008 포함), `frontend/tests/parcel-shapes.test.tsx`, `frontend/tests/map.test.tsx` "(E) parcel outlines …".
+
 ## 4. 검증하지 않은 것
 
 실제 공공 API 키·응답, HTTPS/TLS 프록시 뒤 배포, 실제 GPU, 운영 DB로의 백업 복구, 다중 워커, 실제 사용자 규모 부하, 자동 접근성 검사(axe), 실제 Safari/모바일 기기.
