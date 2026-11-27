@@ -66,6 +66,33 @@ def _migrate_test_db() -> None:
     command.upgrade(cfg, "head")
 
 
+DETERMINISTIC_PUBLIC_IP = "93.184.216.34"  # a public address; never connected to (no real outbound)
+
+
+@pytest.fixture(autouse=True)
+def _deterministic_dns(monkeypatch):
+    """No test depends on the machine's DNS. The SSRF guard resolves hostnames through
+    ``app.integrations.net._resolve``; on some networks (e.g. a tethering resolver) a public test
+    host resolves to a non-public address and the guard answers ``unsafe_endpoint`` first, which
+    made results depend on where the suite ran. By default every hostname resolves to one fixed
+    PUBLIC address. Tests that exercise the guard still patch ``_resolve`` themselves (a private
+    address, several addresses, a resolver error); their patch replaces this default.
+
+    Because a hostname now always passes the guard, a REAL connection is refused here too: the
+    default httpx network transport raises ConnectError (an injected ``httpx.MockTransport`` and
+    the Starlette TestClient transport are unaffected). No test makes a real external call."""
+    import httpx
+
+    from app.integrations import net
+
+    monkeypatch.setattr(net, "_resolve", lambda host, port: [DETERMINISTIC_PUBLIC_IP])
+
+    def _no_network(self, request):
+        raise httpx.ConnectError("real network disabled in tests", request=request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", _no_network)
+
+
 @pytest.fixture(scope="session")
 def engine():
     _ensure_test_db()
