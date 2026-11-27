@@ -10,6 +10,7 @@ import { ImportWizard } from "@/components/admin/ImportWizard";
 import { ParcelListStatus } from "@/components/admin/ParcelListStatus";
 import { CoOwnerRefFetch } from "@/components/admin/CoOwnerRefFetch";
 import { ParcelShapeFetch } from "@/components/admin/ParcelShapeFetch";
+import { ParcelVerification } from "@/components/admin/ParcelVerification";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -206,6 +207,11 @@ export function PublicDataView() {
         {district && (
           <div className="mt-3">
             <ParcelShapeFetch districtId={district.id} />
+          </div>
+        )}
+        {district && (
+          <div className="mt-3">
+            <ParcelVerification districtId={district.id} />
           </div>
         )}
         {(districts.data?.length ?? 0) > 1 && <p className="mt-1 text-xs text-muted-foreground">구역이 여러 개입니다. 첫 번째 구역만 표시합니다.</p>}
