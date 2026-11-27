@@ -1,7 +1,7 @@
 /**
  * (L) 단독·건물 tab of 세대·건물 소유자/동의 (P) on the real stack: a 단독주택 without a 호 list -> choose 동의 -> confirm ->
- * a provisional owner (building + its free lot) -> 동의 saved; the number of voter units grows by
- * exactly one. With SCREENSHOTS=1 it also saves empty / working shots at 375 and 1280.
+ * a provisional owner (building + its free lot) -> 동의 saved; (0012) the 건물 동의 대상 and the 토지
+ * 동의 대상 each grow by exactly one, and the ONE consent counts in both. With SCREENSHOTS=1 it also saves empty / working shots at 375 and 1280.
  * Synthetic data only (e2e seeder + admin API).
  */
 import { expect, test, type Page } from "@playwright/test";
@@ -46,7 +46,7 @@ test("empty database: designed empty states on both tabs", async ({ browser }) =
   await ctx.close();
 });
 
-test("a 단독주택: choose 동의 -> confirm -> saved; voter units +1 exactly", async ({ browser }) => {
+test("a 단독주택: choose 동의 -> confirm -> saved; 건물 +1 and 토지 +1 units, one consent in both", async ({ browser }) => {
   await seeder("clear");
   await seeder("seed");
   const ctx = await contextFor(browser, ADMIN_ROLE);
@@ -59,8 +59,11 @@ test("a 단독주택: choose 동의 -> confirm -> saved; voter units +1 exactly"
     headers, data: { register_id: "E2E-HOUSE-213-3", main_use_name: "단독주택", household_count: 0, dwelling_count: 1, parcel_ids: [((await p.json()) as { id: string }).id] },
   });
   expect(b.status(), await b.text()).toBe(201);
-  const units = async () => ((await (await ctx.request.get("/api/admin/consents?page_size=1")).json()) as { total: number }).total;
-  const before = await units();
+  const units = async (pop: "BUILDING" | "LAND") =>
+    ((await (await ctx.request.get(`/api/admin/consents?page_size=1&population=${pop}`)).json()) as { total: number }).total;
+  type Snap = { building_rate: { counts_by_result: Record<string, number> } | null; land_rate: { counts_by_result: Record<string, number> } | null };
+  const summary = async () => ((await (await ctx.request.get("/api/admin/dashboard")).json()) as { latest_snapshot: Snap }).latest_snapshot;
+  const before = { b: await units("BUILDING"), l: await units("LAND"), s: await summary() };
 
   const page = await ctx.newPage();
   await page.goto("/admin/units?tab=buildings");
@@ -77,11 +80,17 @@ test("a 단독주택: choose 동의 -> confirm -> saved; voter units +1 exactly"
   await expect(row.getByText("임시 소유자", { exact: true })).toBeVisible();
   await expect
     .poll(async () => {
-      const r = (await (await ctx.request.get("/api/admin/assets/standalone-buildings?q=213-3")).json()) as { items: { consent: { intent: string } | null }[] };
-      return r.items[0]?.consent?.intent ?? null;
+      const r = (await (await ctx.request.get("/api/admin/assets/standalone-buildings?q=213-3")).json()) as { items: { consent: { result: string } | null }[] };
+      return r.items[0]?.consent?.result ?? null;
     }, { timeout: 15_000, intervals: [500, 1_000] })
     .toBe("AGREE");
-  expect(await units()).toBe(before + 1); // house + its lot = ONE voter unit
+  // the house is one 건물 unit and its lot one 토지 unit, both of the same (provisional) owner
+  expect(await units("BUILDING")).toBe(before.b + 1);
+  expect(await units("LAND")).toBe(before.l + 1);
+  // the one consent entered counts as 동의 in BOTH rates
+  const after = await summary();
+  expect(after.building_rate!.counts_by_result.AGREE).toBe(before.s.building_rate!.counts_by_result.AGREE + 1);
+  expect(after.land_rate!.counts_by_result.AGREE).toBe((before.s.land_rate?.counts_by_result.AGREE ?? 0) + 1);
   await page.getByLabel("건물 검색").fill("");
   await page.getByRole("button", { name: "검색" }).click();
   await shoot(page, "working");
