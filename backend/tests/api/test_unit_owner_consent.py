@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from app.models import AssetType, Owner
 from app.security import crypto
 from tests import factories as f
+from tests.leaks import has_phone, has_token, json_keys
 
 H = "X-CSRF-Token"
 BASE = "/api/admin/assets"
@@ -79,7 +80,8 @@ def test_read_only_sees_owner_names_but_never_contact(sclient, login_as, world, 
     db_session.commit()
     login_as("READ_ONLY")
     r = sclient.get(f"{BASE}/buildings/{b.id}/units")
-    assert "010-1234" not in r.text and "contact" not in r.text
+    assert "contact" not in json_keys(r.json())
+    assert not has_phone(r.text) and not has_token(r.text, "010-1234-5678")
     by_ho = {i["ho"]: i for i in r.json()["items"]}
     assert by_ho["101"]["owners"][0]["display_name"] == "박소유"
 

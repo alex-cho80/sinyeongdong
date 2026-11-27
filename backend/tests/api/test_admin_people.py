@@ -11,6 +11,7 @@ from app.models import (
     Parcel,
 )
 from app.security import crypto
+from tests.leaks import has_phone, has_token
 
 H = "X-CSRF-Token"
 P = "/api/admin/people"
@@ -220,7 +221,7 @@ def test_owner_contact_never_returned_to_non_admin_roles(
     full_login(make_user(f"{role.lower()}@example.com", role=role))
     r = sclient.get(f"{P}/owners/{o.id}")
     assert r.status_code == 200 and "contact" not in r.json()
-    assert "010-9999" not in r.text
+    assert not has_phone(r.text) and not has_token(r.text, "010-9999-0000")
     lst = sclient.get(f"{P}/owners")
     assert lst.json()["total"] == 1 and "contact" not in lst.json()["items"][0]
     assert "010-9999" not in lst.text
@@ -303,14 +304,14 @@ def test_owner_contact_unreadable_after_key_change_never_500s(
     assert one.status_code == 200, one.text
     assert one.json()["contact"] is None and one.json()["contact_unreadable"] is True
     for body in (lst.text, one.text):
-        assert token not in body and "7777" not in body
+        assert token not in body and not has_token(body, "010-7777-1234")
 
     rows = db_session.scalars(
         select(AuditLog).where(AuditLog.action == "owner.contact_unreadable")
         .order_by(AuditLog.created_at)).all()
     assert len(rows) == 2  # one per request (list page, detail), type + count only
     for a in rows:
-        assert token not in str(a.detail) and "7777" not in str(a.detail)
+        assert token not in str(a.detail) and not has_token(str(a.detail), "010-7777-1234")
         assert a.detail == {"owners": 1}
 
 

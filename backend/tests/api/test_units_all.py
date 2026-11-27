@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from app.models import AssetType, Owner
 from app.security import crypto
 from tests import factories as f
+from tests.leaks import has_phone, has_token, json_keys, text_of
 
 H = "X-CSRF-Token"
 URL = "/api/admin/assets/units"
@@ -59,7 +60,9 @@ def test_lists_every_unit_across_buildings_with_building_label_and_counts(sclien
     assert row["owners"][0]["display_name"] == "김소유" and row["consent"]["intent"] == "UNKNOWN"
     nameless = next(i for i in body["items"] if i["building_id"] == str(b.id))
     assert nameless["building_name"] is None and nameless["building_parcel_address"].endswith("214-40")
-    assert "010" not in str(body) and "contact" not in str(body)
+    # no contact leaked: no such key anywhere, and neither the value nor any phone shape in the text
+    assert "contact" not in json_keys(body)
+    assert not has_phone(text_of(body)) and not has_token(text_of(body), "010-1234-5678")
     assert db_session.scalar(select(func.count()).select_from(Owner)) == n0
 
 

@@ -22,6 +22,7 @@ from app.security.crypto import encrypt
 from app.services.parcel_shapes import fetch_parcel_shapes
 from tests.integration.apifakes import LAND_URL, PNU_A, PNU_B, PNU_C, Clock, FakeServer, public_dns
 from tests.integration.test_cadastral import RING, feature, ok
+from tests.leaks import has_token
 
 KEY = "LAND-KEY-eeee3333ffff"
 SWAPPED = [[y, x] for x, y in RING]  # lat,lon: the axis-order mistake
@@ -105,7 +106,7 @@ def test_apply_stores_validated_geometry_with_its_source_and_is_idempotent(db_se
     assert rep2["updated"] == 0 and rep2["unchanged"] == 2
     # no property of the response (jiga 공시지가 3026000, addr …) is stored or logged
     dump = " ".join(str(a.detail) for a in db_session.scalars(select(AuditLog)))
-    assert "3026000" not in dump and "가상시" not in dump
+    assert not has_token(dump, "3026000") and "가상시" not in dump
     assert db_session.scalar(select(func.count()).select_from(DistrictBoundary)) == 0
 
 

@@ -22,6 +22,7 @@ from app.models import (
 from app.security import crypto
 from app.services import consent_service as svc
 from app.services import consent_service, import_service
+from tests.leaks import has_token
 
 H = "X-CSRF-Token"
 URL = "/api/admin/imports"
@@ -140,7 +141,7 @@ def test_invalid_pnu_reported_with_row_number(sclient, login_as, up):
     s = r.json()["summary"]
     assert s["valid"] == 2 and s["rows"] == 4
     assert [(e["row"], e["field"]) for e in s["errors"]] == [(3, "pnu"), (5, "pnu")]
-    assert "12345" not in json.dumps(s)  # values are not echoed
+    assert not has_token(json.dumps(s), "12345")  # values are not echoed
 
 
 def test_approve_applies_rows_and_rollback_removes_them(

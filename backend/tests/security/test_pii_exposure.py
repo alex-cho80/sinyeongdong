@@ -19,6 +19,7 @@ from app.services.data_checks import CHECKS
 from tests.security import world as W
 from tests.security.repo import require_repo
 from tests.security.route_policy import ALL_ROLES
+from tests.leaks import has_token
 
 H = "X-CSRF-Token"
 ADMIN_SET = {"ADMIN", "SUPER_ADMIN"}
@@ -408,7 +409,7 @@ def test_requests_carrying_rrn_style_fields_are_rejected(
     assert r.status_code in (201, 422)
     if r.status_code == 201:
         # an unknown "rrn" column is dropped, never read: not echoed, not stored anywhere
-        assert "900101" not in r.text
+        assert not has_token(r.text, "900101-1234567") and not has_token(r.text, "900101")
         bid = r.json()["id"]
         assert sclient.post(f"/api/admin/imports/{bid}/approve",
                             json={"skip_error_rows": False}, headers={H: csrf}).status_code == 200

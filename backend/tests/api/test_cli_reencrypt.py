@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app import cli
 from app.models import ApiConnection, AuditLog, Owner, ServiceKind
+from tests.leaks import has_phone, has_token
 
 OLD = Fernet.generate_key().decode()
 NEW = Fernet.generate_key().decode()
@@ -41,7 +42,7 @@ def test_dry_run_changes_nothing_and_prints_counts_only(db_session, rows, capsys
     out = capsys.readouterr().out
     assert "DRY RUN" in out and "owner contacts: 1 to convert, 1 already on the new key" in out
     assert "api keys: 1 to convert" in out
-    assert "010-1111" not in out and "APIKEY" not in out and OLD not in out and NEW not in out
+    assert not has_phone(out) and not has_token(out, "010-1111-0001") and "APIKEY" not in out and OLD not in out and NEW not in out
     db_session.expire_all()
     assert (db_session.get(Owner, a.id).contact_encrypted,
             db_session.get(ApiConnection, k.id).key_encrypted) == before

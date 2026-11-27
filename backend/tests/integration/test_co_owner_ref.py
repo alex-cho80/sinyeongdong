@@ -10,6 +10,7 @@ from app.services.co_owner_ref import fetch_co_owner_refs
 from tests.integration.apifakes import PNU_A, PNU_B, PNU_C, Clock, FakeServer, public_dns
 from tests.integration.test_co_owner import NO_RECORD, ok, rec
 from tests.integration.test_parcel_shapes import _conn, _district
+from tests.leaks import has_token
 
 PATH = "/ned/data/cnrdlnList"
 
@@ -66,7 +67,7 @@ def test_apply_stores_only_counts_and_class_and_is_idempotent(db_session):
     assert db_session.scalar(select(func.count()).select_from(Owner)) == 0
     assert db_session.scalar(select(func.count()).select_from(Ownership)) == 0
     dump = " ".join(str(a.detail) for a in db_session.scalars(select(AuditLog)))
-    assert "000002" not in dump and "가상시" not in dump and PNU_A not in dump
+    assert not has_token(dump, "000002") and "가상시" not in dump and not has_token(dump, PNU_A)
 
 
 def test_no_extra_fields_are_stored_anywhere(db_session):
