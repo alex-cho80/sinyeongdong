@@ -776,12 +776,12 @@ describe("incomplete co-owner consent in the summary (pre-merge fix 3)", () => {
 });
 
 describe("(C) empty state points to the 세대 list", () => {
-  it("with no consent targets at all, says owners come first and links to 세대 및 전유부 관리", async () => {
+  it("with no consent targets at all, says owners come first and links to 세대·건물 소유자/동의", async () => {
     setup({ rows: () => [] });
     await renderView();
     const hint = await screen.findByTestId("consents-empty-hint");
     expect(hint).toHaveTextContent("소유자를 먼저 지정하세요");
-    expect(within(hint).getByRole("link", { name: /세대 및 전유부 관리/ })).toHaveAttribute("href", "/admin/units");
+    expect(within(hint).getByRole("link", { name: /세대·건물 소유자\/동의/ })).toHaveAttribute("href", "/admin/units");
     expect(within(hint).getByTestId("consents-empty-cta")).toHaveClass("bg-primary"); // (F) a prominent button-like link
   });
 });
