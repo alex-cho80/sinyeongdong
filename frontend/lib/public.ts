@@ -54,6 +54,8 @@ export interface PublicSummary {
   by_housing_type: { type: string; count: Count }[];
   data_source: DataSource;
   basis_note: string;
+  /** the small-cell threshold in force (PUBLIC_MIN_CELL); 1 = no hiding (an operator decision); older backends omit */
+  min_cell?: number;
   /** why a PROVISIONAL result is not official, in words (e.g. "편입 필지 목록 미확인 (잠정)") */
   provisional_reasons?: string[];
 }
@@ -76,11 +78,18 @@ export const formatFraction = (t: PolicyTarget) => `${t.den}분의 ${t.num}`;
 /** (M) GTE -> 이상, GT -> 초과 */
 export const targetOpWord = (t: PolicyTarget) => (t.op === "GT" ? "초과" : "이상");
 
-/** (M) 3/4 -> "75%", 2/3 -> "66.7%" (whole percent when exact, else one decimal). */
+/**
+ * The public target as a PERCENT only (user decision): 3/4 -> "75%"; a non-exact one gets "약" and one
+ * decimal: 2/3 -> "약 66.7%". The fraction and 이상/초과 stay for the admin screens, the bar's
+ * aria text (``targetAriaText``) and the reading guide.
+ */
 export function formatTargetPercent(t: PolicyTarget): string {
   const p = (t.num * 100) / t.den;
-  return Number.isInteger(p) ? `${p}%` : `${(Math.round(p * 10) / 10).toFixed(1)}%`;
+  return Number.isInteger(p) ? `${p}%` : `약 ${(Math.round(p * 10) / 10).toFixed(1)}%`;
 }
+
+/** "목표 75% 이상" / "목표 약 66.7% 초과" — screen-reader text of the bar (the meaning of the target). */
+export const targetAriaText = (t: PolicyTarget) => `목표 ${formatTargetPercent(t)} ${targetOpWord(t)}`;
 
 /** "YYYY-MM-DD" -> "2026년 11월 20일" without any timezone conversion. */
 export function formatDate(value: string | null): string {

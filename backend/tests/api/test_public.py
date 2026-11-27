@@ -540,3 +540,23 @@ def test_band_view_of_the_users_case_leaves_every_hidden_cell_ambiguous():
             values["pending"].add(p)
     assert target is not None and target[1] == 45
     assert len(values["disagree"]) > 1 and len(values["pending"]) > 1
+
+
+# ---- operator decision (option C): PUBLIC_MIN_CELL=1 shows exactly what the admin sees ----------
+def test_min_cell_one_shows_exact_small_counts_and_reports_the_threshold(pc, db_session, monkeypatch):
+    from app.config import get_settings
+
+    snap(db_session, agree=45, disagree=2, pending=3, unknown=0, intent_rate=0.9)
+    get_settings.cache_clear()
+    monkeypatch.setenv("PUBLIC_MIN_CELL", "1")
+    try:
+        d = get(pc)
+    finally:
+        get_settings.cache_clear()
+    assert d["min_cell"] == 1
+    assert (d["counts"]["agree"], d["counts"]["disagree"], d["counts"]["pending"]) == (45, 2, 3)
+    assert d["intent_rate"] == 0.9 and "suppressed" not in str(d["counts"])
+
+
+def test_default_threshold_is_reported(pc, db_session):
+    assert get(pc)["min_cell"] == 5

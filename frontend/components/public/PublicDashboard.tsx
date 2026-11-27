@@ -90,13 +90,19 @@ function Loading() {
 /** No consent target exists yet (e.g. no owner register): a designed state, never a 0% rate. */
 const isEmpty = (d: PublicSummary) => d.voter_units === 0 || (d.voter_units === null && d.data_source === "NONE");
 
-function ReadingGuide({ basisNote, band }: { basisNote: string; band: boolean }) {
+function ReadingGuide({ basisNote, band, minCell }: { basisNote: string; band: boolean; minCell: number }) {
   const points: [string, string][] = [
     ["달성 동의율", "동의 의사가 확인된 대상의 비율(의사 확인 기준)입니다. 추진 상황을 보여 주는 지표이며, 검증 전에는 ‘잠정’으로 표시되고 법적 동의율이 아닙니다."],
     ["공식 동의율", "승인된 기준과 검증된 동의서로만 계산합니다. 확정되면 달성 동의율 자리에 ‘공식 동의율’로 표시됩니다."],
-    ["목표 동의율", "동의 정책이 승인되어 목표가 정해졌을 때만 표시됩니다. 목표까지 남은 차이는 공식 동의율일 때만 표시합니다."],
+    ["목표 동의율", "동의 정책이 승인되어 목표가 정해졌을 때만 표시됩니다. 정책에 따라 그 비율 '이상' 또는 '초과'이면 목표에 도달한 것으로 봅니다. 목표까지 남은 차이는 공식 동의율일 때만 표시합니다."],
     ["미확인과 보류", "미확인은 아직 의사를 확인하지 못한 경우로 비동의가 아닙니다. 보류는 의사를 정하지 않았다고 밝힌 경우입니다."],
-    ["가려진 숫자와 ‘일부 집계 비공개’", "5 미만인 집계는 개인을 알아볼 수 없도록 ‘5 미만’으로만 표시하고, 그런 구간이 있으면 비율도 표시하지 않습니다(‘일부 집계 비공개’). 보이는 건수는 그대로 표시합니다."],
+    // the hiding rule only when it is in force (PUBLIC_MIN_CELL=1 = no hiding, an operator decision)
+    ...(minCell > 1
+      ? ([[
+          "가려진 숫자와 ‘일부 집계 비공개’",
+          `${minCell} 미만인 집계는 개인을 알아볼 수 없도록 ‘${minCell} 미만’으로만 표시하고, 그런 구간이 있으면 비율도 표시하지 않습니다(‘일부 집계 비공개’). 보이는 건수는 그대로 표시합니다.`,
+        ]] as [string, string][])
+      : []),
     ...(band
       ? ([["‘n% 이상’", "비율을 가렸을 때 보이는 숫자만으로 계산한 최솟값입니다. 가려진 집계를 가장 크게 잡아 계산하므로 실제 비율은 이보다 같거나 높습니다."]] as [string, string][])
       : []),
@@ -194,7 +200,7 @@ function Details({ data }: { data: PublicSummary }) {
           <TypeBreakdown buckets={data.by_housing_type} />
         </div>
 
-        <ReadingGuide basisNote={data.basis_note} band={showsBand(data)} />
+        <ReadingGuide basisNote={data.basis_note} band={showsBand(data)} minCell={data.min_cell ?? 5} />
       </div>
     </details>
   );

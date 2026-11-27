@@ -1,6 +1,10 @@
 import os
 
 os.environ["APP_ENV"] = "test"
+# The suite tests the CODE defaults, not the operator's .env (the dev stack may set PUBLIC_MIN_CELL=1 —
+# option C, docs/12 §3a). Tests that need another value set it explicitly.
+os.environ["PUBLIC_MIN_CELL"] = "5"
+os.environ.pop("PUBLIC_RATE_BAND_ENABLED", None)
 
 import pytest
 from fastapi.testclient import TestClient

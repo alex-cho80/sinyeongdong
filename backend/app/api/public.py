@@ -314,6 +314,7 @@ def build_summary(db: Session) -> dict:
         by_housing_type=_housing(db, min_cell),
         data_source=_data_source(db),
         basis_note=note,
+        min_cell=min_cell,
         provisional_reasons=[PROVISIONAL_REASON_TEXT[b] for b in (res.get("blockers") or [])
                              if b in PROVISIONAL_REASON_TEXT] if status == "PROVISIONAL" else [],
     ).model_dump(mode="json")

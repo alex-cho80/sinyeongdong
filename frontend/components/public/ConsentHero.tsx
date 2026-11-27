@@ -1,12 +1,11 @@
 import { Inbox, Info, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import {
-  formatFraction,
   formatNumber,
   formatPercent,
   formatTargetPercent,
+  targetAriaText,
   isSuppressed,
-  targetOpWord,
   type PolicyTarget,
   type PublicSummary,
 } from "@/lib/public";
@@ -20,7 +19,8 @@ export const HEADLINE: Record<Exclude<RateState, "rate">, string> = {
   withheld: "일부 집계 비공개",
   unverified: "산정 불가(검증 전)",
 };
-export const WITHHELD_REASON = "5 미만 구간이 있어 비율을 표시하지 않습니다.";
+export const withheldReason = (minCell = 5) => `${minCell} 미만 구간이 있어 비율을 표시하지 않습니다.`;
+export const WITHHELD_REASON = withheldReason(5);
 export const TARGET_PENDING = "목표 동의율은 정책 승인 후 표시됩니다";
 
 const pctOf = (r: number) => Math.min(100, Math.max(0, Math.round(r * 1000) / 10));
@@ -51,7 +51,7 @@ function AchievedBar({ rate, target }: { rate: number; target: PolicyTarget | nu
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct}
-        aria-valuetext={`${formatPercent(rate)}${target ? `, 목표 ${formatTargetPercent(target)}` : ""}`}
+        aria-valuetext={`${formatPercent(rate)}${target ? `, ${targetAriaText(target)}` : ""}`}
         className="h-6 w-full overflow-hidden rounded-full bg-slate-200 ring-1 ring-inset ring-pub-border"
       >
         <div className="h-full rounded-full bg-pub-accent" style={{ width: `${pct}%` }} />
@@ -92,7 +92,7 @@ export function ConsentHero({ data, intentState }: { data: PublicSummary; intent
   const agreeVisible = !isSuppressed(data.counts.agree) && data.counts.agree > 0 ? data.counts.agree : null;
   const band = state === "withheld" ? (data.intent_rate_band ?? null) : null;
   const reason =
-    state === "withheld" ? WITHHELD_REASON : state === "unverified" ? (unavailable ? "대상 확정 전입니다." : "현재 산정할 수 없습니다.") : null;
+    state === "withheld" ? withheldReason(data.min_cell ?? 5) : state === "unverified" ? (unavailable ? "대상 확정 전입니다." : "현재 산정할 수 없습니다.") : null;
 
   let verdict: ReactNode = null;
   if (figure !== null && target) {
@@ -153,10 +153,10 @@ export function ConsentHero({ data, intentState }: { data: PublicSummary; intent
         {target && (
           <div data-testid="target-block" className="border-t border-pub-border pt-5 md:border-l md:border-t-0 md:pl-10 md:pt-0 md:text-right">
             <h2 className="text-lg font-bold text-pub-ink sm:text-xl">목표 동의율</h2>
-            <p className="mt-3 text-4xl font-bold tracking-tight text-pub-ink sm:text-5xl">
-              {formatFraction(target)} {targetOpWord(target)}
+            <p data-testid="target-percent" className="mt-3 text-5xl font-bold tabular-nums tracking-tight text-pub-ink sm:text-6xl">
+              {formatTargetPercent(target)}
             </p>
-            <p className="mt-2 text-base font-semibold tabular-nums text-pub-muted">{formatTargetPercent(target)} · 승인된 정책 기준</p>
+            <p className="mt-2 text-base font-semibold text-pub-muted">승인된 정책 기준</p>
           </div>
         )}
       </div>

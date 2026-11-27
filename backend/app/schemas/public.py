@@ -80,5 +80,7 @@ class PublicSummary(BaseModel):
     by_housing_type: list[HousingBucket]
     data_source: Literal["MOCK", "REAL", "MIXED", "NONE"]
     basis_note: str
+    # the small-cell threshold in force (PUBLIC_MIN_CELL; 1 = no hiding, an operator decision)
+    min_cell: int = 5
     # Korean reasons a PROVISIONAL result is not official (e.g. 편입 필지 목록 미확인 (잠정))
     provisional_reasons: list[str] = []

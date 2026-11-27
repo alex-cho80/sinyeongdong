@@ -115,7 +115,8 @@ test("shows the 시험 데이터 banner, the 잠정 rate and the approved target
   const hero = page.getByTestId("hero");
   await expect(page.getByRole("progressbar")).toHaveCount(1);
   await expect(hero.getByTestId("achieved-basis")).toHaveText("의사 확인 기준 · 잠정");
-  await expect(hero.getByTestId("target-block")).toContainText("4분의 3 이상");
+  await expect(hero.getByTestId("target-percent")).toHaveText("75%"); // percent only (user decision)
+  await expect(hero.getByTestId("target-block")).not.toContainText("분의");
   await expect(hero.getByTestId("target-marker")).toContainText("목표 75%");
   await expect(hero.getByTestId("target-gap")).toHaveCount(0); // never 달성/미달 for a provisional number
   await expect(hero.getByTestId("provisional-no-verdict")).toBeVisible();

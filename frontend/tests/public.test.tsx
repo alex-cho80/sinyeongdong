@@ -443,7 +443,7 @@ describe("(H) public redesign", () => {
     renderPage();
     await screen.findByRole("heading", { name: "달성 동의율" });
     expect(screen.queryByTestId("target-marker")).toBeNull();
-    expect(screen.getByTestId("target-block")).toHaveTextContent("4분의 3 이상"); // the policy itself stays
+    expect(screen.getByTestId("target-percent")).toHaveTextContent(/^75%$/); // the policy itself stays (percent only)
   });
 
   it("UNAVAILABLE official card shows a 미확정 chip (never 잠정/공식)", () => {
@@ -529,8 +529,8 @@ describe("(K) three headline states and the target row", () => {
     first.unmount();
     mockFetch(base); // PROVISIONAL with the approved target and rates
     renderPage();
-    expect(await screen.findByTestId("target-block")).toHaveTextContent("4분의 3 이상");
-    expect(screen.getByTestId("target-block")).toHaveTextContent("75%");
+    expect(await screen.findByTestId("target-percent")).toHaveTextContent(/^75%$/);
+    expect(screen.getByTestId("target-block")).not.toHaveTextContent(/분의|이상|초과/); // user decision: percent only
     expect(screen.getByTestId("target-marker")).toBeInTheDocument();
     expect(screen.queryByTestId("target-pending")).toBeNull();
   });
@@ -554,13 +554,16 @@ describe("(M) one hero: 달성 동의율 and 목표 동의율", () => {
     counts: { agree: 45, agree_incomplete_joint: 0, disagree: { suppressed: true, lt: 5 }, pending: { suppressed: true, lt: 5 }, unknown: 0 },
   };
 
-  it("target formatting: n분의 m + 이상/초과 + percent", async () => {
-    const { formatFraction, formatTargetPercent, targetOpWord } = await import("@/lib/public");
+  it("target formatting: percent only on the public hero ('약' for non-exact), meaning kept for screen readers", async () => {
+    const { formatFraction, formatTargetPercent, targetAriaText, targetOpWord } = await import("@/lib/public");
     expect(formatFraction({ num: 3, den: 4, op: "GTE" })).toBe("4분의 3");
     expect(targetOpWord({ num: 3, den: 4, op: "GTE" })).toBe("이상");
     expect(targetOpWord({ num: 1, den: 2, op: "GT" })).toBe("초과");
     expect(formatTargetPercent({ num: 3, den: 4, op: "GTE" })).toBe("75%");
-    expect(formatTargetPercent({ num: 2, den: 3, op: "GTE" })).toBe("66.7%");
+    expect(formatTargetPercent({ num: 2, den: 3, op: "GTE" })).toBe("약 66.7%");
+    expect(formatTargetPercent({ num: 1, den: 2, op: "GT" })).toBe("50%");
+    expect(targetAriaText({ num: 3, den: 4, op: "GTE" })).toBe("목표 75% 이상");
+    expect(targetAriaText({ num: 2, den: 3, op: "GT" })).toBe("목표 약 66.7% 초과");
   });
 
   it("OFFICIAL with a target: the gap line 목표까지 n%p and the additional count", async () => {
@@ -570,7 +573,7 @@ describe("(M) one hero: 달성 동의율 and 목표 동의율", () => {
     expect(hero).toHaveTextContent("61.2%");
     expect(within(hero).getByTestId("target-gap")).toHaveTextContent("목표까지 13.8%p");
     expect(within(hero).getByTestId("target-gap")).toHaveTextContent("추가 동의 37건 필요");
-    expect(within(hero).getByRole("progressbar")).toHaveAttribute("aria-valuetext", "61.2%, 목표 75%");
+    expect(within(hero).getByRole("progressbar")).toHaveAttribute("aria-valuetext", "61.2%, 목표 75% 이상"); // the meaning (이상) for screen readers
   });
 
   it("OFFICIAL at the target says 도달 (공식); a provisional number never gets a verdict", async () => {
@@ -590,7 +593,8 @@ describe("(M) one hero: 달성 동의율 and 목표 동의율", () => {
     mockFetch({ ...OFFICIAL, official_rate: 0.5, additional_needed: null, target: { num: 1, den: 2, op: "GT" } });
     renderPage();
     const hero = await screen.findByTestId("hero");
-    expect(within(hero).getByTestId("target-block")).toHaveTextContent("2분의 1 초과");
+    expect(within(hero).getByTestId("target-percent")).toHaveTextContent(/^50%$/);
+    expect(within(hero).getByRole("progressbar")).toHaveAttribute("aria-valuetext", expect.stringContaining("목표 50% 초과")); // 초과 stays for screen readers
     expect(within(hero).getByTestId("target-gap")).toHaveTextContent("목표까지 0.1%p 미만");
   });
 
@@ -649,5 +653,21 @@ describe("(M) one hero: 달성 동의율 and 목표 동의율", () => {
     expect(details.open).toBe(true);
     await userEvent.click(within(details).getByText("자세한 현황 보기"));
     await waitFor(() => expect(details.open).toBe(false));
+  });
+});
+
+describe("operator decision: PUBLIC_MIN_CELL=1 (no small-cell hiding)", () => {
+  it("shows the exact rate and small counts, and no stray '5 미만' wording anywhere", async () => {
+    mockFetch({
+      ...base, min_cell: 1, intent_rate: 0.9, voter_units: 50,
+      counts: { agree: 45, agree_incomplete_joint: 0, disagree: 2, pending: 3, unknown: 0 },
+      by_housing_type: [{ type: "단독주택", count: 83 }, { type: "기타", count: 2 }],
+    });
+    const { container } = renderPage();
+    await screen.findByRole("heading", { name: "달성 동의율" });
+    expect(container.textContent).not.toMatch(/\d+\s*미만/);
+    expect(screen.queryByText(/일부 집계 비공개/)).toBeNull();
+    expect(screen.getByText("비동의").closest("li")).toHaveTextContent("2");
+    expect(screen.getByText("보류").closest("li")).toHaveTextContent("3");
   });
 });

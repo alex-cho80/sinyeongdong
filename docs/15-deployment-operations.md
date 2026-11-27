@@ -230,7 +230,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend pyt
 | `DATABASE_URL`, `POSTGRES_USER/PASSWORD/DB` | — | DB |
 | `APP_SECRET_KEY` | 없음(필수) | 운영 32자 이상, `change-me…` 거부 |
 | `CONNECTION_ENC_KEY` | 없음(필수) | Fernet 키(urlsafe base64 32바이트) |
-| `PUBLIC_MIN_CELL` | 5 | 작은 집계 임계 |
+| `PUBLIC_MIN_CELL` | 5 | 작은 집계 임계. 1 = 숨김 없음(공개 = 관리자 수치; 개발 환경 운영자 결정, 작은 집단 식별 위험 — `docs/12` §3a). **운영 배포 시 반드시 재검토** |
 | `PUBLIC_CACHE_SECONDS` | 60 | 공개 요약 캐시 |
 | `PUBLIC_RATE_LIMIT` / `PUBLIC_RATE_WINDOW_S` | 60 / 60 | 캐시 미스만 클라이언트별 계산 |
 | `PUBLIC_RATE_BAND_ENABLED` | false | 작은 셀로 비율을 숨길 때 공개 칸만으로 계산한 하한 "n% 이상"(5%p 단위)을 공개 (`docs/12` §3a) |
