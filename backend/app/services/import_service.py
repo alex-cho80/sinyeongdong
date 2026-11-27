@@ -13,6 +13,8 @@ Design notes
 - approve runs in ONE transaction: all rows, the batch status, the audit row and
   a single ``hooks.after_data_change`` (rebuild + recalculate). Any failure rolls
   everything back and the batch stays PREVIEW.
+- approve and rollback take the consent advisory lock FIRST (before the batch row and any
+  consent record row), the same order as the interactive consent PUT (R1).
 - Validation messages never echo cell values.
 """
 from __future__ import annotations
@@ -1002,6 +1004,10 @@ def discard_batch(db: Session, batch_id: uuid.UUID, actor: User) -> ImportBatch:
 
 def approve_batch(db: Session, batch_id: uuid.UUID, actor: User, skip_error_rows: bool):
     try:
+        # Lock order everywhere: consent advisory lock -> batch row -> consent record rows (the
+        # interactive PUT takes advisory -> record). Taking a record row first and the advisory
+        # lock later (set_consent / the rebuild) deadlocks against a concurrent PUT (R1).
+        svc.acquire_lock(db)
         batch = _lock_batch(db, batch_id)
         if batch.status == BatchStatus.PREVIEW and _is_expired(batch):
             _expire(db, batch)
@@ -1240,6 +1246,7 @@ def _restore_consents(db, batch, actor) -> tuple[int, list[dict]]:
 
 def rollback_batch(db: Session, batch_id: uuid.UUID, actor: User, force_partial: bool):
     try:
+        svc.acquire_lock(db)  # same lock order as approve_batch (R1)
         batch = _lock_batch(db, batch_id)
         if batch.status != BatchStatus.APPROVED:
             raise ImportConflict("only an APPROVED batch can be rolled back")
