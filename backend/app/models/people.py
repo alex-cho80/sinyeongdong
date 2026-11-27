@@ -4,6 +4,7 @@ from enum import Enum
 
 from sqlalchemy import (
     Boolean,
+    Index,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -28,7 +30,10 @@ class AssetType(str, Enum):
 
 class Owner(IdTimestampMixin, SourceMixin, Base):
     __tablename__ = "owners"
-    __table_args__ = (enum_check("kind", OwnerKind), source_check())
+    __table_args__ = (
+        enum_check("kind", OwnerKind), source_check(),
+        Index("ix_owners_provisional", "is_provisional", postgresql_where=text("is_provisional")),
+    )
 
     # No resident registration number column, by design.
     kind: Mapped[OwnerKind] = mapped_column(
@@ -52,6 +57,11 @@ class Owner(IdTimestampMixin, SourceMixin, Base):
     contact_encrypted: Mapped[str | None] = mapped_column(Text)
     # Stable key from imports (free text); ownerships files reference owners by it.
     external_key: Mapped[str | None] = mapped_column(String(100), unique=True)
+    # (G, migration 0011) a user-created stand-in from 세대 동의 입력 ("… 소유자(미확인)"): its UNIT
+    # ownership is unverified, so a result with one is never OFFICIAL. Cleared by 이름 확정.
+    is_provisional: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
 
 
 class Ownership(IdTimestampMixin, SourceMixin, Base):

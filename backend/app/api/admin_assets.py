@@ -33,6 +33,8 @@ from app.schemas.admin import (
     ParcelOut,
     ParcelUpdate,
     UnitCreate,
+    ProvisionalBulk,
+    ProvisionalReplace,
     UnitAcrossPage,
     UnitListOut,
     UnitOut,
@@ -47,6 +49,10 @@ READ = require_role(
     Role.ADMIN, Role.DATA_ENTRY, Role.CONSENT_REVIEWER, Role.READ_ONLY, Role.SUPER_ADMIN
 )
 WRITE = require_role(Role.ADMIN, Role.DATA_ENTRY, Role.SUPER_ADMIN)
+# (G) the roles that may enter a consent INTENT (PUT /api/admin/consents: _DATA_ROLES; the
+# CONSENT_REVIEWER only verifies documents) — the same set as WRITE
+CONSENT_EDIT = WRITE
+ADMIN_ONLY = require_role(Role.ADMIN, Role.SUPER_ADMIN)
 
 PARCEL_SORT = {
     "pnu": Parcel.pnu,
@@ -295,13 +301,13 @@ def _unit_owner_consent(db: Session, units: list[BuildingUnit]) -> list[dict]:
     ids = [u.id for u in units]
     owners: dict[uuid.UUID, list[dict]] = {i: [] for i in ids}
     if ids:
-        for uid, oid, name in db.execute(
-            select(Ownership.asset_id, Owner.id, Owner.display_name)
+        for uid, oid, name, prov in db.execute(
+            select(Ownership.asset_id, Owner.id, Owner.display_name, Owner.is_provisional)
             .join(Owner, Owner.id == Ownership.owner_id)
             .where(Ownership.asset_type == AssetType.UNIT, Ownership.asset_id.in_(ids))
             .order_by(Owner.display_name, Owner.id)
         ):
-            owners[uid].append({"owner_id": oid, "display_name": name})
+            owners[uid].append({"owner_id": oid, "display_name": name, "is_provisional": prov})
     keys = {asset_key(AssetType.UNIT, i): i for i in ids}
     pairs = db.execute(
         select(VoterUnitRow, ConsentRecord)
@@ -477,3 +483,141 @@ def update_unit(
     hooks.after_data_change(db)
     db.commit()
     return unit
+
+
+# ---- (G) provisional owners (임시 소유자) from 세대 동의 입력 ---------------------------------------
+# Ruling (user): the 동의 select on 세대 및 전유부 관리 must work without an owner. Counting stays
+# owner-based, so ONE explicit user action per 호 creates a stand-in owner "<건물/지번> <동·호>
+# 소유자(미확인)" (PRIVATE, no contact) with an UNVERIFIED UNIT ownership: a result with one is never
+# OFFICIAL. Never automatic; the bulk form is an explicit ADMIN list of 호.
+PROVISIONAL_ORIGIN = "provisional (created from 세대 동의 입력)"
+PROVISIONAL_SUFFIX = " 소유자(미확인)"
+
+
+def _short_lot(address: str | None) -> str | None:
+    """"서울특별시 종로구 신영동 214-40" -> "신영동 214-40" (동 + 지번)."""
+    parts = (address or "").split()
+    return " ".join(parts[-2:]) if len(parts) >= 2 else (address or None)
+
+
+def _provisional_name(db: Session, unit: BuildingUnit) -> str:
+    b = db.get(Building, unit.building_id)
+    place = (b.name or "").strip() if b else ""
+    if not place and b is not None:
+        pids = _parcel_ids(db, [b.id])[b.id]
+        place = _short_lot(_first_address(pids, _addresses(db, pids))) or b.register_id
+    where = " ".join(x for x in (f"{unit.dong}동" if unit.dong else None, f"{unit.ho}호" if unit.ho else None) if x)
+    tail = (f" {where}" if where else "") + PROVISIONAL_SUFFIX
+    return (place[: 200 - len(tail)] + tail).strip()
+
+
+def _unit_has_owner_now(db: Session, unit_id: uuid.UUID) -> bool:
+    return db.scalar(select(exists().where(Ownership.asset_type == AssetType.UNIT,
+                                           Ownership.asset_id == unit_id))) or False
+
+
+def _create_provisional(db: Session, actor: User, unit: BuildingUnit) -> Owner:
+    from app.api.admin_people import _history, _snapshot
+
+    owner = Owner(display_name=_provisional_name(db, unit), is_provisional=True, source=Source.MANUAL)
+    db.add(owner)
+    db.flush()
+    own = Ownership(owner_id=owner.id, asset_type=AssetType.UNIT, asset_id=unit.id,
+                    share_num=1, share_den=1, verified=False, source=Source.MANUAL)
+    db.add(own)
+    db.flush()
+    _history(db, actor, own.id, None, _snapshot(own))
+    write_audit(db, actor.id, "owner.create_provisional", f"owner:{owner.id}",
+                {"unit_id": str(unit.id), "owner_id": str(owner.id), "origin": PROVISIONAL_ORIGIN})
+    return owner
+
+
+def _unit_consent(db: Session, unit: BuildingUnit):
+    (row,) = _unit_owner_consent(db, [unit])
+    return row["consent"]
+
+
+@router.post("/units/{unit_id}/provisional-owner", status_code=201)
+def create_provisional_owner(
+    unit_id: uuid.UUID, actor: User = Depends(CONSENT_EDIT), db: Session = Depends(get_session),
+):
+    """One 호 without any owner -> a provisional owner + unverified UNIT ownership, recalculated,
+    and the consent row of the new voter unit so the 동의 is saved in the same user action.
+    409 when the 호 already has an owner (no second stand-in)."""
+    unit = db.get(BuildingUnit, unit_id)
+    if unit is None:
+        raise HTTPException(status_code=404, detail="unit not found")
+    if _unit_has_owner_now(db, unit.id):
+        raise HTTPException(status_code=409, detail="unit_has_owner")
+    owner = _create_provisional(db, actor, unit)
+    hooks.after_data_change(db)
+    db.commit()
+    return {"owner_id": str(owner.id), "display_name": owner.display_name,
+            "consent": _unit_consent(db, unit)}
+
+
+@router.post("/units/provisional-owners")
+def create_provisional_owners(
+    body: ProvisionalBulk, actor: User = Depends(ADMIN_ONLY), db: Session = Depends(get_session),
+):
+    """Explicit bulk form (ADMIN/SUPER_ADMIN, the UI confirms the count first): a provisional owner
+    for each listed 호 that has no owner yet; 호 with an owner are skipped. One recalculation."""
+    created = skipped = 0
+    for uid in dict.fromkeys(body.unit_ids):
+        unit = db.get(BuildingUnit, uid)
+        if unit is None or _unit_has_owner_now(db, uid):
+            skipped += 1
+            continue
+        _create_provisional(db, actor, unit)
+        created += 1
+    write_audit(db, actor.id, "owner.create_provisional.bulk", "units",
+                {"created": created, "skipped": skipped, "origin": PROVISIONAL_ORIGIN})
+    if created:
+        hooks.after_data_change(db)
+    db.commit()
+    return {"created": created, "skipped": skipped}
+
+
+@router.post("/units/{unit_id}/replace-provisional-owner")
+def replace_provisional_owner(
+    unit_id: uuid.UUID, body: ProvisionalReplace,
+    actor: User = Depends(WRITE), db: Session = Depends(get_session),
+):
+    """A real owner replaces the 호's provisional owner (its only owner). The voter unit is
+    owner-based, so its voter_id changes: the old consent is NOT carried over (it shows up under
+    superseded units for re-review) and ``consent_reentry_required`` says whether one existed."""
+    from app.api.admin_people import _history, _snapshot
+
+    unit = db.get(BuildingUnit, unit_id)
+    if unit is None:
+        raise HTTPException(status_code=404, detail="unit not found")
+    real = db.get(Owner, body.owner_id)
+    if real is None:
+        raise HTTPException(status_code=404, detail="owner not found")
+    rows = db.execute(select(Ownership, Owner).join(Owner, Owner.id == Ownership.owner_id)
+                      .where(Ownership.asset_type == AssetType.UNIT, Ownership.asset_id == unit.id)).all()
+    if len(rows) != 1 or not rows[0][1].is_provisional or real.is_provisional:
+        raise HTTPException(status_code=409, detail="no_provisional_owner")
+    old_own, stand_in = rows[0]
+    old = _unit_consent(db, unit)
+    before = _snapshot(old_own)
+    _history(db, actor, old_own.id, before, None)
+    db.delete(old_own)
+    db.flush()
+    if not db.scalar(select(exists().where(Ownership.owner_id == stand_in.id))):
+        db.delete(stand_in)  # the stand-in exists only for this 호
+    new = Ownership(owner_id=real.id, asset_type=AssetType.UNIT, asset_id=unit.id,
+                    share_num=1, share_den=1, verified=body.verified, source=Source.MANUAL)
+    db.add(new)
+    db.flush()
+    _history(db, actor, new.id, None, _snapshot(new))
+    write_audit(db, actor.id, "owner.replace_provisional", f"unit:{unit.id}",
+                {"unit_id": str(unit.id), "provisional_owner_id": str(stand_in.id), "owner_id": str(real.id)})
+    hooks.after_data_change(db)
+    db.commit()
+    return {
+        "old_voter_id": old["voter_id"] if old else None,
+        "consent_reentry_required": bool(old and old["intent"] != "UNKNOWN"),
+        "consent": _unit_consent(db, unit),
+    }
+

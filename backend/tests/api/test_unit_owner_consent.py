@@ -61,7 +61,7 @@ def test_assigning_an_owner_enables_consent_through_the_existing_put(sclient, lo
                            "verified": False}, headers={H: csrf})
     assert r.status_code == 201, r.text
     row = _units(sclient, b)["101"]
-    assert row["owners"] == [{"owner_id": o["id"], "display_name": "김소유"}]
+    assert row["owners"] == [{"owner_id": o["id"], "display_name": "김소유", "is_provisional": False}]
     c = row["consent"]
     assert c["intent"] == "UNKNOWN" and c["voter_id"].startswith("V-") and c["owner_count"] == 1
     r = sclient.put(f"/api/admin/consents/{c['voter_id']}",

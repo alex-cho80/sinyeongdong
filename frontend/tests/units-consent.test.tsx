@@ -88,12 +88,15 @@ function renderTable(role: string, items: unknown[], handler: (c: Call) => Respo
 }
 
 describe("(C) 세대 list: owner state and consent", () => {
-  it("an unowned 호 says 소유자 미지정; consent is disabled with a reason; no owner is fabricated", async () => {
+  it("an unowned 호 says 소유자 미지정; consent opens the provisional path; nothing is created by rendering", async () => {
     const { of } = renderTable("ADMIN", [unit()]);
     const row = await screen.findByRole("row", { name: /101호/ });
     expect(within(row).getByText("소유자 미지정")).toBeInTheDocument();
-    expect(within(row).getByRole("combobox", { name: "101호 동의 상태" })).toBeDisabled();
-    expect(within(row).getByText(/소유자를 지정하면 동의를 입력할 수 있습니다/)).toBeInTheDocument();
+    // (G) ruling: the select works without an owner — choosing a value asks first, then creates a
+    // provisional owner; merely rendering the row never creates anything
+    expect(within(row).getByRole("combobox", { name: "101호 동의 상태" })).toBeEnabled();
+    expect(within(row).getByText(/동의 상태를 고르면 임시 소유자를 만들고 기록합니다/)).toBeInTheDocument();
+    expect(of("POST", /provisional-owner/)).toHaveLength(0);
     expect(within(row).getByRole("button", { name: "101호 소유자 지정" })).toBeInTheDocument();
     expect(of("POST", /owners|ownerships/)).toHaveLength(0);
   });

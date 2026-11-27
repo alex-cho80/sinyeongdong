@@ -617,6 +617,10 @@ CHECKS: dict[str, Check] = {c.key: c for c in (
           "소재불명으로 표시된 소유자입니다. 산정에서 제외되므로 근거를 확인하세요.",
           lambda db: _owners(Owner.whereabouts_unknown.is_(True), scope_sql(db).owner()),
           _owner_rows),
+    Check("provisional_owners", "임시 소유자 — 명부 확보 후 확정", "warning",
+          "세대 동의 입력에서 만든 임시 소유자('… 소유자(미확인)')입니다. 소유 정보가 검증되지 않아 동의율은 "
+          "잠정입니다. 소유자 명부를 확보하면 이름을 확정하거나 실제 소유자로 바꾸세요.",
+          lambda db: _owners(Owner.is_provisional.is_(True)), _owner_rows),
     Check("owners_without_ownerships", "소유 정보 없는 소유자", "info",
           "소유 정보가 없어 동의 대상에 포함되지 않는 소유자입니다.",
           lambda _db: _owners(~_owner_has_ownership), _owner_rows),

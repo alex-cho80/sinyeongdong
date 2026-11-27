@@ -32,6 +32,8 @@ export interface Owner {
   whereabouts_unknown: boolean;
   whereabouts_note: string | null;
   source: string;
+  /** (G) 임시 소유자 created from 세대 동의 입력 ("… 소유자(미확인)"); cleared by 이름 확정 */
+  is_provisional?: boolean;
   /** present ONLY in responses to ADMIN / SUPER_ADMIN */
   contact?: string | null;
   /** ADMIN / SUPER_ADMIN only: a contact is stored but cannot be decrypted with the current key (contact is null) */
@@ -45,10 +47,13 @@ export const OWNER_PATH = "/api/admin/people";
 /** 소재불명 basis (backend: required when whereabouts_unknown, max 500). */
 export const WHEREABOUTS_NOTE_MAX = 500;
 
-export function useOwnerList(params: ListParams) {
+export function useOwnerList(params: ListParams, provisional: boolean | null = null) {
   return useQuery({
-    queryKey: [...ASSET_KEYS.owners, "list", params] as const,
-    queryFn: () => apiFetch<Page<Owner>>(`${OWNER_PATH}/owners?${listQuery(params)}`, { cache: "no-store" }),
+    queryKey: [...ASSET_KEYS.owners, "list", params, provisional] as const,
+    queryFn: () =>
+      apiFetch<Page<Owner>>(`${OWNER_PATH}/owners?${listQuery(params)}${provisional === null ? "" : `&provisional=${provisional}`}`, {
+        cache: "no-store",
+      }),
     placeholderData: keepPreviousData,
     gcTime: 30_000, // contact (admins only) must not linger in the cache
   });

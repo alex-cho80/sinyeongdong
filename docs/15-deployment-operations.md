@@ -117,6 +117,12 @@ WHERE b.id = r.id;
 - 결과는 경고·힌트로만 쓰인다(데이터 검증 "공유자 수 불일치(공유지연명 참고)", "국·공유지인데 개인 소유자", 토지 목록 "소유구분(참고)" 열).
 - 되돌리기: `downgrade 0009`(열 제거) 또는 `UPDATE parcels SET parcel_co_owner_count=NULL, parcel_ownership_class=NULL, parcel_owner_ref_at=NULL, parcel_owner_ref_source=NULL`. 검증 `test_0010_adds_co_owner_reference_columns_with_checks_and_downgrades`. 운영 DB에는 아직 적용 전.
 
+### 3.6c 0011 (임시 소유자)
+
+- `owners.is_provisional`(boolean, 기본 false, NOT NULL) + 부분 인덱스 `ix_owners_provisional`. 기존 행은 모두 false, 재계산 불필요.
+- 세대 및 전유부 관리에서 소유자 없는 호의 동의를 고르면(확인 후) 임시 소유자가 생긴다(`docs/09` §3.3 Ruling). 임시 소유자가 있는 동안 공식 동의율은 나오지 않는다. 데이터 검증 "임시 소유자 — 명부 확보 후 확정"과 대시보드 숫자로 남은 수를 확인하고, 명부를 확보하면 이름 확정 또는 실제 소유자로 바꾼다.
+- 되돌리기: `downgrade 0010`(열 제거, 임시 소유자 행 자체는 남음 — 지우려면 먼저 소유자 관리에서 정리). 검증 `test_0011_adds_is_provisional_default_false_and_downgrades`. 운영 DB에는 아직 적용 전.
+
 ### 3.7 공유지연명정보 — 상시 경고 (연계 보류 → 건수만 사용, 3.6b)
 
 > **Ruling(사전 병합 보고서 (D)):** 사용자는 공유지연명정보 API로 소유자·지분을 받겠다고 결정했고, 그 법적 근거(행정기관·법률 확인)와 개인정보 처리 책임을 스스로 지겠다고 했다. 그러나 공식 명세(V-World apiNum=77 `cnrdlnList`, 컬럼정의서 AL_D005)에는 **소유자 성명·주소·지분이 없다** — 공유인 일련번호와 소유구분(개인/법인/국·공유 등)뿐이다. 이 자료로 소유자를 만들면 이름 없는 자리표시 소유자가 되므로 연계를 구현하지 않았다. 다른 출처(등기부, 구청 자료)를 쓰게 되면 법적 근거 확인이 먼저이며, 소유자 개인정보는 관리자 전용·암호화·감사(건수만) 규칙을 따른다.

@@ -136,6 +136,7 @@ class UnitOut(BaseModel):
 class UnitOwnerOut(BaseModel):
     owner_id: uuid.UUID
     display_name: str
+    is_provisional: bool = False
 
 
 class UnitListOut(UnitOut):
@@ -151,6 +152,15 @@ class UnitAcrossOut(UnitListOut):
     building_name: str | None = None
     building_register_id: str
     building_parcel_address: str | None = None
+
+
+class ProvisionalBulk(Strict):
+    unit_ids: list[uuid.UUID] = Field(min_length=1, max_length=200)
+
+
+class ProvisionalReplace(Strict):
+    owner_id: uuid.UUID
+    verified: bool
 
 
 class UnitsSummary(BaseModel):
@@ -198,15 +208,19 @@ class OwnerUpdate(Strict):
     whereabouts_unknown: bool | None = None
     whereabouts_note: str | None = Field(default=None, max_length=500)
     contact: str | None = Field(default=None, max_length=200)
+    # (G) 이름 확정 clears it; an owner is never made provisional by hand (only false is accepted)
+    is_provisional: bool | None = None
 
     @model_validator(mode="after")
     def _no_null(self):
         for n in (
             "kind", "display_name", "rrn_absent_in_register", "address_mismatch",
-            "whereabouts_unknown",
+            "whereabouts_unknown", "is_provisional",
         ):
             if n in self.model_fields_set and getattr(self, n) is None:
                 raise ValueError(f"{n} must not be null")
+        if self.is_provisional:
+            raise ValueError("is_provisional can only be cleared")
         return self
 
 
@@ -235,6 +249,7 @@ class OwnerOut(BaseModel):
     whereabouts_unknown: bool
     whereabouts_note: str | None
     source: str
+    is_provisional: bool = False
     created_at: datetime
     updated_at: datetime
     ownerships: list[OwnershipOut] | None = None

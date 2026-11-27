@@ -87,7 +87,7 @@ def _owner_payload(
         id=o.id, kind=o.kind, agency_id=o.agency_id, display_name=o.display_name,
         rrn_absent_in_register=o.rrn_absent_in_register, address_mismatch=o.address_mismatch,
         whereabouts_unknown=o.whereabouts_unknown, whereabouts_note=o.whereabouts_note,
-        source=o.source.value, created_at=o.created_at, updated_at=o.updated_at,
+        source=o.source.value, is_provisional=o.is_provisional, created_at=o.created_at, updated_at=o.updated_at,
         ownerships=(
             None if ownerships is None
             else [OwnershipOut.model_validate(x) for x in ownerships]
@@ -147,6 +147,7 @@ def _require_contact_role(actor: User) -> None:
 @router.get("/owners")
 def list_owners(
     q: str | None = Query(default=None, max_length=200),
+    provisional: bool | None = None,
     sort: str | None = Query(default=None, max_length=40),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
@@ -154,6 +155,8 @@ def list_owners(
     db: Session = Depends(get_session),
 ):
     stmt = select(Owner)
+    if provisional is not None:  # (G) 임시 소유자 filter
+        stmt = stmt.where(Owner.is_provisional.is_(provisional))
     cond = search_clause(q, [Owner.display_name, Owner.agency_id])
     if cond is not None:
         stmt = stmt.where(cond)

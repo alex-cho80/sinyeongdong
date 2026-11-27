@@ -236,6 +236,13 @@ export function DashboardView() {
               <Stat id="stat-unmatched" label="대조 실패 필지" value={`${formatNumber(d.unmatched_parcels)}필지`}>
                 <span className="text-muted-foreground">연결된 건축물이 없고 나대지로 확인되지 않은 필지입니다.</span>
               </Stat>
+              {(d.provisional_owners ?? 0) > 0 && (
+                <Stat id="stat-provisional" label="임시 소유자" value={`${formatNumber(d.provisional_owners!)}명`}>
+                  <Link href="/admin/owners" className="font-medium text-primary underline-offset-4 hover:underline">
+                    명부 확보 후 확정 — 소유자 관리로 이동
+                  </Link>
+                </Stat>
+              )}
               <Stat id="stat-boundary" label="정비구역 경계" value={d.boundary === "AVAILABLE" ? "확보됨" : "미확보"}>
                 {d.boundary !== "AVAILABLE" && (
                   <Link href="/admin/public-data" className="font-medium text-primary underline-offset-4 hover:underline">

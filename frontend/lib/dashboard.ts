@@ -54,6 +54,8 @@ export interface Dashboard {
   counts_by_source_detail: { parcels: Record<string, number>; buildings: Record<string, number> };
   unclassified_buildings: number;
   unmatched_parcels: number;
+  /** (G) 임시 소유자 from 세대 동의 입력 (older backends omit it) */
+  provisional_owners?: number;
   boundary: "AVAILABLE" | "UNAVAILABLE";
   latest_snapshot: DashSnapshot | null;
   area?: AreaMetrics;

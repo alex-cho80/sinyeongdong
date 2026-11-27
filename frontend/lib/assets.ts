@@ -84,6 +84,38 @@ export interface Building {
 export interface UnitOwner {
   owner_id: string;
   display_name: string;
+  /** (G) 임시 소유자 ("… 소유자(미확인)") */
+  is_provisional?: boolean;
+}
+
+// ---- (G) provisional owners from 세대 동의 입력 ----------------------------------------------------
+export interface ProvisionalCreated {
+  owner_id: string;
+  display_name: string;
+  /** consent row of the new voter unit; null when the 호 is outside the calculation */
+  consent: ConsentRow | null;
+}
+
+export const createProvisionalOwner = (unitId: string) =>
+  apiFetch<ProvisionalCreated>(`/api/admin/assets/units/${unitId}/provisional-owner`, { method: "POST" });
+
+export const createProvisionalOwners = (unitIds: string[]) =>
+  apiFetch<{ created: number; skipped: number }>("/api/admin/assets/units/provisional-owners", { method: "POST", body: { unit_ids: unitIds } });
+
+export const replaceProvisionalOwner = (unitId: string, ownerId: string, verified: boolean) =>
+  apiFetch<{ old_voter_id: string | null; consent_reentry_required: boolean; consent: ConsentRow | null }>(
+    `/api/admin/assets/units/${unitId}/replace-provisional-owner`,
+    { method: "POST", body: { owner_id: ownerId, verified } },
+  );
+
+/**
+ * "this session: don't ask again" for the provisional-owner confirmation. In memory only (the
+ * frontend never uses web storage — tests/security-xss): it lasts until the page is reloaded.
+ */
+let skipProvisionalConfirm = false;
+export const provisionalConfirmSkipped = () => skipProvisionalConfirm;
+export function setProvisionalConfirmSkipped(v: boolean) {
+  skipProvisionalConfirm = v;
 }
 
 export interface Unit {

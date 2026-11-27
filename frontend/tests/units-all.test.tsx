@@ -53,7 +53,7 @@ describe("(F) all 호 by default", () => {
     expect(within(owned).queryByText("김소유")).toBeNull();
     expect(within(owned).getByRole("combobox", { name: "가 101 동의 상태" })).toBeEnabled();
     const nameless = screen.getByRole("row", { name: /이름 없음 · .*214-40/ });
-    expect(within(nameless).getByRole("combobox", { name: "201 동의 상태" })).toBeDisabled();
+    expect(within(nameless).getByRole("combobox", { name: "201 동의 상태" })).toBeEnabled(); // (G) provisional-owner path
     expect(within(nameless).getByRole("button", { name: "201 소유자 지정" })).toBeInTheDocument();
   });
 

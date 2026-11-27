@@ -83,6 +83,7 @@ const SHAPE: Record<string, Shape> = {
   official_list_unconfirmed: "district",
   co_owner_count_mismatch: "co_owner",
   public_land_private_owner: "public_land",
+  provisional_owners: "owner",
 };
 
 const COLUMNS: Record<Shape, Column[]> = {

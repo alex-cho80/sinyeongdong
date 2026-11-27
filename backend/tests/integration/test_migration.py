@@ -254,3 +254,26 @@ def test_0010_adds_co_owner_reference_columns_with_checks_and_downgrades(mig_db)
             assert c.execute(text("SELECT count(*) FROM parcels")).scalar() == 3
     finally:
         eng.dispose()
+
+
+# ---- 0011: provisional owners (세대 동의 입력, user ruling (G)) -----------------------------------
+def test_0011_adds_is_provisional_default_false_and_downgrades(mig_db):
+    cfg = _cfg(mig_db)
+    command.upgrade(cfg, "0010")
+    eng = create_engine(mig_db)
+    try:
+        with eng.begin() as c:
+            c.execute(text("INSERT INTO owners (id, display_name) VALUES (gen_random_uuid(), '기존 소유자')"))
+        command.upgrade(cfg, "0011")
+        with eng.connect() as c:
+            assert c.execute(text("SELECT is_provisional FROM owners")).scalar() is False
+        with eng.begin() as c:
+            c.execute(text("INSERT INTO owners (id, display_name, is_provisional) "
+                           "VALUES (gen_random_uuid(), '임시', true)"))
+        assert "ix_owners_provisional" in {i["name"] for i in inspect(eng).get_indexes("owners")}
+        command.downgrade(cfg, "0010")
+        assert "is_provisional" not in {c["name"] for c in inspect(eng).get_columns("owners")}
+        with eng.connect() as c:
+            assert c.execute(text("SELECT count(*) FROM owners")).scalar() == 2
+    finally:
+        eng.dispose()

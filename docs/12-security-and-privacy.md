@@ -34,7 +34,7 @@
 | 소유자 이름 | 관리자 화면·이름 포함 보고서(ADMIN/SUPER만)에만. 세대 목록(`GET /api/admin/assets/buildings/{id}/units`)도 호마다 소유자 이름을 보여 준다(모든 관리 역할, 연락처 없음 — `test_pii_exposure`의 허용 목록에 `assets.units` 추가). 건축물을 고르지 않은 전체 호 목록(`GET /api/admin/assets/units`, (F))도 같은 권한·같은 행 모양(이름만, 연락처 없음 — 허용 목록 `assets.units.all`)이며 화면은 이름을 가려 보여 준다(`김*유`). 목록 조회는 소유자를 만들지 않는다 |
 | 연속지적도(2D 데이터 API) 응답 | 도형과 PNU만 사용. 주소·공시지가 등 속성은 저장·감사·보고에 넣지 않음(테스트 `test_apply_stores_validated_geometry_with_its_source_and_is_idempotent`) |
 | 공유지연명정보(V-World cnrdlnList) | **건수만** 사용(사용자 승인 D′). 공식 명세에도 성명·주소·지분이 없다(`docs/04` §3a). 필지별 공유인 수와 소유구분 등급만 저장(0010), 공유인일련번호·법정동·지번·기준일은 읽지도 저장하지도 않음, 소유자 행을 만들지 않음. 실행은 ADMIN/SUPER만(CSRF, 기본 미리 확인), 감사 `connections.co_owner_ref.fetch`는 건수만(PNU·코드 없음). 테스트 `test_apply_stores_only_counts_and_class_and_is_idempotent`, `test_no_extra_fields_are_stored_anywhere` |
-| 세대 화면의 소유자 지정 | 이름은 사람이 입력(주민등록번호 칸 없음), 연락처는 ADMIN/SUPER만 선택 입력(암호화), 검증 여부는 명시적으로 선택. 자동·익명 소유자 생성 없음 |
+| 세대 화면의 소유자 지정 | 이름은 사람이 입력(주민등록번호 칸 없음), 연락처는 ADMIN/SUPER만 선택 입력(암호화), 검증 여부는 명시적으로 선택. 자동·익명 소유자 생성 없음. 예외(사용자 Ruling (G)): 소유자 없는 호에서 동의를 고르면 확인 후 그 호의 **임시 소유자**("… 소유자(미확인)", 개인정보 없음 — 건물·동·호로 만든 자리표시 이름, 연락처 없음, 소유 정보 미검증)를 만든다. 감사는 id만. 전체 호 목록은 실명은 가리지만 임시 소유자 이름은 자리표시라 그대로 보인다 |
 | 공개 API | 집계 DTO만, 개인 필드 이름이 스키마에 없음, 작은 셀 숨김 |
 | 공공 API 소유자 필드 | 어댑터가 폐기(저장 안 함) |
 | 감사 | 로그인, 사용자 변경, 데이터 변경, 연락처 조회, 내보내기(거부는 성공으로 기록 안 함), recalc |

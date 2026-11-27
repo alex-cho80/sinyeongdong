@@ -15,6 +15,7 @@ import { apiFetch } from "@/lib/api";
 import { adminErrorMessage, canSeeContact, canWriteAssets, fieldErrors, useListParams } from "@/lib/assets";
 import { CONTACT_UNREADABLE, OWNER_KIND_LABEL, OWNER_PATH, WHEREABOUTS_NOTE_MAX, invalidateAfterPeopleChange, maskContact, useOwner, useOwnerList, type Owner, type OwnerKind } from "@/lib/people";
 import { useSession } from "@/lib/session";
+import { ConfirmOwnerNameDialog } from "@/components/admin/ConfirmOwnerName";
 
 function Flags({ o }: { o: Owner }) {
   const flags = [
@@ -252,7 +253,10 @@ export function OwnersView() {
   const { user } = useSession();
   const canWrite = canWriteAssets(user);
   const list = useListParams();
-  const q = useOwnerList(list.params);
+  const qc = useQueryClient();
+  const [onlyProvisional, setOnlyProvisional] = useState(false);
+  const q = useOwnerList(list.params, onlyProvisional ? true : null);
+  const [rename, setRename] = useState<Owner | null>(null);
   const [editor, setEditor] = useState<{ owner: Owner | null } | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
   const [status, setStatus] = useState("");
@@ -278,7 +282,21 @@ export function OwnersView() {
       <p className="text-xs text-muted-foreground">개인 식별번호(주민번호 등)는 이 시스템에 저장하거나 표시하지 않습니다.</p>
       <SaveStatus message={status} />
 
-      <ListToolbar label="소유자 검색" placeholder="표시명 또는 기관 ID" onSearch={list.setQ} pageSize={list.params.pageSize} onPageSize={list.setPageSize} />
+      <div className="flex flex-wrap items-end gap-3">
+        <ListToolbar label="소유자 검색" placeholder="표시명 또는 기관 ID" onSearch={list.setQ} pageSize={list.params.pageSize} onPageSize={list.setPageSize} />
+        <label className="flex min-h-10 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={onlyProvisional}
+            onChange={(e) => {
+              setOnlyProvisional(e.target.checked);
+              list.setPage(1);
+            }}
+            className="h-4 w-4"
+          />
+          임시 소유자만 보기
+        </label>
+      </div>
 
       {q.isLoading ? (
         <Skeleton className="h-40 w-full" />
@@ -311,6 +329,16 @@ export function OwnersView() {
                   <tr key={o.id} className="border-t border-border align-top">
                     <th scope="row" className={`px-3 py-2 text-left font-medium ${STICKY_TD}`}>
                       {o.display_name}
+                      {o.is_provisional && (
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-full bg-consent-pending-soft px-2 py-0.5 text-xs font-semibold text-consent-pending-text">임시 소유자</span>
+                          {canWrite && (
+                            <Button type="button" variant="outline" size="sm" aria-label={`${o.display_name} 이름 확정`} onClick={() => setRename(o)}>
+                              이름 확정
+                            </Button>
+                          )}
+                        </div>
+                      )}
                     </th>
                     <td className="px-3 py-2">
                       {OWNER_KIND_LABEL[o.kind]}
@@ -359,6 +387,18 @@ export function OwnersView() {
         />
       )}
       {detail && <OwnerDetail ownerId={detail} onClose={() => setDetail(null)} onChanged={setStatus} />}
+      {rename && (
+        <ConfirmOwnerNameDialog
+          ownerId={rename.id}
+          currentName={rename.display_name}
+          onClose={() => setRename(null)}
+          onDone={(name) => {
+            setRename(null);
+            invalidateAfterPeopleChange(qc);
+            setStatus(`이름을 "${name}"(으)로 확정했습니다.`);
+          }}
+        />
+      )}
     </div>
   );
 }

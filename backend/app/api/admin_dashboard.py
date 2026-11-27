@@ -25,6 +25,7 @@ from app.models import (
     BuildingParcel,
     DistrictBoundary,
     HousingType,
+    Owner,
     Parcel,
     ServiceKind,
     Source,
@@ -154,6 +155,9 @@ def dashboard(_: User = Depends(READ), db: Session = Depends(get_session)) -> di
         "counts_by_source_detail": {"parcels": parcels, "buildings": buildings},
         "unclassified_buildings": int(unclassified),
         "unmatched_parcels": int(unmatched),
+        # (G) 임시 소유자 from 세대 동의 입력: confirm the names once the owner register exists
+        "provisional_owners": int(db.scalar(
+            select(func.count()).select_from(Owner).where(Owner.is_provisional.is_(True))) or 0),
         "boundary": "AVAILABLE" if has_boundary else "UNAVAILABLE",
         "latest_snapshot": _latest_snapshot(db),
         # spec 7 items 2-3; null = unknown (some value missing), never 0

@@ -106,7 +106,8 @@ EXPECTED_ALWAYS = {
     "same_name_owners": 1,
     "import_batches_preview_pending": 1,
     "agree_incomplete_joint": 0,  # pre-merge fix 3/6 (covered in test_joint_counts.py)
-    "co_owner_count_mismatch": 0,  # (D') no 공유지연명 reference fetched (test_co_owner_checks.py)
+    "co_owner_count_mismatch": 0,
+    "provisional_owners": 0,  # (G) covered in test_provisional_owner.py  # (D') no 공유지연명 reference fetched (test_co_owner_checks.py)
     "public_land_private_owner": 0,
 }
 CONDITIONAL = ("parcels_without_geometry", "parcels_outside_official_list",
