@@ -114,6 +114,12 @@ docker compose --profile e2e run --rm --build e2e      # E2E
 - Vitest `public.test.tsx`(최소 수치 머리 숫자·캡션·둘째 줄, 소유자 미지정만 있으면 '산정 불가'+수, 공개 화면에 사유 상자·"잠정 수치라" 문장 없음), `dashboard.test.tsx`(막대=최소 수치, '소유자 미지정' 행).
 - e2e `public.spec.ts`(MOCK 시드의 최소 수치 캡션, 사유 상자 없음), `admin-dashboard.spec.ts`(합성 응답: 47.3% 막대, "소유자가 확인된 137곳 기준 84.7%"), `public-screens.spec.ts` 'unassigned-lower-bound' 스크린숏.
 
+## 3.5c 화면 전체 같은 기준(full basis)·추이·공개 화면 정리 (Item S 후속)
+
+- 백엔드 `tests/api/test_public.py`: `test_trend_uses_rate_all_and_marks_old_snapshots`(S 이후 스냅숏은 `rate_all`·`basis: ALL`, 이전 스냅숏은 `intent_rate`·`OWNER_KNOWN`), `test_trend_day_with_withheld_rate_all_is_dropped_not_replaced`(소유자 미지정 3 = 작은 칸 → 그날 점 없음, 소유자 확인 기준으로 대체하지 않음), `test_trend_min_cell_one_hides_nothing`, `test_trend_zero_denominator_day_is_never_zero_percent`; 기존 추이 단언은 `{date, rate, basis}`로.
+- Vitest `tests/full-basis.test.ts`(`fullBasisCounts`: 245/109/47.3·6.5·1.6·44.5%, 토지 2/11, 합 100.0 ± 반올림, '0.1% 미만', 0 합계 → 비율 없음, OFFICIAL·0·null·`{lt}`·`rate_all` 없음 → 그대로, 숨김 칸 → 합계 없음; `populationFigures`, `dashFullBasis`), `public.test.tsx`(자세한 현황·KPI 245/11, 미확인 109, 설명 문장 없음, 숨김 `{lt}`·OFFICIAL은 그대로, 추이 이전 방식 표시·한 점, 머리 숫자 아래 기준 줄·'승인된 정책 기준'·현황 읽는 법 없음, 막대 접근 이름에 기준 유지), `dashboard.test.tsx`(표 245 · '소유자 확인 137 · 미지정 108', 미확인 109 '(소유자 미지정 108 포함)', 84.7%·11.7% 없음, 0이면 이전 표, 주민 화면 미리보기 = 최소 수치).
+- e2e `admin-dashboard.spec.ts`(합성 (S): 표·구성 막대 전체 같은 기준, 토지 2/11 = 18.2%), `public-screens.spec.ts`(같은 기준 + 이전 방식 추이 점, 스크린숏 재촬영), `public.spec.ts`(기준 줄·현황 읽는 법 없음, 숫자 테스트가 최소 수치와 같은 기준의 동의 대상을 따름; MOCK 시드 상태도 실행).
+
 ## 4. 검증하지 않은 것
 
 실제 공공 API 키·응답, HTTPS/TLS 프록시 뒤 배포, 실제 GPU, 운영 DB로의 백업 복구, 다중 워커, 실제 사용자 규모 부하, 자동 접근성 검사(axe), 실제 Safari/모바일 기기.

@@ -123,9 +123,32 @@ Source: `components/admin/DashboardView.tsx` (`RateCard`, `RateTable`, `Reasons`
 | 토지 목표 미설정 (synthetic snapshot) | ![](../screens/admin-dashboard-land-target-missing-375.png) | ![](../screens/admin-dashboard-land-target-missing-768.png) | ![](../screens/admin-dashboard-land-target-missing-1280.png) |
 | (S) 소유자 미지정 → 최소 수치 (synthetic) | ![](../screens/admin-dashboard-unassigned-lower-bound-375.png) | — | ![](../screens/admin-dashboard-unassigned-lower-bound-1280.png) |
 
-(S) Each rate card: the bar shows the lower bound `rate_all` while `unassigned_assets > 0` (not OFFICIAL), with
-"소유자 미지정 n곳은 각각 미확인 1명으로 계산한 최소 수치" and "소유자가 확인된 m곳 기준 x%"; the unit table gains a
-'소유자 미지정 (각각 미확인 1명으로 계산)' row with "전체 n". The 잠정 reasons with their fixing links stay here.
+(S) Each rate card: the bar shows the lower bound `rate_all` while `unassigned_assets > 0` (not OFFICIAL). The 잠정
+reasons with their fixing links stay here.
+
+**(S, full basis — supersedes the two sentences and the separate row, 2026-11-28, user decision).** While the bar is
+the lower bound, the whole card uses the same population (`dashFullBasis` → `fullBasisCounts` in `lib/`, the helper
+the public page uses too):
+
+| 구분 | 단위 | 비율 |
+|---|---|---|
+| 동의 대상 — *소유자 확인 137 · 미지정 108* | 245 (`denominator_all`) | (제외 n) |
+| 동의 | 116 | 47.3% (= the bar) |
+| 비동의 | 16 | 6.5% |
+| 보류 | 4 | 1.6% |
+| 미확인 *(소유자 미지정 108 포함)* | 109 | 44.5% |
+
+- The split is told inside the table (the small line under 동의 대상 and the annotation under 미확인); the two
+  sentences under the headline ("…최소 수치", "소유자가 확인된 m곳 기준 x%") and the separate '소유자 미지정' row are
+  gone. The composition bar uses the same cells. The owner-known rate (84.7%) is no longer shown on the card.
+- Shares: each rounded on its own to one decimal (the headline's rounding; sum 100.0 within ±0.2, e.g. 99.9);
+  `0.1% 미만` for a non-zero count that would round to 0.0; no shares while the rate is undetermined.
+- OFFICIAL, nothing unassigned (0), an older snapshot without the count, or UNAVAILABLE (no owner-known unit): the
+  owner-known table as before (with the '소유자 미지정 … 전체 n' row when the count is known).
+- The 종합 대시보드 has no KPI cards of its own; the '동의 대상' split lives in this table. `추가 필요 동의`/verdict stay
+  OFFICIAL-only. 주민 화면 미리보기 now shows the public headline figure (the lower bound while it applies).
+- Merge note: the per-rate table is `RateTable` in `DashboardView.tsx`; a '산정 제외(공공)' row from another branch
+  goes next to the 동의 대상 row and is unaffected by the full-basis cells.
 
 The synthetic shots replace only `latest_snapshot`; the 목표 동의율 summary above them still reads the (empty) e2e
 policy table, so it says "아직 설정되지 않았습니다" there.
