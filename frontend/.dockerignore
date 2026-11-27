@@ -1,5 +1,7 @@
 node_modules
 .next
+pages-site/.next
+pages-site/out
 test-results
 playwright-report
 .env*

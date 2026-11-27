@@ -1,6 +1,7 @@
-/** Types, formatting and data hook for the public read-only summary (GET /api/public/summary). */
+/** Types, formatting and data hooks for the public read-only summary: GET /api/public/summary (the
+ *  app) or the published snapshot `public-data/summary.json` (the GitHub Pages export, docs/21). */
 import { useQuery } from "@tanstack/react-query";
-import { apiFetch } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
 
 export interface SuppressedCount {
   suppressed: true;
@@ -97,6 +98,8 @@ export interface PublicSummary {
   min_cell?: number;
   /** (0014) the latest result left the 국·공유지 소유자 out by policy */
   public_agency_excluded?: boolean;
+  /** GitHub Pages snapshot only (docs/21): when an admin published it ("공개 화면 갱신") */
+  published_at?: string | null;
 }
 
 export const POPULATION_TITLE: Record<Population, string> = { BUILDING: "건물 동의율", LAND: "토지 동의율" };
@@ -178,4 +181,66 @@ export const publicSummaryOptions = {
   retry: (count: number, err: unknown) => count < 2 && !(err as { status?: number }).status,
 };
 
-export const usePublicSummary = () => useQuery(publicSummaryOptions);
+// ---- GitHub Pages snapshot (static export, docs/21) -------------------------------------------
+
+/** basePath of the static export (inlined at build time, e.g. "/sinyeongdong"); "" in the app. */
+export const PAGES_BASE_PATH = process.env.NEXT_PUBLIC_PAGES_BASE_PATH ?? "";
+/** Same-origin path of the published snapshot; no host, no /api. */
+export const staticSummaryUrl = () => `${PAGES_BASE_PATH}/public-data/summary.json`;
+
+/** The published file: the public summary in an envelope written by the backend's publisher. */
+export interface PublishedSnapshot {
+  schema_version: number;
+  generated_at: string;
+  policy: { approved: boolean; provisional: boolean };
+  mock_data: boolean;
+  summary: PublicSummary;
+}
+
+/** Nothing published yet (404), or a file this page does not understand / must not show. */
+export class SnapshotUnavailable extends Error {
+  readonly reason: "not_published" | "invalid";
+  constructor(reason: "not_published" | "invalid") {
+    super(reason);
+    this.name = "SnapshotUnavailable";
+    this.reason = reason;
+  }
+}
+
+/** Validates the envelope; test data (mock_data / MOCK / MIXED) is never shown even if a file carried it. */
+export function readSnapshot(raw: unknown): PublicSummary {
+  const d = raw as Partial<PublishedSnapshot> | null;
+  const s = d?.summary as PublicSummary | undefined;
+  if (!d || d.schema_version !== 1 || d.mock_data !== false || !s || typeof s !== "object" || !s.building || !s.land) {
+    throw new SnapshotUnavailable("invalid");
+  }
+  if (s.data_source === "MOCK" || s.data_source === "MIXED") throw new SnapshotUnavailable("invalid");
+  return { ...s, published_at: typeof d.generated_at === "string" ? d.generated_at : null };
+}
+
+export async function fetchStaticSummary(): Promise<PublicSummary> {
+  const res = await fetch(staticSummaryUrl(), { method: "GET", cache: "no-store", credentials: "omit" });
+  if (res.status === 404) throw new SnapshotUnavailable("not_published");
+  if (!res.ok) throw new ApiError(res.status, `http_${res.status}`, null);
+  const body: unknown = await res.json().catch(() => null);
+  return readSnapshot(body);
+}
+
+/** The file changes only when an admin publishes: a slow poll is enough. */
+export const STATIC_REFRESH_MS = 5 * 60_000;
+
+export const staticSummaryOptions = {
+  queryKey: ["public", "static-summary"] as const,
+  queryFn: fetchStaticSummary,
+  refetchInterval: STATIC_REFRESH_MS,
+  refetchOnWindowFocus: true,
+  staleTime: 0,
+  retry: (count: number, err: unknown) =>
+    count < 2 && !(err instanceof SnapshotUnavailable) && !(err as { status?: number }).status,
+};
+
+export type SummarySource = "api" | "static";
+
+/** One page always uses the same source, so the query options never switch under a mounted hook. */
+export const usePublicSummary = (source: SummarySource = "api") =>
+  useQuery<PublicSummary>(source === "static" ? staticSummaryOptions : publicSummaryOptions);
