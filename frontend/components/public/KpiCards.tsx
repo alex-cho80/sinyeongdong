@@ -1,5 +1,5 @@
 import { Building2, DoorOpen, Home, Info, LandPlot, LayoutGrid, UserPlus, Users, type LucideIcon } from "lucide-react";
-import { PRIVACY_NOTE, formatCount, formatNumber, isSuppressed, type Count, type PublicSummary } from "@/lib/public";
+import { PRIVACY_NOTE, formatCount, formatNumber, isSuppressed, populationFigures, type Count, type PublicSummary } from "@/lib/public";
 
 /** A count that may be suppressed ("N 미만") or withheld (null -> "—"). */
 export function CountValue({ value }: { value: Count | null }) {
@@ -44,9 +44,10 @@ export const REGISTER_NOTE = "대장에 0 또는 빈 값인 단독주택이 있�
  */
 export function KpiCards({ data }: { data: PublicSummary }) {
   const kpis: Kpi[] = [
-    // (0012) per population, never combined
-    { key: "target-building", label: "건물 동의 대상", Icon: Users, count: data.building.voter_units },
-    { key: "target-land", label: "토지 동의 대상", Icon: Users, count: data.land.voter_units },
+    // (0012) per population, never combined; (S, full basis) the same population as the headline: while it is the
+    // lower bound, the owner-unknown assets are counted in (one 미확인 owner each) — no extra line on the public page
+    { key: "target-building", label: "건물 동의 대상", Icon: Users, count: populationFigures(data.building).voterUnits },
+    { key: "target-land", label: "토지 동의 대상", Icon: Users, count: populationFigures(data.land).voterUnits },
     { key: "extra-building", label: "건물 추가 필요 동의", Icon: UserPlus, count: data.building.additional_needed },
     { key: "extra-land", label: "토지 추가 필요 동의", Icon: UserPlus, count: data.land.additional_needed },
     { key: "parcels", label: "전체 필지", Icon: LandPlot, total: data.parcels },

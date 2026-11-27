@@ -15,6 +15,8 @@ import {
   BLOCKER_LABELS,
   REASON_FIX,
   SOURCE_LABELS,
+  dashFullBasis,
+  dashRateStatus,
   useDashboard,
   type AreaMetrics,
   type Coverage,
@@ -26,7 +28,7 @@ import {
   type RecentActivity,
 } from "@/lib/dashboard";
 import { errorMessage } from "@/lib/errors";
-import { formatDate, formatDateTime, formatNumber, formatPercent, formatTargetPercent, LAND_BASIS_TEXT, assignedRateLine, lowerBoundCaption, usePublicSummary, type OfficialStatus } from "@/lib/public";
+import { formatDate, formatDateTime, formatNumber, formatPercent, formatShare, formatTargetPercent, LAND_BASIS_TEXT, lowerBoundRate, usePublicSummary, type OfficialStatus } from "@/lib/public";
 
 const CONN_BADGE: Record<DashConnection["status"], BadgeKind> = { CONNECTED: "CONNECTED", ERROR: "ERROR", NOT_CONFIGURED: "NONE" };
 
@@ -131,16 +133,19 @@ const adminTarget = (t: NonNullable<DashRate["target"]>) =>
 
 /** (0012) per-population small table: the admin's raw unit counts (the four cells sum to the denominator). */
 function RateTable({ rate, title }: { rate: DashRate; title: string }) {
-  const c = rate.counts_by_result ?? {};
-  const den = rate.denominator ?? 0;
+  // (S, full basis) while the headline is the lower bound, every figure here is on that basis: 동의 대상 =
+  // denominator_all, 미확인 = unknown + owner-unknown assets (one 미확인 owner each); the split is told inside the table
+  const fb = dashFullBasis(rate);
+  const n = fb.counts as Record<Swatch, number>;
   const cell = (v: number | null | undefined) => (v === null || v === undefined ? "—" : formatNumber(v));
   // shares only when the rate itself is determined (never a share of an undetermined total)
-  const share = (v: number) => (den > 0 && rate.intent_rate !== null ? formatPercent(v / den) : "");
+  const shares = fb.full || rate.intent_rate !== null;
+  const share = (k: Swatch) => (shares ? formatShare(fb.shares[k], n[k]) : "");
   const rows: { key: string; label: string; v: number; swatch: Swatch }[] = [
-    { key: "AGREE", label: "동의", v: c.AGREE ?? 0, swatch: "agree" },
-    { key: "DISAGREE", label: "비동의", v: c.DISAGREE ?? 0, swatch: "disagree" },
-    { key: "PENDING", label: "보류", v: c.PENDING ?? 0, swatch: "pending" },
-    { key: "UNKNOWN", label: "미확인", v: c.UNKNOWN ?? 0, swatch: "unknown" },
+    { key: "AGREE", label: "동의", v: n.agree, swatch: "agree" },
+    { key: "DISAGREE", label: "비동의", v: n.disagree, swatch: "disagree" },
+    { key: "PENDING", label: "보류", v: n.pending, swatch: "pending" },
+    { key: "UNKNOWN", label: "미확인", v: n.unknown, swatch: "unknown" },
   ];
   return (
     <table data-testid={`rate-table-${rate.population}`} className="w-full text-left text-sm">
@@ -162,23 +167,35 @@ function RateTable({ rate, title }: { rate: DashRate; title: string }) {
         <tr className="border-b border-pub-border">
           <th scope="row" className="py-1.5 pr-2 font-semibold">
             동의 대상
+            {fb.full && (
+              <span data-testid={`rate-split-${rate.population}`} className="block text-xs font-normal text-pub-muted">
+                소유자 확인 {formatNumber(fb.ownerKnown ?? 0)} · 미지정 {formatNumber(fb.unassigned)}
+              </span>
+            )}
           </th>
-          <td className="py-1.5 pr-2 text-right font-semibold">{cell(rate.denominator)}</td>
-          <td className="py-1.5 text-right text-pub-muted">{(rate.excluded_units ?? 0) > 0 ? `제외 ${formatNumber(rate.excluded_units!)}` : ""}</td>
+          <td data-testid={`rate-total-${rate.population}`} className="py-1.5 pr-2 text-right align-top font-semibold">
+            {cell(fb.full ? fb.total : rate.denominator)}
+          </td>
+          <td className="py-1.5 text-right align-top text-pub-muted">{(rate.excluded_units ?? 0) > 0 ? `제외 ${formatNumber(rate.excluded_units!)}` : ""}</td>
         </tr>
         {rows.map((r) => (
-          <tr key={r.key} className="border-b border-pub-border">
+          <tr key={r.key} data-testid={`rate-row-${rate.population}-${r.key}`} className="border-b border-pub-border">
             <th scope="row" className="py-1.5 pr-2 font-medium">
-              <span className="flex items-center gap-2">
+              <span className="flex items-center gap-2 whitespace-nowrap">
                 <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-sm" style={patternStyle(r.swatch)} />
                 {r.label}
               </span>
+              {r.key === "UNKNOWN" && fb.full && (
+                <span data-testid={`rate-unknown-incl-${rate.population}`} className="block pl-5 text-xs font-normal text-pub-muted">
+                  (소유자 미지정 {formatNumber(fb.unassigned)} 포함)
+                </span>
+              )}
             </th>
             <td className="py-1.5 pr-2 text-right">{cell(r.v)}</td>
-            <td className="py-1.5 text-right text-pub-muted">{share(r.v)}</td>
+            <td className="py-1.5 text-right text-pub-muted">{share(r.swatch)}</td>
           </tr>
         ))}
-        {rate.unassigned_assets !== null && rate.unassigned_assets !== undefined && (
+        {!fb.full && rate.unassigned_assets !== null && rate.unassigned_assets !== undefined && (
           <tr data-testid={`rate-unassigned-${rate.population}`} className="border-b border-pub-border">
             <th scope="row" className="py-1.5 pr-2 font-medium">
               소유자 미지정 <span className="font-normal text-pub-muted">(각각 미확인 1명으로 계산)</span>
@@ -224,15 +241,16 @@ function RateCard({ rate, population }: { rate: DashRate | null; population: "BU
         reason="이전 버전의 결과라 표시하지 않습니다. 재계산하면 바뀝니다."
       />
     );
-  const status: OfficialStatus = !rate.denominator ? "UNAVAILABLE" : rate.provisional ? "PROVISIONAL" : "OFFICIAL";
+  const status: OfficialStatus = dashRateStatus(rate);
   const official = status === "OFFICIAL";
   const t = rate.target;
   const c = rate.counts_by_result;
   const codes = rate.provisional || status === "UNAVAILABLE" ? known(rate.reasons ?? []) : [];
   // (S) the bar shows the conservative LOWER BOUND (unassigned assets = 미확인 owners) while some assets have no
-  // owner; the owner-known rate is the secondary line. OFFICIAL keeps its own figures (unassigned blocks it anyway).
-  const unassigned = rate.unassigned_assets ?? null;
-  const lower = !official && unassigned !== null && unassigned > 0 && rate.rate_all != null ? rate.rate_all : null;
+  // owner; the composition and the table use the same full basis (the split is told inside the table).
+  // OFFICIAL keeps its own figures (unassigned blocks it anyway).
+  const fb = dashFullBasis(rate);
+  const lower = fb.full ? rate.rate_all! : null;
   const shown = lower ?? rate.intent_rate;
   const verdict =
     shown === null
@@ -259,16 +277,6 @@ function RateCard({ rate, population }: { rate: DashRate | null; population: "BU
       className="h-full"
     >
       <div className="space-y-4">
-        {lower !== null && unassigned !== null && (
-          <div data-testid={`rate-lower-${population}`} className="space-y-0.5 text-sm text-pub-muted">
-            <p>{lowerBoundCaption(unassigned)}</p>
-            <p data-testid={`rate-assigned-${population}`}>
-              {rate.intent_rate !== null && rate.denominator
-                ? assignedRateLine(rate.denominator, rate.intent_rate, formatPercent)
-                : "소유자가 확인된 곳이 아직 없습니다"}
-            </p>
-          </div>
-        )}
         {codes.length > 0 && (
           <ul data-testid={`rate-blockers-${population}`} aria-label={`${title} 잠정 사유`} className="space-y-1.5 text-sm">
             {codes.map((code) => (
@@ -277,12 +285,7 @@ function RateCard({ rate, population }: { rate: DashRate | null; population: "BU
           </ul>
         )}
         {c && (
-          <ConsentComposition
-            shares={rate.intent_rate !== null}
-            legend={false}
-            name={`${title} 동의 현황`}
-            counts={{ agree: c.AGREE ?? 0, disagree: c.DISAGREE ?? 0, pending: c.PENDING ?? 0, unknown: c.UNKNOWN ?? 0 }}
-          />
+          <ConsentComposition shares={shown !== null} legend={false} name={`${title} 동의 현황`} counts={fb.counts} />
         )}
         <RateTable rate={rate} title={title} />
       </div>
@@ -580,7 +583,8 @@ function PublicPreview() {
             <Fragment key={w}>
               <dt className="text-muted-foreground">{w} 동의율 (의사 확인 기준)</dt>
               <dd className="font-medium">
-                {r.status === "UNAVAILABLE" ? "산정 불가" : `${rate(r.intent_rate)}${r.status === "PROVISIONAL" ? " (잠정)" : ""}`}
+                {/* (S) the same figure as the public headline: the lower bound while some assets have no owner */}
+                {r.status === "UNAVAILABLE" ? "산정 불가" : `${rate(lowerBoundRate(r) ?? r.intent_rate)}${r.status === "PROVISIONAL" ? " (잠정)" : ""}`}
               </dd>
             </Fragment>
           ))}

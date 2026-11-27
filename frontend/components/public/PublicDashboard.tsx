@@ -1,10 +1,10 @@
 "use client";
 
-import { BookOpen, ChevronDown, Link2, Lock, TriangleAlert } from "lucide-react";
+import { ChevronDown, Link2, Lock, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
-import { POPULATION_TITLE, populationBasis, type LandBasis, formatDate, formatDateTime, isSuppressed, usePublicSummary, type PopulationSummary, type PublicSummary } from "@/lib/public";
+import { POPULATION_TITLE, populationBasis, populationFigures, formatDate, formatDateTime, isSuppressed, usePublicSummary, type PopulationSummary, type PublicSummary } from "@/lib/public";
 import { ConsentComposition } from "./ConsentComposition";
 import { ConsentHero, type RateState } from "./ConsentHero";
 import { CountValue, KpiCards } from "./KpiCards";
@@ -91,63 +91,6 @@ function Loading() {
 const isEmpty = (d: PopulationSummary, source: PublicSummary["data_source"]) =>
   d.voter_units === 0 || (d.voter_units === null && source === "NONE");
 
-function ReadingGuide({ basisNote, band, minCell, landBasis }: { basisNote: string; band: boolean; minCell: number; landBasis?: LandBasis | null }) {
-  const allLots = landBasis === "ALL_LOTS";
-  const points: [string, string][] = [
-    [
-      "건물 동의율과 토지 동의율",
-      allLots
-        ? "두 동의율은 따로 계산하며 합치지 않습니다. 건물 동의율은 공동주택 호와 단독·건물 소유자, 토지 동의율은 토지 소유자(건물이 서 있는 필지의 토지 소유자 포함)를 셉니다. 목표도 각각 따로 정해집니다."
-        : "두 동의율은 따로 계산하며 합치지 않습니다. 건물 동의율은 공동주택 호와 단독·건물 소유자, 토지 동의율은 건물이 없는 토지(토지만 있는 필지)의 소유자를 셉니다. 건물이 서 있는 필지의 토지 소유는 토지 동의율에 넣지 않습니다. 목표도 각각 따로 정해집니다.",
-    ],
-    [
-      "한 사람의 동의는 두 동의율에 모두",
-      allLots
-        ? "건물과 토지를 함께 가진 사람의 동의는 한 번 확인되면 건물 동의율과 토지 동의율에 모두 반영됩니다."
-        : "건물과, 건물이 없는 토지를 함께 가진 사람의 동의는 한 번 확인되면 건물 동의율과 토지 동의율에 모두 반영됩니다.",
-    ],
-    ["토지는 소유자 수 기준", "토지 동의율은 면적이 아니라 토지 소유자 수로 계산합니다. 여러 사람이 함께 소유한 토지·건물은 공유자 기준을 채워야 동의로 셉니다."],
-    ["달성 동의율", "동의 의사가 확인된 대상의 비율(의사 확인 기준)입니다. 추진 상황을 보여 주는 지표이며, 검증 전에는 ‘잠정’으로 표시되고 법적 동의율이 아닙니다."],
-    [
-      "소유자 미지정과 최소 수치",
-      "아직 소유자가 지정되지 않은 호·건물·토지가 있으면, 그 한 곳마다 의사를 모르는 소유자 1명이 있다고 보고 계산한 최소 수치를 크게 보여 줍니다. 한 사람이 여러 곳을 가질 수 있으므로 실제 동의율은 이보다 낮지 않습니다.",
-    ],
-    ["공식 동의율", "승인된 기준과 검증된 동의서로만 계산합니다. 확정되면 달성 동의율 자리에 ‘공식 동의율’로 표시됩니다."],
-    ["목표 동의율", "동의 정책이 승인되어 그 동의율의 목표가 정해졌을 때만 표시됩니다. 정책에 따라 그 비율 '이상' 또는 '초과'이면 목표에 도달한 것으로 봅니다. 목표까지 남은 차이는 공식 동의율일 때만 표시합니다."],
-    ["미확인과 보류", "미확인은 아직 의사를 확인하지 못한 경우로 비동의가 아닙니다. 보류는 의사를 정하지 않았다고 밝힌 경우입니다."],
-    // the hiding rule only when it is in force (PUBLIC_MIN_CELL=1 = no hiding, an operator decision)
-    ...(minCell > 1
-      ? ([[
-          "가려진 숫자와 ‘일부 집계 비공개’",
-          `${minCell} 미만인 집계는 개인을 알아볼 수 없도록 ‘${minCell} 미만’으로만 표시하고, 그런 구간이 있으면 비율도 표시하지 않습니다(‘일부 집계 비공개’). 보이는 건수는 그대로 표시합니다.`,
-        ]] as [string, string][])
-      : []),
-    ...(band
-      ? ([["‘n% 이상’", "비율을 가렸을 때 보이는 숫자만으로 계산한 최솟값입니다. 가려진 집계를 가장 크게 잡아 계산하므로 실제 비율은 이보다 같거나 높습니다."]] as [string, string][])
-      : []),
-  ];
-  return (
-    <section aria-labelledby="guide-h" className="rounded-2xl border border-pub-border bg-pub-surface p-5 sm:p-6">
-      <h2 id="guide-h" className="flex items-center gap-2 text-base font-bold text-pub-ink sm:text-lg">
-        <BookOpen aria-hidden="true" className="h-5 w-5 text-pub-accent" />
-        현황 읽는 법
-      </h2>
-      <dl className="mt-3 grid gap-x-8 gap-y-3 md:grid-cols-2">
-        {points.map(([t, d]) => (
-          <div key={t}>
-            <dt className="text-base font-semibold text-pub-ink">{t}</dt>
-            <dd className="mt-0.5 max-w-prose text-base leading-relaxed text-pub-muted">{d}</dd>
-          </div>
-        ))}
-      </dl>
-      <details className="mt-4 rounded-xl bg-pub-bg p-4 text-sm">
-        <summary className="min-h-11 cursor-pointer content-center font-semibold text-pub-ink">산정 기준 보기</summary>
-        <p className="mt-2 whitespace-pre-line leading-relaxed text-pub-muted">{basisNote}</p>
-      </details>
-    </section>
-  );
-}
-
 export function rateStates(data: PopulationSummary, source: PublicSummary["data_source"]): { intent: RateState; official: RateState } {
   const suppressed = Object.values(data.counts).some((c) => c !== undefined && isSuppressed(c));
   const empty = isEmpty(data, source);
@@ -165,10 +108,6 @@ export function rateStates(data: PopulationSummary, source: PublicSummary["data_
   };
 }
 
-/** (M) the "n% 이상" band is only ever shown while the rate is withheld by the small-cell rule */
-const showsBand = (data: PublicSummary) =>
-  [data.building, data.land].some((r) => rateStates(r, data.data_source).intent === "withheld" && (r.intent_rate_band ?? null) !== null);
-
 function initiallyOpen(): boolean {
   try {
     return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(DETAILS_OPEN_QUERY).matches;
@@ -178,7 +117,7 @@ function initiallyOpen(): boolean {
 }
 
 /**
- * (M) Everything below the hero — composition, KPI cards, trend, housing types, the reading guide — in one
+ * (M) Everything below the hero — composition, KPI cards, trend, housing types — in one
  * native disclosure (keyboard + screen-reader support for free, no JS button). Collapsed by default below
  * 1024px, open on desktop; the reader's choice survives the 30 s polls (state lives here, not in the data).
  */
@@ -194,7 +133,7 @@ function Details({ data }: { data: PublicSummary }) {
       <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-xl border border-pub-border bg-pub-surface px-5 py-3 text-pub-ink transition-colors duration-200 hover:bg-pub-bg motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
         <span className="min-w-0">
           <span className="block text-base font-bold sm:text-lg">자세한 현황 보기</span>
-          <span className="block text-sm text-pub-muted">건물·토지 동의 현황 · 대상 규모 · 추이 · 건축물 유형 · 읽는 법</span>
+          <span className="block text-sm text-pub-muted">건물·토지 동의 현황 · 대상 규모 · 추이 · 건축물 유형</span>
         </span>
         <ChevronDown
           aria-hidden="true"
@@ -203,21 +142,25 @@ function Details({ data }: { data: PublicSummary }) {
       </summary>
       <div className="mt-5 space-y-5">
         <div className="grid gap-5 lg:grid-cols-2">
-          {([data.building, data.land] as const).map((r) => (
+          {([data.building, data.land] as const).map((r) => {
+            // (S, full basis) the same population as the headline: owner-unknown assets are part of 미확인
+            const fig = populationFigures(r);
+            return (
             <section key={r.population} aria-labelledby={`comp-h-${r.population}`} className="rounded-2xl border border-pub-border bg-pub-surface p-5 shadow-sm sm:p-6">
               <h2 id={`comp-h-${r.population}`} className="text-lg font-bold text-pub-ink">
                 {POPULATION_TITLE[r.population]} 동의 현황
               </h2>
               <p className="mt-1 text-base text-pub-muted">
-                {populationBasis(r.population, r.land_basis)} · 동의 대상 <CountValue value={r.voter_units} />
-                {r.voter_units === null ? "" : r.population === "LAND" ? "명(단위)" : "단위"}
+                {populationBasis(r.population, r.land_basis)} · 동의 대상 <CountValue value={fig.voterUnits} />
+                {fig.voterUnits === null ? "" : r.population === "LAND" ? "명(단위)" : "단위"}
               </p>
               <p className="text-sm text-pub-muted">미확인은 비동의가 아니며, 보류와도 다릅니다.</p>
               <div className="mt-4">
-                <ConsentComposition counts={r.counts} name={`${POPULATION_TITLE[r.population]} 동의 현황`} />
+                <ConsentComposition counts={fig.counts} name={`${POPULATION_TITLE[r.population]} 동의 현황`} />
               </div>
             </section>
-          ))}
+            );
+          })}
         </div>
 
         <h2 className="sr-only">대상 규모</h2>
@@ -229,7 +172,6 @@ function Details({ data }: { data: PublicSummary }) {
         </div>
         <TypeBreakdown buckets={data.by_housing_type} />
 
-        <ReadingGuide landBasis={data.land.land_basis} basisNote={data.basis_note} band={showsBand(data)} minCell={data.min_cell ?? 5} />
       </div>
     </details>
   );

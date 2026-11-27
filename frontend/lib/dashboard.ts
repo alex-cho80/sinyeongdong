@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "./api";
+import { fullBasisCounts, type FullBasis, type OfficialStatus } from "./public";
 
 export interface DashConnection {
   service_kind: string;
@@ -36,6 +37,21 @@ export interface DashRate {
   /** (S) lower bound agree / denominator_all; null when there is nothing at all */
   rate_all?: number | null;
 }
+
+/** 잠정 / 공식 / 미확정 of one dashboard rate (no unit at all = UNAVAILABLE, never 0%). */
+export const dashRateStatus = (rate: DashRate): OfficialStatus =>
+  !rate.denominator ? "UNAVAILABLE" : rate.provisional ? "PROVISIONAL" : "OFFICIAL";
+
+/** (S, full basis) the admin card's population on the headline's basis — the same helper as the public page. */
+export const dashFullBasis = (rate: DashRate): FullBasis => {
+  const c = rate.counts_by_result ?? {};
+  return fullBasisCounts({
+    status: dashRateStatus(rate),
+    counts: { agree: c.AGREE ?? 0, disagree: c.DISAGREE ?? 0, pending: c.PENDING ?? 0, unknown: c.UNKNOWN ?? 0 },
+    unassigned: rate.unassigned_assets,
+    rateAll: rate.rate_all,
+  });
+};
 
 export interface DashSnapshot {
   as_of: string | null;

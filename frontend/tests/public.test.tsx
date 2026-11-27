@@ -31,8 +31,8 @@ const base: Old = {
   target: { num: 3, den: 4, op: "GTE" }, // (M) the approved policy target, any status
   additional_needed: null,
   trend: [
-    { date: "2026-11-01", intent_rate: 0.3 },
-    { date: "2026-11-20", intent_rate: 0.444 },
+    { date: "2026-11-01", rate: 0.3, basis: "ALL" },
+    { date: "2026-11-20", rate: 0.444, basis: "ALL" },
   ],
   by_housing_type: [
     { type: "단독주택", count: 30 },
@@ -136,7 +136,9 @@ describe("RateBar", () => {
     renderPage();
     const hero = await screen.findByTestId("hero-BUILDING");
     expect(hero).toHaveTextContent("44.4%");
-    expect(within(hero).getByTestId("achieved-basis")).toHaveTextContent(/^의사 확인 기준$/);
+    // (user decision) no visible basis line under the figure; screen readers get it in the bar's name
+    expect(within(hero).queryByTestId("achieved-basis")).toBeNull();
+    expect(within(hero).getByRole("progressbar")).toHaveAccessibleName("건물 동의율 — 의사 확인 기준");
     expect(hero).toHaveTextContent("공식 동의율은 일부 집계 비공개로 표시하지 않습니다");
     expect(within(hero).queryByTestId("target-gap")).toBeNull(); // no gap without an official figure
   });
@@ -228,6 +230,33 @@ describe("charts", () => {
     render(<TrendChart trend={base.trend} population="BUILDING" />);
     const table = screen.getByRole("table", { name: /추이/ });
     expect(within(table).getByText("44.4%")).toBeInTheDocument();
+    expect(within(table).getAllByText("의사 확인 기준 동의율")).toHaveLength(3); // the column header + each row's basis
+    expect(await screen.findByTestId("echart")).toBeInTheDocument();
+    expect(screen.queryByTestId("trend-legend-BUILDING")).toBeNull(); // one basis only: no legend
+  });
+
+  it("(S) a day computed before item S is marked as 이전 방식 (lighter marker + legend + table basis), never mixed in", async () => {
+    render(
+      <TrendChart
+        population="LAND"
+        trend={[
+          { date: "2026-11-01", rate: 0.667, basis: "OWNER_KNOWN" },
+          { date: "2026-11-28", rate: 2 / 11, basis: "ALL" },
+        ]}
+      />,
+    );
+    const table = screen.getByRole("table", { name: /추이/ });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows[0]).toHaveTextContent("2026년 11월 1일66.7%이전 방식(소유자 확인된 곳 기준)");
+    expect(rows[1]).toHaveTextContent("2026년 11월 28일18.2%의사 확인 기준 동의율");
+    expect(screen.getByTestId("trend-legend-LAND")).toHaveTextContent("이전 방식(소유자 확인된 곳 기준)");
+  });
+
+  it("(S) a single full-basis point still renders the chart and a one-row table", async () => {
+    render(<TrendChart population="BUILDING" trend={[{ date: "2026-11-28", rate: 116 / 245, basis: "ALL" }]} />);
+    const table = screen.getByRole("table", { name: /추이/ });
+    expect(within(table).getAllByRole("row")).toHaveLength(2);
+    expect(within(table).getByText("47.3%")).toBeInTheDocument();
     expect(await screen.findByTestId("echart")).toBeInTheDocument();
   });
 
@@ -275,7 +304,10 @@ describe("PublicDashboard", () => {
     const hero = (await screen.findByRole("heading", { name: "건물 동의율" })).closest("section")!;
     expect(hero).toBe(screen.getByTestId("hero-BUILDING"));
     expect(hero).toHaveTextContent("44.4%");
-    expect(within(hero).getByTestId("achieved-basis")).toHaveTextContent("의사 확인 기준 · 잠정");
+    // the basis is only in the bar's accessible name (no visible line); the 잠정 chip stays
+    expect(within(hero).getByRole("progressbar")).toHaveAccessibleName("건물 동의율 — 의사 확인 기준 · 잠정");
+    expect(hero).not.toHaveTextContent("의사 확인 기준 · 잠정");
+    expect(within(hero).getByTestId("status-chip-BUILDING")).toHaveTextContent(/^잠정$/);
     // the provisional 공식(잠정) figure (30.0%) is not shown: no such card, not in the hero
     expect(hero).not.toHaveTextContent("30.0%");
     expect(screen.queryByText(/공식\(잠정\)/)).toBeNull();
@@ -300,12 +332,15 @@ describe("PublicDashboard", () => {
     expect(screen.queryByText(/(^|\s)0(\.0)?%/)).toBeNull();
   });
 
-  it("basis_note rendered", async () => {
+  it("(user decision) no '현황 읽는 법' card: neither the guide nor the basis_note disclosure is on the page", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {} }));
     mockSummary(base);
     renderPage();
     await screen.findByRole("heading", { name: "건물 동의율" });
-    expect(screen.getByText(/테스트 정의 문장/)).toBeInTheDocument();
-    expect(screen.getByText("산정 기준 보기")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "현황 읽는 법", hidden: true })).toBeNull();
+    expect(screen.queryByText("산정 기준 보기")).toBeNull();
+    expect(screen.queryByText(/테스트 정의 문장/)).toBeNull(); // basis_note stays in the API, not on the page
+    expect(document.body).not.toHaveTextContent("읽는 법");
   });
 
   it('dates formatted with "—" fallback', async () => {
@@ -376,17 +411,20 @@ describe("review fixes", () => {
     renderPage();
     const hero = await screen.findByTestId("hero-BUILDING");
     expect(within(hero).getByText("산정 불가(검증 전)")).toBeInTheDocument(); // (K) the unverified state
-    expect(within(hero).getByTestId("achieved-basis")).toHaveTextContent("의사 확인 기준 · 잠정");
+    expect(within(hero).queryByTestId("achieved-basis")).toBeNull();
     expect(hero).toHaveTextContent("현재 산정할 수 없습니다");
     expect(within(hero).queryByRole("progressbar")).toBeNull();
   });
 
-  it("(M) OFFICIAL with a number: the 공식 rate is the 달성 figure, the 의사 확인 기준 rate beside it", async () => {
+  it("(M) OFFICIAL with a number: the 공식 rate is the 달성 figure; nothing extra under it (user decision)", async () => {
     mockSummary({ ...base, official_status: "OFFICIAL", official_rate: 0.7, target_ratio: 0.75, additional_needed: 5 });
     renderPage();
     const hero = await screen.findByTestId("hero-BUILDING");
     expect(hero).toHaveTextContent("70.0%");
-    expect(within(hero).getByTestId("achieved-basis")).toHaveTextContent("공식 동의율 · 의사 확인 기준 44.4%");
+    expect(within(hero).queryByTestId("achieved-basis")).toBeNull();
+    expect(hero).not.toHaveTextContent("44.4%");
+    expect(within(hero).getByTestId("status-chip-BUILDING")).toHaveTextContent(/^공식$/);
+    expect(screen.getByRole("progressbar")).toHaveAccessibleName("건물 동의율 — 공식 동의율");
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "70");
   });
 
@@ -532,15 +570,63 @@ describe("(H) public redesign", () => {
     expect(l).not.toHaveTextContent(/(^|\s)0(\.0)?%/);
   });
 
-  it("header: 주거환경개선지구 해제 동의현황, link-only note, and a reading guide", async () => {
+  it("header: 주거환경개선지구 해제 동의현황 and the link-only note (no reading guide any more)", async () => {
     mockSummary(base);
     renderPage();
     await screen.findByRole("heading", { name: "건물 동의율" });
     expect(screen.getByText("주거환경개선지구 해제 동의현황")).toBeInTheDocument();
     expect(screen.queryByText(/정비구역 해제 동의현황/)).toBeNull();
     expect(screen.getByText(/링크로만 공개되는 현황/)).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "현황 읽는 법" })).toBeInTheDocument();
-    expect(screen.getByText(/미확인은 아직 의사를 확인하지 못한 경우로 비동의가 아닙니다/)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "현황 읽는 법", hidden: true })).toBeNull();
+    // the short 미확인 ≠ 비동의 note stays with each composition
+    expect(screen.getAllByText("미확인은 비동의가 아니며, 보류와도 다릅니다.", { exact: true }).length).toBe(2);
+  });
+
+  it("(S, full basis) details and KPI cards use the headline's population: 미확인 includes the owner-unknown assets", async () => {
+    mockSummary({ ...base, voter_units: 137, counts: { agree: 116, agree_incomplete_joint: 0, disagree: 16, pending: 4, unknown: 1 },
+      intent_rate: 116 / 137, unassigned_assets: 108, rate_all: 116 / 245,
+      __land: { voter_units: 3, counts: { agree: 2, disagree: 0, pending: 0, unknown: 1 }, intent_rate: 2 / 3, status: "PROVISIONAL",
+        unassigned_assets: 8, rate_all: 2 / 11, land_basis: "BUILDINGLESS" } });
+    renderPage();
+    expect(within(await screen.findByTestId("hero-BUILDING")).getByTestId("hero-figure-BUILDING")).toHaveTextContent("47.3%");
+    const comp = screen.getByRole("heading", { name: "건물 동의율 동의 현황", hidden: true }).closest("section")!;
+    expect(comp).toHaveTextContent("동의 대상 245단위");
+    expect(within(comp).getByTestId("composition-bar")).toHaveAccessibleName(
+      "건물 동의율 동의 현황 구성: 동의 116 (47.3%), 비동의 16 (6.5%), 보류 4 (1.6%), 미확인 109 (44.5%)",
+    );
+    expect(within(comp).getByText("미확인").closest("li")).toHaveTextContent("10944.5%");
+    // user decision: no explanatory line about the unassigned part on the public page
+    expect(comp).not.toHaveTextContent("소유자 미지정");
+    expect(comp).not.toHaveTextContent("137");
+    const land = screen.getByRole("heading", { name: "토지 동의율 동의 현황", hidden: true }).closest("section")!;
+    expect(land).toHaveTextContent("동의 대상 11명(단위)");
+    expect(within(land).getByText("동의").closest("li")).toHaveTextContent("218.2%"); // = the headline 18.2%
+    const kpis = screen.getByRole("list", { name: "대상 규모", hidden: true });
+    expect(within(kpis).getByText("건물 동의 대상").closest("li")).toHaveTextContent(/^건물 동의 대상245$/);
+    expect(within(kpis).getByText("토지 동의 대상").closest("li")).toHaveTextContent(/^토지 동의 대상11$/);
+    expect(within(kpis).getByText("건물 추가 필요 동의").closest("li")).toHaveTextContent("—"); // not OFFICIAL
+    expect(document.body).not.toHaveTextContent("84.7%");
+  });
+
+  it("(S, full basis) a hidden unassigned count ({lt}) keeps the owner-known figures and the existing note", async () => {
+    mockSummary({ ...base, unassigned_assets: { suppressed: true, lt: 5 }, rate_all: null });
+    renderPage();
+    const hero = await screen.findByTestId("hero-BUILDING");
+    expect(within(hero).getByTestId("hero-figure-BUILDING")).toHaveTextContent("44.4%");
+    expect(within(hero).getByTestId("lower-bound-caption-BUILDING")).toHaveTextContent("소유자 미지정 5 미만 곳은 포함하지 않음");
+    const comp = screen.getByRole("heading", { name: "건물 동의율 동의 현황", hidden: true }).closest("section")!;
+    expect(comp).toHaveTextContent("동의 대상 90단위");
+    expect(within(comp).getByText("미확인").closest("li")).toHaveTextContent("1516.7%");
+    expect(within(screen.getByRole("list", { name: "대상 규모", hidden: true })).getByText("건물 동의 대상").closest("li")).toHaveTextContent(/90$/);
+  });
+
+  it("(S, full basis) OFFICIAL keeps the owner-known population even with a stray unassigned count", async () => {
+    mockSummary({ ...base, official_status: "OFFICIAL", official_rate: 0.4, unassigned_assets: 50, rate_all: 0.2 });
+    renderPage();
+    await screen.findByTestId("hero-BUILDING");
+    const comp = screen.getByRole("heading", { name: "건물 동의율 동의 현황", hidden: true }).closest("section")!;
+    expect(comp).toHaveTextContent("동의 대상 90단위");
+    expect(within(comp).getByText("미확인").closest("li")).toHaveTextContent(/^.*미확인1516\.7%$/);
   });
 });
 
@@ -581,7 +667,7 @@ describe("(K) three headline states and the target row", () => {
     renderPage();
     const a = (await screen.findByRole("heading", { name: "건물 동의율" })).closest("section")!;
     expect(within(a).getByText("일부 집계 비공개")).toBeInTheDocument();
-    expect(within(a).getByTestId("achieved-basis")).toHaveTextContent("의사 확인 기준 · 잠정");
+    expect(within(a).getByTestId("status-chip-BUILDING")).toHaveTextContent("잠정");
     expect(within(a).getByText(/5 미만 구간이 있어/)).toBeInTheDocument();
     expect(screen.queryByTestId("rate-band")).toBeNull(); // no band unless the API sends one
     expect(within(a).getByTestId("visible-agree")).toHaveTextContent("동의 확인 45건");
@@ -603,6 +689,7 @@ describe("(K) three headline states and the target row", () => {
     renderPage();
     expect(await screen.findByTestId("target-percent-BUILDING")).toHaveTextContent(/^75%$/);
     expect(screen.getByTestId("target-block-BUILDING")).not.toHaveTextContent(/분의|이상|초과/); // user decision: percent only
+    expect(screen.getByTestId("target-block-BUILDING")).not.toHaveTextContent("승인된 정책 기준"); // user decision: no caption
     expect(screen.getByTestId("target-marker")).toBeInTheDocument();
     expect(screen.queryByTestId("target-pending-BUILDING")).toBeNull();
   });
@@ -681,7 +768,6 @@ describe("(M) one hero: 달성 동의율 and 목표 동의율", () => {
     expect(hero).not.toHaveTextContent(/\d+\.\d%/);
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(screen.getAllByText("5 미만").length).toBeGreaterThanOrEqual(2); // hidden cells keep their labels
-    expect(screen.getByText("‘n% 이상’")).toBeInTheDocument(); // explained in 현황 읽는 법
   });
 
   it("a band is shown only in the withheld state", async () => {
@@ -689,7 +775,6 @@ describe("(M) one hero: 달성 동의율 and 목표 동의율", () => {
     renderPage();
     await screen.findByTestId("hero-BUILDING");
     expect(screen.queryByTestId("rate-band")).toBeNull();
-    expect(screen.queryByText("‘n% 이상’")).toBeNull();
   });
 
   it("everything else sits in a '자세한 현황 보기' disclosure below the hero, collapsed without a desktop match", async () => {
@@ -710,7 +795,6 @@ describe("(M) one hero: 달성 동의율 and 목표 동의율", () => {
       within(details).getByText("전유부(호) 수"),
       within(details).getByText("건물 동의율 — 의사 확인 기준 추이"),
       within(details).getByText("토지 동의율 — 의사 확인 기준 추이"),
-      within(details).getByRole("heading", { name: "현황 읽는 법", hidden: true }),
     ]) {
       expect(details.contains(inside)).toBe(true);
     }
@@ -762,16 +846,17 @@ describe("(0012) two rate cards: 건물 동의율 and 토지 동의율", () => {
     const l = screen.getByTestId("hero-LAND");
     expect(within(b).getByRole("heading", { level: 3 })).toHaveTextContent("건물 동의율");
     expect(within(l).getByRole("heading", { level: 3 })).toHaveTextContent("토지 동의율");
-    expect(within(b).getByTestId("achieved-basis")).toHaveTextContent("의사 확인 기준 · 잠정");
-    expect(within(l).getByTestId("achieved-basis")).toHaveTextContent("공식 동의율");
+    expect(within(b).getByTestId("status-chip-BUILDING")).toHaveTextContent(/^잠정$/);
+    expect(within(l).getByTestId("status-chip-LAND")).toHaveTextContent(/^공식$/);
     expect(within(b).getByTestId("target-percent-BUILDING")).toHaveTextContent(/^75%$/);
     expect(within(l).getByTestId("target-percent-LAND")).toHaveTextContent(/^30%$/);
     // the marker per card: the building's 75% (provisional still shows its approved target), the land's 30%
     expect(within(l).getByTestId("target-marker")).toHaveTextContent("목표 30%");
     expect(within(l).getByTestId("target-gap")).toHaveTextContent("목표 도달 (공식)");
     expect(within(b).queryByTestId("target-gap")).toBeNull(); // provisional: no verdict
-    expect(within(b).getByRole("progressbar")).toHaveAccessibleName("건물 동의율");
-    expect(within(l).getByRole("progressbar")).toHaveAccessibleName("토지 동의율");
+    // the basis (의사 확인 기준 · 잠정 / 공식) is kept for screen readers in the bar's name only
+    expect(within(b).getByRole("progressbar")).toHaveAccessibleName("건물 동의율 — 의사 확인 기준 · 잠정");
+    expect(within(l).getByRole("progressbar")).toHaveAccessibleName("토지 동의율 — 공식 동의율");
   });
 
   it("one target missing: the land card says so in words, no marker, and its reason is listed", async () => {
@@ -793,13 +878,10 @@ describe("(0012) two rate cards: 건물 동의율 and 토지 동의율", () => {
     const first = renderPage();
     expect(await screen.findByTestId("hero-basis-LAND")).toHaveTextContent("건물이 없는 토지의 소유자 동의율 · 소유자 수 기준");
     expect(screen.getByTestId("hero-basis-BUILDING")).toHaveTextContent("건물·호 소유자 기준");
-    // the 현황 읽는 법 point names the building-less rule
-    expect(document.body).toHaveTextContent("토지 동의율은 건물이 없는 토지(토지만 있는 필지)의 소유자를 셉니다");
     first.unmount();
     mockSummary({ ...base, __land: { land_basis: "ALL_LOTS" } });
     renderPage();
     expect(await screen.findByTestId("hero-basis-LAND")).toHaveTextContent("건물이 서 있는 필지의 토지 소유자 포함");
-    expect(document.body).toHaveTextContent("토지 소유자(건물이 서 있는 필지의 토지 소유자 포함)를 셉니다");
   });
 
   it("(0013) a land rate with no unit (no building-less parcel has an owner) is 산정 불가, never 0% or '아직 자료 없음'", async () => {
@@ -886,16 +968,6 @@ describe("(0012) one hero holding both rates", () => {
     expect(within(await screen.findByTestId("hero-BUILDING")).getByTestId("target-gap")).toHaveTextContent("목표까지 5.0%p");
     expect(within(screen.getByTestId("hero-LAND")).getByTestId("target-gap")).toHaveTextContent("목표까지 5.0%p추가 동의 1건 필요");
     expect(within(screen.getByTestId("hero-LAND")).getByTestId("target-percent-LAND")).toHaveTextContent(/^30%$/);
-  });
-
-  it("현황 읽는 법 explains both rates, one consent counting in both, and 토지 = 소유자 수", async () => {
-    mockSummary(base);
-    renderPage();
-    await screen.findByTestId("hero");
-    expect(screen.getByText("한 사람의 동의는 두 동의율에 모두")).toBeInTheDocument();
-    expect(screen.getByText(/건물과, 건물이 없는 토지를 함께 가진 사람의 동의는 한 번 확인되면 건물 동의율과 토지 동의율에 모두 반영됩니다/)).toBeInTheDocument();
-    expect(screen.getByText("토지는 소유자 수 기준")).toBeInTheDocument();
-    expect(screen.getByText(/면적이 아니라 토지 소유자 수로 계산합니다/)).toBeInTheDocument();
   });
 
   it("details: each population's composition says its basis and target count", async () => {
