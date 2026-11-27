@@ -1,9 +1,10 @@
+import unicodedata
 import uuid
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Generic, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.engine.types import OwnerKind
 from app.models.people import AssetType
@@ -178,6 +179,21 @@ class UnitAcrossPage(BaseModel):
 
 
 # ---- owners -----------------------------------------------------------------
+AGENCY_CONTROL_CHARS = "agency_id must not contain control characters"
+
+
+def normalise_agency(v: str | None) -> str | None:
+    """재산관리청 grouping key (PUBLIC owners with the same value are ONE 토지등소유자). It is a name
+    the user types (e.g. 서울특별시, 종로구) or an older code (e.g. SEOUL) — not an official code.
+    Trimmed and inner whitespace collapsed so repeated entries stay identical; control characters are
+    refused; empty -> None. Any script (Hangul, Latin, digits) is accepted; max 64 characters."""
+    if v is None:
+        return None
+    if any(unicodedata.category(ch).startswith("C") and ch not in " \t\n\r" for ch in v):
+        raise ValueError(AGENCY_CONTROL_CHARS)
+    out = " ".join(v.split())
+    return out or None
+
 WHEREABOUTS_NOTE_REQUIRED = "whereabouts_note is required when whereabouts_unknown is true"
 WHEREABOUTS_ROLES = frozenset({"ADMIN", "SUPER_ADMIN"})
 class OwnerCreate(Strict):
@@ -191,6 +207,8 @@ class OwnerCreate(Strict):
     whereabouts_unknown: bool = False
     whereabouts_note: str | None = Field(default=None, max_length=500)
     contact: str | None = Field(default=None, max_length=200)  # ADMIN/SUPER_ADMIN only
+
+    _agency = field_validator("agency_id", mode="before")(lambda v: normalise_agency(v) if isinstance(v, str) else v)
 
     @model_validator(mode="after")
     def _public_needs_agency(self):
@@ -212,6 +230,8 @@ class OwnerUpdate(Strict):
     contact: str | None = Field(default=None, max_length=200)
     # (G) 이름 확정 clears it; an owner is never made provisional by hand (only false is accepted)
     is_provisional: bool | None = None
+
+    _agency = field_validator("agency_id", mode="before")(lambda v: normalise_agency(v) if isinstance(v, str) else v)
 
     @model_validator(mode="after")
     def _no_null(self):

@@ -311,7 +311,8 @@ const DETAIL: Record<string, string> = {
   "unit not found": "전유부를 찾을 수 없습니다. 목록을 새로고침하세요.",
   "ownership not found": "소유 정보를 찾을 수 없습니다. 이미 삭제되었을 수 있습니다. 목록을 새로고침하세요.",
   "unknown parcel_ids": "선택한 필지 중 존재하지 않는 항목이 있습니다.",
-  "agency_id is required when kind is PUBLIC": "공공 소유자는 재산관리청(기관 ID)을 입력해야 합니다.",
+  "agency_id is required when kind is PUBLIC": "공공 소유자는 재산관리청 이름을 입력해야 합니다.",
+  "agency_id must not contain control characters": "재산관리청 이름에 쓸 수 없는 문자가 있습니다.",
   "invalid share": "지분이 올바르지 않습니다. 분모는 0보다 크고 분자는 분모를 넘을 수 없습니다.",
   "invalid sort": "정렬 기준이 올바르지 않습니다.",
 };

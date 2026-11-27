@@ -88,6 +88,7 @@ POLICY: dict[tuple[str, str], Policy] = {
     ("GET", "/api/admin/housing/unconfirmed"): _s(ALL5),
     ("PUT", "/api/admin/buildings/{building_id}/housing-type"): _s(ADMIN_SET, True),
     # ---- people (owners hold personal data) ----------------------------------
+    ("GET", "/api/admin/people/agencies"): _s(ALL5),  # 재산관리청 names (suggestions), no owner data
     ("GET", "/api/admin/people/owners"): _s(ALL5),
     ("POST", "/api/admin/people/owners"): _s(DATA_WRITE, True),
     ("GET", "/api/admin/people/owners/{owner_id}"): _s(ALL5),

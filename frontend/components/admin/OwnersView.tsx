@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { adminErrorMessage, canSeeContact, canWriteAssets, fieldErrors, useListParams } from "@/lib/assets";
-import { CONTACT_UNREADABLE, OWNER_KIND_LABEL, OWNER_PATH, WHEREABOUTS_NOTE_MAX, invalidateAfterPeopleChange, maskContact, useOwner, useOwnerList, type Owner, type OwnerKind } from "@/lib/people";
+import { AGENCY_HELP, AGENCY_LABEL, AGENCY_REQUIRED, CONTACT_UNREADABLE, OWNER_KIND_LABEL, looksLikeAgency, normaliseAgency, OWNER_PATH, WHEREABOUTS_NOTE_MAX, invalidateAfterPeopleChange, maskContact, useOwner, useOwnerList, type Owner, type OwnerKind } from "@/lib/people";
 import { useSession } from "@/lib/session";
 import { ConfirmOwnerNameDialog } from "@/components/admin/ConfirmOwnerName";
 import { PublicExcludedBadge } from "@/components/admin/PublicExcludedBadge";
@@ -77,13 +77,20 @@ function OwnerDialog({ owner, onClose, onSaved }: { owner: Owner | null; onClose
   const [clearContact, setClearContact] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
+  // 재산관리청 names already in use: suggestions so the same agency is typed identically
+  const agencies = useQuery({
+    queryKey: ["admin", "agencies"],
+    queryFn: () => apiFetch<{ items: string[] }>(`${OWNER_PATH}/agencies`),
+    enabled: kind === "PUBLIC",
+    staleTime: 60_000,
+  });
 
   const save = useMutation({
     mutationFn: () => {
       const body: Record<string, unknown> = {
         kind,
         display_name: name.trim(),
-        agency_id: kind === "PUBLIC" ? agency.trim() : null,
+        agency_id: kind === "PUBLIC" ? normaliseAgency(agency) : null,
         rrn_absent_in_register: rrnAbsent,
         address_mismatch: mismatch,
         whereabouts_unknown: unknownWhere,
@@ -111,7 +118,7 @@ function OwnerDialog({ owner, onClose, onSaved }: { owner: Owner | null; onClose
     const next: Record<string, string> = {};
     if (!kind) next.kind = "소유자 종류를 선택하세요.";
     if (!name.trim()) next.display_name = "표시명을 입력하세요.";
-    if (kind === "PUBLIC" && !agency.trim()) next.agency_id = "공공 소유자는 재산관리청(기관 ID)을 입력해야 합니다.";
+    if (kind === "PUBLIC" && !normaliseAgency(agency)) next.agency_id = AGENCY_REQUIRED;
     if (unknownWhere && !note.trim()) next.whereabouts_note = "소재불명으로 표시하려면 확인 근거를 입력하세요.";
     if (note.trim().length > WHEREABOUTS_NOTE_MAX) next.whereabouts_note = `${WHEREABOUTS_NOTE_MAX}자 이하로 입력하세요.`;
     setErrors(next);
@@ -133,7 +140,12 @@ function OwnerDialog({ owner, onClose, onSaved }: { owner: Owner | null; onClose
               id="owner-kind"
               value={kind}
               aria-invalid={errors.kind ? true : undefined}
-              onChange={(e) => setKind(e.target.value as OwnerKind | "")}
+              onChange={(e) => {
+                const k = e.target.value as OwnerKind | "";
+                setKind(k);
+                // prefill the 재산관리청 이름 from an agency-like 표시명 (editable; never overwrites a typed value)
+                if (k === "PUBLIC" && !agency.trim() && looksLikeAgency(name)) setAgency(normaliseAgency(name));
+              }}
               className="h-10 w-full rounded-md border border-input bg-surface px-3 text-sm"
             >
               <option value="">선택</option>
@@ -150,7 +162,40 @@ function OwnerDialog({ owner, onClose, onSaved }: { owner: Owner | null; onClose
             )}
           </div>
           <TextField label="표시명" value={name} onChange={setName} error={errors.display_name} maxLength={200} autoComplete="off" required />
-          {kind === "PUBLIC" && <TextField label="재산관리청 (기관 ID)" value={agency} onChange={setAgency} error={errors.agency_id} maxLength={64} autoComplete="off" required />}
+          {kind === "PUBLIC" && (
+            <div className="space-y-1">
+              <Label htmlFor="owner-agency">
+                {AGENCY_LABEL} <span aria-hidden="true">*</span>
+              </Label>
+              <input
+                id="owner-agency"
+                list="owner-agency-names"
+                value={agency}
+                onChange={(e) => setAgency(e.target.value)}
+                onBlur={() => setAgency((a) => normaliseAgency(a))}
+                maxLength={64}
+                autoComplete="off"
+                required
+                aria-required="true"
+                aria-invalid={errors.agency_id ? true : undefined}
+                aria-describedby="owner-agency-help"
+                className="h-10 w-full rounded-md border border-input bg-surface px-3 text-sm"
+              />
+              <datalist id="owner-agency-names" data-testid="agency-suggestions">
+                {(agencies.data?.items ?? []).map((a) => (
+                  <option key={a} value={a} />
+                ))}
+              </datalist>
+              <p id="owner-agency-help" className="text-xs text-muted-foreground">
+                {AGENCY_HELP}
+              </p>
+              {errors.agency_id && (
+                <p role="alert" className="text-xs font-medium text-danger">
+                  {errors.agency_id}
+                </p>
+              )}
+            </div>
+          )}
           <fieldset className="space-y-1.5">
             <legend className="text-sm font-medium">소재 확인 표시</legend>
             <CheckField
@@ -288,7 +333,7 @@ export function OwnersView() {
       <SaveStatus message={status} />
 
       <div className="flex flex-wrap items-end gap-3">
-        <ListToolbar label="소유자 검색" placeholder="표시명 또는 기관 ID" onSearch={list.setQ} pageSize={list.params.pageSize} onPageSize={list.setPageSize} />
+        <ListToolbar label="소유자 검색" placeholder="표시명 또는 재산관리청 이름" onSearch={list.setQ} pageSize={list.params.pageSize} onPageSize={list.setPageSize} />
         <label className="flex min-h-10 items-center gap-2 text-sm">
           <input
             type="checkbox"

@@ -26,6 +26,7 @@ export interface Ownership {
 export interface Owner {
   id: string;
   kind: OwnerKind;
+  /** 재산관리청 이름 (PUBLIC grouping key typed by the user; older rows may hold a code such as "SEOUL") */
   agency_id: string | null;
   display_name: string;
   rrn_absent_in_register: boolean;
@@ -128,3 +129,21 @@ export function useAssetLabel(type: AssetType, id: string | null) {
     },
   });
 }
+
+/** 재산관리청 이름 as saved: trimmed, inner whitespace collapsed (the backend does the same), so the same
+ *  agency typed twice stays one 토지등소유자. */
+export const normaliseAgency = (s: string) => s.trim().replace(/\s+/g, " ");
+
+/** A 표시명 that looks like a 국·공유지 소유자 (기관): used only to PREFILL the 재산관리청 이름 when the kind
+ *  is switched to 공공; the user can always change it. */
+export function looksLikeAgency(name: string): boolean {
+  const n = normaliseAgency(name);
+  // contains a clear 기관 word, or is a 부/청 name of at least 3 characters (국토교통부, 조달청, 산림청).
+  // Deliberately NOT "ends with 구/군/시": personal names (e.g. 김민구) would match.
+  return /(특별시|광역시|특별자치시|특별자치도|도청|시청|구청|군청|공사|공단)/.test(n) || (n.length >= 3 && /[부청]$/.test(n));
+}
+
+export const AGENCY_LABEL = "재산관리청 이름 (예: 서울특별시, 종로구, 국토교통부)";
+export const AGENCY_HELP =
+  "같은 재산관리청은 같은 이름으로 입력하세요. 이 이름이 같으면 한 곳으로, 다르면 각각 다른 곳으로 산정됩니다. 정식 기관 코드가 아니라 구분용 이름입니다.";
+export const AGENCY_REQUIRED = "공공 소유자는 재산관리청 이름을 입력해야 합니다.";

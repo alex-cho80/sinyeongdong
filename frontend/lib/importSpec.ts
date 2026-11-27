@@ -63,7 +63,7 @@ export const IMPORT_SPECS: Record<ImportKind, KindSpec> = {
       { name: "owner_key", required: true, type: TEXT, note: "가져오기 안에서 소유자를 구분하는 키(최대 100자)" },
       { name: "kind", required: true, type: "PRIVATE 또는 PUBLIC" },
       { name: "display_name", required: true, type: "텍스트" },
-      { name: "agency_id", required: false, type: TEXT, note: "kind가 PUBLIC이면 필수(재산관리청)" },
+      { name: "agency_id", required: false, type: TEXT, note: "kind가 PUBLIC이면 필수: 재산관리청 이름(예: 서울특별시). 같은 이름 = 한 곳(구분용 이름, 정식 코드 아님)" },
       { name: "rrn_absent_in_register", required: false, type: BOOL },
       { name: "address_mismatch", required: false, type: BOOL },
       { name: "whereabouts_unknown", required: false, type: BOOL },
