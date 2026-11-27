@@ -134,14 +134,17 @@ describe("DashboardView", () => {
   });
 
   it("0012: partly agreed 공유 units are counted separately on each rate card", async () => {
-    setup({ ...DASH, latest_snapshot: { ...SNAP, land_rate: RATE("LAND", { joint_partial: 3 }) } });
-    const row = await screen.findByTestId("snapshot-joint-partial-LAND");
-    expect(row).toHaveTextContent("공유 대상 중 기준 미달");
+    setup({ ...DASH, latest_snapshot: { ...SNAP, land_rate: RATE("LAND", { joint_partial: 3, joint_units: 5 }) } });
+    const row = (await screen.findByTestId("snapshot-joint-partial-LAND")).closest("tr")!;
+    expect(row).toHaveTextContent("공유 기준 미달");
+    expect(row).toHaveTextContent("(위 칸에 포함)");
     expect(row).toHaveTextContent("3건");
+    expect(row).toHaveTextContent("공유 단위 5");
     expect(within(row).getByRole("link")).toHaveAttribute("href", "/admin/validation");
+    expect(screen.getByTestId("snapshot-joint-partial-BUILDING")).toHaveTextContent(/^0$/); // a real 0 stays 0
   });
 
-  it("0012: two rate cards side by side; the target marker only for an OFFICIAL result with a target", async () => {
+  it("0012: two rate cards side by side; the marker shows each approved target, the verdict only for an OFFICIAL result", async () => {
     setup({ ...DASH, latest_snapshot: { ...SNAP,
       building_rate: RATE("BUILDING", { provisional: true, target: { num: 3, den: 4, op: "GTE" } }),
       land_rate: RATE("LAND", { provisional: false, official_rate: 0.4, target: { num: 3, den: 10, op: "GTE" }, target_reached: true, additional_needed: 0 }) } });
@@ -149,15 +152,57 @@ describe("DashboardView", () => {
     const l = screen.getByTestId("dash-rate-LAND");
     expect(b).toHaveTextContent("건물 동의율");
     expect(l).toHaveTextContent("토지 동의율");
-    expect(within(b).queryByTestId("target-marker")).toBeNull(); // provisional: no marker
-    expect(b).toHaveTextContent("목표 75% 이상 — 잠정이라 판정하지 않습니다");
-    expect(within(l).getByTestId("target-marker")).toHaveTextContent("동의 기준 30.0%");
-    expect(l).toHaveTextContent("공식 동의율 40.0% · 목표 달성");
+    expect(within(b).getByTestId("target-marker")).toHaveTextContent("목표 75%"); // the target is policy, shown in any status
+    expect(within(b).getByTestId("rate-verdict-BUILDING")).toHaveTextContent("잠정 — 목표 75% 이상 (4분의 3), 잠정이라 도달 여부는 판정하지 않습니다");
+    expect(b).not.toHaveTextContent(/도달$|목표까지/);
+    expect(within(b).getByText("잠정")).toBeInTheDocument();
+    expect(within(l).getByTestId("target-marker")).toHaveTextContent("목표 30%");
+    expect(within(l).getByTestId("rate-verdict-LAND")).toHaveTextContent("공식 동의율 40.0% · 목표 30% 이상 (10분의 3) 도달");
+    expect(within(l).getByText("공식")).toBeInTheDocument();
   });
 
-  it("0012: a missing land target is said in words on the land card", async () => {
+  it("0012: no target -> no marker and the card says so", async () => {
+    setup(DASH);
+    const l = await screen.findByTestId("dash-rate-LAND");
+    expect(within(l).queryByTestId("target-marker")).toBeNull();
+    expect(within(l).getByTestId("rate-verdict-LAND")).toHaveTextContent("잠정 — 토지 목표가 정해지지 않았습니다.");
+  });
+
+  it("0012: a missing land target is said in words on the land card, with the screen that fixes it", async () => {
     setup({ ...DASH, latest_snapshot: { ...SNAP, land_rate: RATE("LAND", { reasons: ["LAND_TARGET_NOT_SET"] }) } });
-    expect(await screen.findByTestId("land-target-missing")).toHaveTextContent("토지 목표 동의율이 없어");
+    const list = await screen.findByTestId("rate-blockers-LAND");
+    expect(list).toHaveTextContent("토지 목표 동의율이 없어");
+    expect(within(list).getByRole("link", { name: /토지 목표 입력/ })).toHaveAttribute("href", "/admin/settings#target-rate");
+    expect(screen.queryByTestId("rate-blockers-BUILDING")).toBeNull();
+  });
+
+  it("0012: blockers per rate, each linking to its fixing screen; not repeated in the snapshot list", async () => {
+    const codes = ["UNVERIFIED_ASSETS", "OFFICIAL_LIST_UNCONFIRMED"];
+    setup({ ...DASH, latest_snapshot: { ...SNAP, blockers: ["OFFICIAL_LIST_UNCONFIRMED"], reasons: [...codes, "PROVISIONAL_POLICY_UNAPPROVED"],
+      building_rate: RATE("BUILDING", { reasons: [...codes, "PROVISIONAL_POLICY_UNAPPROVED"] }),
+      land_rate: RATE("LAND", { reasons: [...codes, "ZERO_DENOMINATOR"], denominator: 0, intent_rate: null, counts_by_result: { AGREE: 0, DISAGREE: 0, PENDING: 0, UNKNOWN: 0 } }) } });
+    const b = await screen.findByTestId("rate-blockers-BUILDING");
+    expect(within(b).getByRole("link", { name: /소유권 미확인 목록/ })).toHaveAttribute("href", "/admin/validation");
+    expect(within(b).getByRole("link", { name: /구청 확인 표시/ })).toHaveAttribute("href", "/admin/public-data");
+    expect(within(b).getByRole("link", { name: /정책 승인/ })).toHaveAttribute("href", "/admin/settings");
+    const l = screen.getByTestId("rate-blockers-LAND");
+    expect(l).toHaveTextContent("동의 대상(소유자가 지정된 단위)이 없습니다");
+    expect(within(screen.getByTestId("dash-rate-LAND")).getByText("미확정")).toBeInTheDocument();
+    expect(within(screen.getByTestId("dash-rate-LAND")).getByText("산정 불가")).toBeInTheDocument();
+    expect(screen.queryByTestId("snapshot-blockers")).toBeNull(); // nothing left that the cards do not say
+    for (const el of [b, l]) expect(el).not.toHaveTextContent(/[A-Z_]{6,}/);
+  });
+
+  it("0012: per-population table of raw unit counts (four cells sum to the denominator) with shares", async () => {
+    setup(DASH);
+    const t = await screen.findByTestId("rate-table-BUILDING");
+    expect(t).toHaveAccessibleName("건물 동의율 단위 집계");
+    const row = (name: string) => within(t).getAllByRole("row").find((r) => r.querySelector("th")?.textContent === name)!;
+    expect(row("동의 대상")).toHaveTextContent(/^동의 대상10$/);
+    expect(row("동의")).toHaveTextContent(/^동의440\.0%$/);
+    expect(row("비동의")).toHaveTextContent(/^비동의110\.0%$/);
+    expect(row("보류")).toHaveTextContent(/^보류00\.0%$/); // a real 0 of a real total
+    expect(row("미확인")).toHaveTextContent(/^미확인550\.0%$/);
   });
 
   it("no MOCK rows: no emphasis", async () => {
@@ -257,10 +302,12 @@ describe("(J) admin dashboard redesign", () => {
   it("composition per rate uses the derived admin counts (four cells, no 공유자 확인 중 cell); no shares when undetermined", async () => {
     setup({ ...FULL, latest_snapshot: { ...SNAP, land_rate: RATE("LAND", { intent_rate: null }) } });
     const b = await screen.findByTestId("dash-rate-BUILDING");
-    expect(within(b).getByText("동의").closest("li")).toHaveTextContent(/^동의4/);
+    expect(within(b).getAllByRole("row").find((r) => r.querySelector("th")?.textContent === "동의")).toHaveTextContent(/^동의4/);
     expect(within(b).queryByText("공유자 동의 확인 중")).toBeNull();
-    expect(within(b).getByTestId("composition-bar")).toBeInTheDocument();
-    expect(within(screen.getByTestId("dash-rate-LAND")).queryByTestId("composition-bar")).toBeNull();
+    expect(within(b).getByTestId("composition-bar")).toHaveAccessibleName(/건물 동의율 동의 현황 구성: 동의 4 \(40\.0%\)/);
+    const l = screen.getByTestId("dash-rate-LAND");
+    expect(within(l).queryByTestId("composition-bar")).toBeNull();
+    expect(within(l).getByTestId("rate-table-LAND")).not.toHaveTextContent("%"); // counts only, never a share of an undetermined rate
   });
 
   it("coverage KPIs and recent activity (counts only, no file names)", async () => {

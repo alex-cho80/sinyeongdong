@@ -126,6 +126,9 @@ export const REASON_FIX: Record<string, { text: string; href: string | null; fix
     fix: "정책 승인",
   },
   AREA_RULE_NOT_IMPLEMENTED: { text: "면적 요건 판정이 아직 구현되지 않았습니다", href: "/admin/settings", fix: "정책 확인" },
+  // (0012) per-rate reasons
+  LAND_TARGET_NOT_SET: { text: "승인된 정책에 토지 목표 동의율이 없습니다", href: "/admin/settings#target-rate", fix: "토지 목표 입력" },
+  ZERO_DENOMINATOR: { text: "동의 대상(소유자가 지정된 단위)이 없습니다", href: "/admin/owners", fix: "소유자 지정" },
   SNAPSHOT_OUTDATED: { text: "이전 버전에서 계산된 결과입니다 — 재계산하면 최신 기준으로 바뀝니다", href: null, fix: null },
 };
 

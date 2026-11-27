@@ -315,6 +315,20 @@ describe("dashboard summary", () => {
     expect(within(box).getByRole("link", { name: "목표 동의율 보기·수정" })).toHaveAttribute("href", "/admin/settings#target-rate");
   });
 
+  it("(0012) both targets: 건물 and 토지 (or 미설정 in words)", async () => {
+    const v1 = row({ target_ratio: "3/4", land_target_ratio: "3/10", land_target_op: "GTE" });
+    show("ADMIN", [v1], activeOf(v1));
+    const box = await screen.findByTestId("target-summary");
+    expect(await within(box).findByTestId("summary-building-target")).toHaveTextContent("75% 이상 (3/4)");
+    expect(within(box).getByTestId("summary-land-target")).toHaveTextContent("30% 이상 (3/10) · 소유자 수 기준");
+  });
+
+  it("(0012) an approved policy without a land target says so", async () => {
+    const v1 = row({ target_ratio: "3/4" });
+    show("ADMIN", [v1], activeOf(v1));
+    expect(await screen.findByTestId("summary-land-target")).toHaveTextContent("미설정 — 토지 동의율은 잠정입니다");
+  });
+
   it("empty state; other roles get no settings link", async () => {
     show("READ_ONLY", [], PROVISIONAL);
     expect(await screen.findByText("목표 동의율이 아직 설정되지 않았습니다")).toBeInTheDocument();

@@ -6,7 +6,7 @@ import { Fragment } from "react";
 import { StatusBadge, type BadgeKind } from "@/components/admin/StatusBadge";
 import { TableFrame } from "@/components/admin/list-controls";
 import { TargetRateSummary } from "@/components/admin/TargetRateSummary";
-import { ConsentComposition } from "@/components/public/ConsentComposition";
+import { ConsentComposition, patternStyle } from "@/components/public/ConsentComposition";
 import { RateBar } from "@/components/public/RateBar";
 import { REGISTER_NOTE } from "@/components/public/KpiCards";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -65,32 +65,42 @@ export function HouseholdStats({ h }: { h: HouseholdMetrics }) {
   );
 }
 
-/** Why a result is still 잠정, each with the screen that fixes it (codes never shown raw). */
+/** One reason line: plain Korean + the link to the screen that fixes it (codes never shown raw). */
+function ReasonItem({ code }: { code: string }) {
+  const fix = REASON_FIX[code];
+  return (
+    <li className="flex gap-2 text-consent-pending-text">
+      <TriangleAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+      <span>
+        {BLOCKER_LABELS[code] ?? fix!.text}
+        {fix?.href && (
+          <>
+            {" "}
+            <Link href={fix.href} className="font-semibold text-pub-accent underline-offset-4 hover:underline">
+              {fix.fix} →
+            </Link>
+          </>
+        )}
+      </span>
+    </li>
+  );
+}
+
+const known = (codes: string[]) => Array.from(new Set(codes)).filter((c) => REASON_FIX[c] || BLOCKER_LABELS[c]);
+
+/**
+ * Snapshot-level reasons that no rate card carries (an outdated snapshot without rates, a stray blocker)
+ * and the 임시 소유자 note. The per-rate reasons live on each card.
+ */
 function Reasons({ snap, provisionalOwners }: { snap: DashSnapshot; provisionalOwners: number }) {
-  const codes = Array.from(new Set([...(snap.blockers ?? []), ...(snap.provisional ? (snap.reasons ?? []) : [])]));
-  const known = codes.filter((c) => REASON_FIX[c] || BLOCKER_LABELS[c]);
-  if (known.length === 0 && provisionalOwners === 0) return null;
+  const onCards = new Set([...(snap.building_rate?.reasons ?? []), ...(snap.land_rate?.reasons ?? [])]);
+  const codes = known([...(snap.blockers ?? []), ...(snap.provisional ? (snap.reasons ?? []) : [])]).filter((c) => !onCards.has(c));
+  if (codes.length === 0 && provisionalOwners === 0) return null;
   return (
     <ul data-testid="snapshot-blockers" aria-label="잠정 사유" className="space-y-1.5 text-sm">
-      {known.map((c) => {
-        const fix = REASON_FIX[c];
-        return (
-          <li key={c} className="flex gap-2 text-consent-pending-text">
-            <TriangleAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>
-              {BLOCKER_LABELS[c] ?? fix!.text}
-              {fix?.href && (
-                <>
-                  {" "}
-                  <Link href={fix.href} className="font-semibold text-pub-accent underline-offset-4 hover:underline">
-                    {fix.fix} →
-                  </Link>
-                </>
-              )}
-            </span>
-          </li>
-        );
-      })}
+      {codes.map((c) => (
+        <ReasonItem key={c} code={c} />
+      ))}
       {provisionalOwners > 0 && (
         <li className="flex gap-2 text-consent-pending-text">
           <TriangleAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
@@ -107,57 +117,144 @@ function Reasons({ snap, provisionalOwners }: { snap: DashSnapshot; provisionalO
 }
 
 const RATE_TITLE = { BUILDING: "건물 동의율", LAND: "토지 동의율" } as const;
+const RATE_BASIS = { BUILDING: "공동주택 호 + 단독·건물 소유자", LAND: "토지 소유자 수" } as const;
+type Swatch = "agree" | "disagree" | "pending" | "unknown";
 
-/** (0012) one population's card: 의사 확인 기준 bar with its target marker (only when that target exists
- *  and the result is OFFICIAL), the 잠정/공식 chip, its own reasons and counts. */
+/** "75% 이상 (4분의 3)" — the admin keeps the fraction beside the percent. */
+const adminTarget = (t: NonNullable<DashRate["target"]>) =>
+  `${formatTargetPercent(t)} ${t.op === "GT" ? "초과" : "이상"} (${t.den}분의 ${t.num})`;
+
+/** (0012) per-population small table: the admin's raw unit counts (the four cells sum to the denominator). */
+function RateTable({ rate, title }: { rate: DashRate; title: string }) {
+  const c = rate.counts_by_result ?? {};
+  const den = rate.denominator ?? 0;
+  const cell = (v: number | null | undefined) => (v === null || v === undefined ? "—" : formatNumber(v));
+  // shares only when the rate itself is determined (never a share of an undetermined total)
+  const share = (v: number) => (den > 0 && rate.intent_rate !== null ? formatPercent(v / den) : "");
+  const rows: { key: string; label: string; v: number; swatch: Swatch }[] = [
+    { key: "AGREE", label: "동의", v: c.AGREE ?? 0, swatch: "agree" },
+    { key: "DISAGREE", label: "비동의", v: c.DISAGREE ?? 0, swatch: "disagree" },
+    { key: "PENDING", label: "보류", v: c.PENDING ?? 0, swatch: "pending" },
+    { key: "UNKNOWN", label: "미확인", v: c.UNKNOWN ?? 0, swatch: "unknown" },
+  ];
+  return (
+    <table data-testid={`rate-table-${rate.population}`} className="w-full text-left text-sm">
+      <caption className="sr-only">{title} 단위 집계</caption>
+      <thead className="text-xs text-pub-muted">
+        <tr className="border-b border-pub-border">
+          <th scope="col" className="py-1.5 pr-2 font-semibold">
+            구분
+          </th>
+          <th scope="col" className="py-1.5 pr-2 text-right font-semibold">
+            단위
+          </th>
+          <th scope="col" className="py-1.5 text-right font-semibold">
+            비율
+          </th>
+        </tr>
+      </thead>
+      <tbody className="tabular-nums">
+        <tr className="border-b border-pub-border">
+          <th scope="row" className="py-1.5 pr-2 font-semibold">
+            동의 대상
+          </th>
+          <td className="py-1.5 pr-2 text-right font-semibold">{cell(rate.denominator)}</td>
+          <td className="py-1.5 text-right text-pub-muted">{(rate.excluded_units ?? 0) > 0 ? `제외 ${formatNumber(rate.excluded_units!)}` : ""}</td>
+        </tr>
+        {rows.map((r) => (
+          <tr key={r.key} className="border-b border-pub-border">
+            <th scope="row" className="py-1.5 pr-2 font-medium">
+              <span className="flex items-center gap-2">
+                <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-sm" style={patternStyle(r.swatch)} />
+                {r.label}
+              </span>
+            </th>
+            <td className="py-1.5 pr-2 text-right">{cell(r.v)}</td>
+            <td className="py-1.5 text-right text-pub-muted">{share(r.v)}</td>
+          </tr>
+        ))}
+        <tr>
+          <th scope="row" className="py-1.5 pr-2 font-medium">
+            공유 기준 미달 <span className="font-normal text-pub-muted">(위 칸에 포함)</span>
+          </th>
+          <td className="py-1.5 pr-2 text-right" data-testid={`snapshot-joint-partial-${rate.population}`}>
+            {(rate.joint_partial ?? 0) > 0 ? (
+              <Link href="/admin/validation" className="font-semibold text-primary underline-offset-4 hover:underline">
+                {formatNumber(rate.joint_partial!)}건
+              </Link>
+            ) : (
+              cell(rate.joint_partial)
+            )}
+          </td>
+          <td className="py-1.5 text-right text-pub-muted">{rate.joint_units != null ? `공유 단위 ${formatNumber(rate.joint_units)}` : ""}</td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+/** (0012) one population's card: the 의사 확인 기준 bar with its target marker (only when that target exists),
+ *  the 잠정/공식/미확정 chip, the verdict for an OFFICIAL result only, its own reasons with the fixing screens,
+ *  the composition bar and the small table of raw counts. */
 function RateCard({ rate, population }: { rate: DashRate | null; population: "BUILDING" | "LAND" }) {
   const title = RATE_TITLE[population];
   if (!rate)
     return (
-      <RateBar label={title} basis={population === "BUILDING" ? "건물·호 소유자 기준" : "토지 소유자 수 기준"} rate={null} status="UNAVAILABLE"
-        reason="이전 버전의 결과라 표시하지 않습니다. 재계산하면 바뀝니다." />
+      <RateBar
+        label={title}
+        basis={`${RATE_BASIS[population]} 기준`}
+        rate={null}
+        status="UNAVAILABLE"
+        reason="이전 버전의 결과라 표시하지 않습니다. 재계산하면 바뀝니다."
+      />
     );
   const status: OfficialStatus = !rate.denominator ? "UNAVAILABLE" : rate.provisional ? "PROVISIONAL" : "OFFICIAL";
   const official = status === "OFFICIAL";
   const t = rate.target;
   const c = rate.counts_by_result;
-  const own = (rate.reasons ?? []).filter((r) => r === "LAND_TARGET_NOT_SET");
+  const codes = rate.provisional || status === "UNAVAILABLE" ? known(rate.reasons ?? []) : [];
+  const verdict =
+    rate.intent_rate === null
+      ? "현재 산정할 수 없습니다."
+      : official
+        ? `공식 동의율 ${rate.official_rate === null ? "—" : formatPercent(rate.official_rate)}${
+            t ? (rate.target_reached ? ` · 목표 ${adminTarget(t)} 도달` : ` · 목표까지 ${rate.additional_needed ?? "—"}단위 더 필요`) : " · 목표 없음"
+          }`
+        : t
+          ? `잠정 — 목표 ${adminTarget(t)}, 잠정이라 도달 여부는 판정하지 않습니다.`
+          : population === "LAND"
+            ? "잠정 — 토지 목표가 정해지지 않았습니다."
+            : "잠정 — 목표가 정해지지 않았습니다.";
   return (
     <RateBar
       label={title}
-      basis={`${population === "BUILDING" ? "건물·호 소유자" : "토지 소유자 수"} 기준 · 의사 확인 기준(동의 의사 / 전체 대상)`}
+      basis={`${RATE_BASIS[population]} 기준 · 의사 확인 기준(동의 의사 / 전체 대상)`}
       rate={rate.intent_rate}
       status={status}
-      // the marker only for an approved target of an OFFICIAL result (a provisional figure gets no verdict line)
-      target={official && t ? t.num / t.den : null}
-      reason={
-        rate.intent_rate === null
-          ? "현재 산정할 수 없습니다."
-          : official
-            ? `공식 동의율 ${rate.official_rate === null ? "—" : formatPercent(rate.official_rate)}${t ? (rate.target_reached ? " · 목표 달성" : ` · 목표까지 ${rate.additional_needed ?? "—"}명(단위) 더 필요`) : ""}`
-            : `잠정 값입니다. ${t ? `목표 ${formatTargetPercent({ ...t })} ${t.op === "GT" ? "초과" : "이상"} — 잠정이라 판정하지 않습니다.` : "목표가 정해지지 않았습니다."}`
-      }
+      // the marker whenever this population has an approved target (policy, not a verdict)
+      target={t ? t.num / t.den : null}
+      targetLabel={t ? `목표 ${formatTargetPercent(t)}` : undefined}
+      reason={<span data-testid={`rate-verdict-${population}`}>{verdict}</span>}
+      className="h-full"
     >
-      {own.length > 0 && (
-        <p data-testid={`land-target-missing`} className="mb-2 text-sm text-consent-pending-text">
-          {BLOCKER_LABELS.LAND_TARGET_NOT_SET}
-        </p>
-      )}
-      {c && (
-        <ConsentComposition
-          shares={rate.intent_rate !== null}
-          counts={{ agree: c.AGREE ?? 0, disagree: c.DISAGREE ?? 0, pending: c.PENDING ?? 0, unknown: c.UNKNOWN ?? 0 }}
-        />
-      )}
-      {(rate.joint_partial ?? 0) > 0 && (
-        <p data-testid={`snapshot-joint-partial-${population}`} className="mt-2 text-sm text-muted-foreground">
-          공유 대상 중 기준 미달{" "}
-          <Link href="/admin/validation" className="text-primary underline-offset-4 hover:underline">
-            {formatNumber(rate.joint_partial!)}건
-          </Link>{" "}
-          (동의율 미반영)
-        </p>
-      )}
+      <div className="space-y-4">
+        {codes.length > 0 && (
+          <ul data-testid={`rate-blockers-${population}`} aria-label={`${title} 잠정 사유`} className="space-y-1.5 text-sm">
+            {codes.map((code) => (
+              <ReasonItem key={code} code={code} />
+            ))}
+          </ul>
+        )}
+        {c && (
+          <ConsentComposition
+            shares={rate.intent_rate !== null}
+            legend={false}
+            name={`${title} 동의 현황`}
+            counts={{ agree: c.AGREE ?? 0, disagree: c.DISAGREE ?? 0, pending: c.PENDING ?? 0, unknown: c.UNKNOWN ?? 0 }}
+          />
+        )}
+        <RateTable rate={rate} title={title} />
+      </div>
     </RateBar>
   );
 }
@@ -174,6 +271,9 @@ function Snapshot({ snap, provisionalOwners }: { snap: DashSnapshot; provisional
           <RateCard rate={snap.land_rate} population="LAND" />
         </div>
       </div>
+      <p className="text-sm text-pub-muted">
+        두 동의율은 따로 계산하며 합치지 않습니다. 건물과 토지를 함께 가진 소유자의 동의는 두 동의율에 모두 반영됩니다.
+      </p>
       <Reasons snap={snap} provisionalOwners={provisionalOwners} />
       <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
         <div className="flex gap-2">
