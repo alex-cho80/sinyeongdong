@@ -31,7 +31,11 @@ class Counts(BaseModel):
 
 class TrendPoint(BaseModel):
     date: date
-    intent_rate: float | None
+    # (Item S) the plotted 의사 확인 기준 rate of that day on the basis named by ``basis``:
+    # "ALL" = rate_all (units + owner-unknown assets, each one 미확인 owner; the headline's basis),
+    # "OWNER_KNOWN" = intent_rate of a snapshot written before item S (no unassigned count then).
+    rate: float
+    basis: Literal["ALL", "OWNER_KNOWN"]
 
 
 class HousingBucket(BaseModel):

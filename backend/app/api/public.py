@@ -215,11 +215,21 @@ def _trend(db: Session, m: int, key: str) -> list[dict]:
     out = []
     for d, r in sorted(per_day.items()):
         rate = (r or {}).get(key)  # pre-0012 snapshots have no population rate: skipped
-        if not isinstance(rate, dict) or rate.get("intent_rate_float") is None:
+        if not isinstance(rate, dict):
             continue
-        if rate_withheld(rate, m, "intent_agree"):
+        # (Item S, full basis) a snapshot that carries unassigned_assets is plotted on the SAME basis as
+        # the headline: rate_all = agree / (units + unassigned), each unassigned asset one 미확인 owner
+        # (= intent_rate when nothing is unassigned). A day whose rate_all is withheld by the small-cell
+        # rule is dropped -- never replaced by the owner-known figure (one line, one basis).
+        if rate.get("unassigned_assets") is not None:
+            if rate.get("rate_all_float") is None or rate_all_withheld(rate, m):
+                continue
+            out.append({"date": d, "rate": rate["rate_all_float"], "basis": "ALL"})
             continue
-        out.append({"date": d, "intent_rate": rate["intent_rate_float"]})
+        # a snapshot from before item S: the owner-known figure, explicitly marked (never guessed upward)
+        if rate.get("intent_rate_float") is None or rate_withheld(rate, m, "intent_agree"):
+            continue
+        out.append({"date": d, "rate": rate["intent_rate_float"], "basis": "OWNER_KNOWN"})
     return out
 
 

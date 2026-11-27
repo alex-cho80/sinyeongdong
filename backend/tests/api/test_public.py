@@ -132,8 +132,10 @@ def test_no_suppression_shows_everything(pc, db_session):
                            "pending": 10, "unknown": 10}
     assert d["building"]["voter_units"] == 40
     assert d["building"]["intent_rate"] == 0.25
-    assert len(d["building"]["trend"]) == 1 and d["building"]["trend"][0]["intent_rate"] == 0.25
-    assert set(d["building"]["trend"][0]) == {"date", "intent_rate"}
+    # a snapshot without unassigned_assets (written before item S): the owner-known figure, marked as such
+    assert len(d["building"]["trend"]) == 1 and d["building"]["trend"][0]["rate"] == 0.25
+    assert set(d["building"]["trend"][0]) == {"date", "rate", "basis"}
+    assert d["building"]["trend"][0]["basis"] == "OWNER_KNOWN"
     assert "의사 확인 기준" in d["basis_note"] and "공식" in d["basis_note"]
     assert "30일" not in d["basis_note"]
 
@@ -422,7 +424,7 @@ def test_older_small_trend_days_dropped(pc, db_session):
          when=now - timedelta(days=3))
     snap(db_session, agree=12, disagree=10, pending=10, unknown=8, intent_rate=0.3)
     d = get(pc)
-    rates = [t["intent_rate"] for t in d["building"]["trend"]]
+    rates = [t["rate"] for t in d["building"]["trend"]]
     assert rates == [0.25, 0.3]
 
 
@@ -621,3 +623,70 @@ def test_min_cell_one_shows_exact_small_counts_and_reports_the_threshold(pc, db_
 
 def test_default_threshold_is_reported(pc, db_session):
     assert get(pc)["min_cell"] == 5
+
+
+# ---- (Item S, full basis) the trend is plotted on the headline's basis ---------------------------
+def _with_unassigned(db, s, unassigned):
+    """Turn a test snapshot into one written after item S: the building rate carries the owner-unknown
+    assets and the lower bound rate_all = agree / (units + unassigned)."""
+    b = dict(s.result["building_rate"])
+    den_all = int(b["denominator"]) + unassigned
+    b["unassigned_assets"] = unassigned
+    b["denominator_all"] = den_all
+    b["rate_all"] = {"num": int(b["intent_agree"]), "den": den_all} if den_all else None
+    b["rate_all_float"] = int(b["intent_agree"]) / den_all if den_all else None
+    s.result = {**s.result, "building_rate": b}
+    db.flush()
+    return s
+
+
+def test_trend_uses_rate_all_and_marks_old_snapshots(pc, db_session):
+    from datetime import timedelta
+
+    now = datetime.now(UTC)
+    # day -3: a snapshot from before item S (no unassigned count) -> owner-known, marked OWNER_KNOWN
+    snap(db_session, agree=20, disagree=10, pending=10, unknown=10, intent_rate=0.4, when=now - timedelta(days=3))
+    # day -2: after item S with 50 unassigned -> rate_all 20/100, never the owner-known 0.4
+    _with_unassigned(db_session, snap(db_session, agree=20, disagree=10, pending=10, unknown=10, intent_rate=0.4,
+                                      when=now - timedelta(days=2)), 50)
+    # today: nothing unassigned -> rate_all == the owner-known rate, still the ALL basis
+    _with_unassigned(db_session, snap(db_session, agree=25, disagree=10, pending=10, unknown=5, intent_rate=0.5), 0)
+    t = get(pc)["building"]["trend"]
+    assert [(p["rate"], p["basis"]) for p in t] == [(0.4, "OWNER_KNOWN"), (0.2, "ALL"), (0.5, "ALL")]
+
+
+def test_trend_day_with_withheld_rate_all_is_dropped_not_replaced(pc, db_session):
+    """A day whose lower bound is withheld (3 unassigned = a small cell) is left out; the owner-known
+    figure of that day is NOT plotted in its place (one line, one basis)."""
+    from datetime import timedelta
+
+    now = datetime.now(UTC)
+    _with_unassigned(db_session, snap(db_session, agree=20, disagree=10, pending=10, unknown=10, intent_rate=0.4,
+                                      when=now - timedelta(days=2)), 3)
+    _with_unassigned(db_session, snap(db_session, agree=20, disagree=10, pending=10, unknown=10, intent_rate=0.4), 30)
+    t = get(pc)["building"]["trend"]
+    assert [(p["rate"], p["basis"]) for p in t] == [(0.25, "ALL")]
+
+
+def test_trend_min_cell_one_hides_nothing(pc, db_session, monkeypatch):
+    from datetime import timedelta
+
+    from app.config import get_settings
+
+    now = datetime.now(UTC)
+    _with_unassigned(db_session, snap(db_session, agree=2, disagree=1, pending=1, unknown=1, intent_rate=0.4,
+                                      when=now - timedelta(days=1)), 3)
+    _with_unassigned(db_session, snap(db_session, agree=3, disagree=1, pending=0, unknown=1, intent_rate=0.6), 1)
+    get_settings.cache_clear()
+    monkeypatch.setenv("PUBLIC_MIN_CELL", "1")
+    try:
+        t = get(pc)["building"]["trend"]
+    finally:
+        get_settings.cache_clear()
+    assert [(p["rate"], p["basis"]) for p in t] == [(0.25, "ALL"), (0.5, "ALL")]
+
+
+def test_trend_zero_denominator_day_is_never_zero_percent(pc, db_session):
+    """An empty population (no unit, no unassigned asset) has no rate_all: no point at all."""
+    _with_unassigned(db_session, snap(db_session, intent_rate=None), 0)
+    assert get(pc)["building"]["trend"] == []
