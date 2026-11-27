@@ -33,6 +33,12 @@ class ConsentPolicy(IdTimestampMixin, Base):
             name="target_fraction"),
         CheckConstraint(
             "joint_den > 0 AND joint_num > 0 AND joint_num <= joint_den", name="joint_fraction"),
+        # (0012) 토지 동의율 target: absent (all NULL) or a valid fraction with its operator
+        CheckConstraint(
+            "(land_target_num IS NULL AND land_target_den IS NULL AND land_target_op IS NULL) OR "
+            "(land_target_num IS NOT NULL AND land_target_den IS NOT NULL AND land_target_den > 0 AND land_target_num > 0 AND land_target_num <= land_target_den "
+            "AND land_target_op IS NOT NULL AND land_target_op IN ('GTE', 'GT'))",
+            name="land_target"),
     )
 
     @property
@@ -44,6 +50,12 @@ class ConsentPolicy(IdTimestampMixin, Base):
     @property
     def joint_fraction(self) -> Fraction:
         return Fraction(self.joint_num, self.joint_den)
+
+    @property
+    def land_target_fraction(self) -> Fraction | None:
+        if self.land_target_num is None or self.land_target_den is None:
+            return None
+        return Fraction(self.land_target_num, self.land_target_den)
 
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     rule_set: Mapped[str] = mapped_column(
@@ -72,10 +84,26 @@ class ConsentPolicy(IdTimestampMixin, Base):
         Boolean, default=False, server_default="false", nullable=False
     )
     law_refs = mapped_column(JSONB, nullable=True)
+    # (0012) 토지 동의율 (owner COUNT based) target, entered by the user; never seeded. A policy
+    # without one is allowed: the land rate then stays provisional (LAND_TARGET_NOT_SET).
+    land_target_num: Mapped[int | None] = mapped_column(Integer)
+    land_target_den: Mapped[int | None] = mapped_column(Integer)
+    land_target_op: Mapped[str | None] = mapped_column(String(3))
+    # (0012) False = statute (land co-owners are ONE 토지소유자 via the 공유 대표 rule);
+    # True = every co-owner of land counts separately (after the 구청 confirms 대지권 구분).
+    land_count_each_coowner: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
 
 
 class VoterUnitRow(IdTimestampMixin, Base):
     __tablename__ = "voter_unit_rows"
+    __table_args__ = (
+        CheckConstraint("population IS NULL OR population IN ('BUILDING', 'LAND')",
+                        name="population"),
+        CheckConstraint("result IS NULL OR result IN ('AGREE', 'DISAGREE', 'PENDING', 'UNKNOWN')",
+                        name="result"),
+    )
 
     voter_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     owner_ids = mapped_column(JSONB, nullable=False)
@@ -90,9 +118,59 @@ class VoterUnitRow(IdTimestampMixin, Base):
     active: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default="true", nullable=False
     )
+    # (0012) BUILDING | LAND; NULL = a legacy single-population unit ("V-…", before 0012): never
+    # produced again, deactivated by the first rebuild, kept with its record and history.
+    population: Mapped[str | None] = mapped_column(String(10))
+    # (0012) the unit result DERIVED from its members' owner consents at the last recalculation
+    # (engine.rates.derive_unit); NULL for legacy units. A read model: the snapshot is the record.
+    result: Mapped[str | None] = mapped_column(String(10))
+    agree_count: Mapped[int | None] = mapped_column(Integer)
+    verified_agree_count: Mapped[int | None] = mapped_column(Integer)
+    official: Mapped[bool | None] = mapped_column(Boolean)
+
+
+class OwnerConsent(IdTimestampMixin, Base):
+    """(0012) THE consent primitive: one record per owner (person / agency record), entered once
+    and counted in every population (건물 / 토지) the owner belongs to."""
+
+    __tablename__ = "owner_consents"
+    __table_args__ = (
+        UniqueConstraint("owner_id"),
+        enum_check("intent", Intent),
+    )
+
+    # RESTRICT (default): an owner with a consent record is never deleted silently; the
+    # provisional-owner replace flow deletes the record explicitly after writing history.
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("owners.id"), nullable=False
+    )
+    intent: Mapped[Intent] = mapped_column(
+        str_enum(Intent), default=Intent.UNKNOWN, server_default=Intent.UNKNOWN.value,
+        nullable=False,
+    )
+    document_submitted: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    document_verified: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    confirmed_on: Mapped[date | None] = mapped_column(Date)
+    method: Mapped[str | None] = mapped_column(String(30))
+    note: Mapped[str | None] = mapped_column(Text)
+    agreed_on: Mapped[date | None] = mapped_column(Date)
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
+    )
+
+    __mapper_args__ = {"version_id_col": version}
 
 
 class ConsentRecord(IdTimestampMixin, Base):
+    """LEGACY (before 0012): consent per voter unit. Read-only since 0012 — kept with its history
+    for the re-review lists; migration 0012 copied the single-owner / agency records to
+    ``owner_consents`` (``migrated_to_owners``)."""
+
     __tablename__ = "consent_records"
     __table_args__ = (
         UniqueConstraint("voter_id"),
@@ -141,15 +219,28 @@ class ConsentRecord(IdTimestampMixin, Base):
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
     )
 
+    # (0012) True when migration 0012 copied this record to the owner consent(s) of its owners
+    migrated_to_owners: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+
     __mapper_args__ = {"version_id_col": version}
 
 
 class ConsentHistory(IdTimestampMixin, Base):
-    __tablename__ = "consent_histories"
+    """Consent change history. Since 0012 a row is about an OWNER consent (``owner_id``, no FK:
+    the history outlives a deleted provisional owner) or, for legacy rows, a voter unit
+    (``voter_id``). A row with both is the 0012 migration copy (owner consent <- legacy unit)."""
 
-    voter_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("voter_unit_rows.voter_id"), nullable=False, index=True
+    __tablename__ = "consent_histories"
+    __table_args__ = (
+        CheckConstraint("voter_id IS NOT NULL OR owner_id IS NOT NULL", name="subject"),
     )
+
+    voter_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("voter_unit_rows.voter_id"), nullable=True, index=True
+    )
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     before = mapped_column(JSONB, nullable=True)
     after = mapped_column(JSONB, nullable=True)
     changed_by: Mapped[uuid.UUID | None] = mapped_column(

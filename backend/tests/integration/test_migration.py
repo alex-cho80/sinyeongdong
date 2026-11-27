@@ -14,7 +14,7 @@ EXPECTED_TABLES = {
     "districts", "district_boundaries", "parcels", "district_parcels",
     "buildings", "building_parcels", "building_units",
     "owners", "ownerships", "ownership_history",
-    "consent_policies", "voter_unit_rows", "consent_records",
+    "consent_policies", "voter_unit_rows", "consent_records", "owner_consents",
     "consent_histories", "calculation_snapshots",
     "api_connections", "api_sync_logs",
     "users", "sessions", "audit_logs", "import_batches",

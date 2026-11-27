@@ -40,6 +40,21 @@ def test_consent_intent_check_rejects_other_values(db_session):
                                 "VALUES (gen_random_uuid(), 'v-1', 'MAYBE')"))
 
 
+def test_owner_consent_defaults_and_checks(db_session):
+    """(0012) the per-owner record: UNKNOWN by default, version 1, intent CHECK, one per owner."""
+    db_session.execute(text("INSERT INTO owners (id, display_name) VALUES "
+                            "('00000000-0000-0000-0000-0000000000a1', '갑')"))
+    db_session.execute(text("INSERT INTO owner_consents (id, owner_id) VALUES "
+                            "(gen_random_uuid(), '00000000-0000-0000-0000-0000000000a1')"))
+    assert tuple(db_session.execute(text(
+        "SELECT intent, version, document_verified FROM owner_consents")).one()) == ("UNKNOWN", 1, False)
+    with pytest.raises(IntegrityError), db_session.begin_nested():
+        db_session.execute(text("INSERT INTO owner_consents (id, owner_id) VALUES "
+                                "(gen_random_uuid(), '00000000-0000-0000-0000-0000000000a1')"))
+    with pytest.raises(IntegrityError), db_session.begin_nested():
+        db_session.execute(text("UPDATE owner_consents SET intent = 'MAYBE'"))
+
+
 def test_geometry_columns_are_multipolygon(db_session):
     rows = db_session.execute(text(
         "SELECT f_table_name, type FROM geometry_columns "

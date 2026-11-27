@@ -14,6 +14,7 @@ from app.models.consent import (
     ConsentHistory,
     ConsentPolicy,
     ConsentRecord,
+    OwnerConsent,
     VoterUnitRow,
 )
 from app.models.people import AssetType, Owner, Ownership, OwnershipHistory
@@ -32,7 +33,7 @@ __all__ = [
     "ApiConnection", "ApiSyncLog", "AssetType", "AuditLog", "Base", "BatchStatus",
     "Building", "BuildingParcel", "BuildingUnit", "CalculationSnapshot",
     "ConsentHistory", "ConsentPolicy", "ConsentRecord", "District",
-    "DistrictBoundary", "DistrictParcel", "HousingType", "ImportBatch", "Owner",
+    "DistrictBoundary", "DistrictParcel", "HousingType", "ImportBatch", "Owner", "OwnerConsent",
     "Ownership", "OwnershipHistory", "Parcel", "ServiceKind", "Session", "Source",
     "User", "VoterUnitRow",
 ]
