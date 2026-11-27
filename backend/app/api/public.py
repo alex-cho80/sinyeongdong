@@ -21,7 +21,7 @@ from app.models import Building, CalculationSnapshot, Owner, Ownership, Parcel
 from app.models.base import Source
 from app.schemas.public import PublicSummary
 from app.security import ratelimit
-from app.services.consent_service import KST, latest_snapshot
+from app.services.consent_service import KST, effective_result, latest_snapshot
 from app.services.scope import scope_sql
 
 router = APIRouter(prefix="/api/public")
@@ -145,7 +145,8 @@ def _ratio_float(frac: dict | None) -> float | None:
 def build_summary(db: Session) -> dict:
     min_cell = get_settings().public_min_cell
     snap = latest_snapshot(db)
-    res = snap.result if snap is not None else {}
+    # legacy snapshots (no `blockers` key) are read as provisional, never OFFICIAL (R3)
+    res = effective_result(snap.result) if snap is not None else {}
 
     counts_raw = res.get("counts_by_intent") or {}
     cells = {k.lower(): int(counts_raw.get(k, 0)) for k in INTENTS}

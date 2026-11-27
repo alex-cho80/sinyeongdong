@@ -415,10 +415,32 @@ SUMMARY_KEYS = (
 )
 
 
+SNAPSHOT_OUTDATED = "SNAPSHOT_OUTDATED"
+
+
+def effective_result(result: dict | None) -> dict:
+    """The one reading of a stored snapshot result used by every consumer (public, dashboard,
+    consent summary). A result WITHOUT a ``blockers`` key was written by an engine older than
+    the scope / MOCK / area checks (R3): its ``provisional: false`` was decided without them,
+    so it is read as provisional (official rate and target verdict withheld, reason
+    SNAPSHOT_OUTDATED) until the next recalculation writes a current snapshot."""
+    res = dict(result or {})
+    if res and "blockers" not in res:
+        res["provisional"] = True
+        res["official_rate"] = None
+        res["official_rate_float"] = None
+        res["target_reached"] = None
+        res["additional_needed"] = None
+        res["blockers"] = [SNAPSHOT_OUTDATED]
+        res["reasons"] = [*(res.get("reasons") or []), SNAPSHOT_OUTDATED]
+    return res
+
+
 def summary_of(snap: CalculationSnapshot | None) -> dict | None:
     if snap is None:
         return None
-    out = {k: snap.result.get(k) for k in SUMMARY_KEYS}
+    res = effective_result(snap.result)
+    out = {k: res.get(k) for k in SUMMARY_KEYS}
     if out["provisional"]:  # defensive: never "achieved" while provisional
         out["target_reached"] = None
         out["additional_needed"] = None

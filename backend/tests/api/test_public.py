@@ -50,6 +50,8 @@ def snap(db, agree=0, disagree=0, pending=0, unknown=0, provisional=True,
             "as_of": "2026-11-26",
             "provisional": provisional,
             "reasons": [],
+            # current-engine snapshots always carry it (a snapshot WITHOUT it is legacy, R3)
+            "blockers": [],
             "denominator": total if denominator is None else denominator,
             "counts_by_intent": {"AGREE": agree, "DISAGREE": disagree,
                                  "PENDING": pending, "UNKNOWN": unknown},

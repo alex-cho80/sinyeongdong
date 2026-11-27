@@ -33,7 +33,7 @@ from app.models import (
 from app.security.crypto import decrypt
 from app.security.rbac import Role, require_role
 from app.services import data_checks
-from app.services.consent_service import latest_snapshot
+from app.services.consent_service import effective_result, latest_snapshot
 
 router = APIRouter(prefix="/api/admin", tags=["admin-dashboard"])
 
@@ -112,7 +112,7 @@ def _latest_snapshot(db: Session) -> dict | None:
     snap = latest_snapshot(db)
     if snap is None:
         return None
-    r = snap.result or {}
+    r = effective_result(snap.result)  # legacy snapshots (no `blockers`) read as provisional (R3)
     ds = r.get("data_source") or {}
     return {
         "as_of": r.get("as_of"),

@@ -123,6 +123,13 @@ describe("DashboardView", () => {
     expect(list).toHaveTextContent("면적 기준 판정은 아직 구현되지 않아");
   });
 
+  it("R3: an outdated (legacy) snapshot is explained, never shown as a raw code", async () => {
+    setup({ ...DASH, latest_snapshot: { ...SNAP, official_rate: null, blockers: ["SNAPSHOT_OUTDATED"] } });
+    const list = await screen.findByTestId("snapshot-blockers");
+    expect(list).toHaveTextContent("이전 버전에서 계산된 결과");
+    expect(list).not.toHaveTextContent("SNAPSHOT_OUTDATED");
+  });
+
   it("no MOCK rows: no emphasis", async () => {
     setup(DASH);
     await screen.findByTestId("source-counts");
