@@ -132,6 +132,12 @@ POLICY: dict[tuple[str, str], Policy] = {
     ("POST", "/api/admin/gis/identify"): _s(ADMIN_SET, True),
 ("POST", "/api/admin/gis/fetch-parcel-shapes/{district_id}"): _s(ADMIN_SET, True),
 ("POST", "/api/admin/connections/fetch-co-owner-ref/{district_id}"): _s(ADMIN_SET, True),
+    # ---- 편입 필지 교차 검증 (docs/22) -------------------------------------------------
+    ("POST", "/api/admin/parcel-verification/districts/{district_id}/run"): _s(ADMIN_SET, True),
+    ("GET", "/api/admin/parcel-verification/districts/{district_id}/latest"): _s(ADMIN_SET),
+    ("GET", "/api/admin/parcel-verification/runs/{run_id}/csv"): _s(ADMIN_SET),
+    ("POST", "/api/admin/parcel-verification/runs/{run_id}/apply"): _s(ADMIN_SET, True),
+    ("POST", "/api/admin/parcel-verification/batches/{batch_id}/rollback"): _s(ADMIN_SET, True),
     # ---- imports ---------------------------------------------------------------
     ("GET", "/api/admin/imports"): _s(ALL5),
     ("POST", "/api/admin/imports"): _s(DATA_WRITE, True),
@@ -206,6 +212,7 @@ PATH_VALUES = {
     "district_id": lambda: str(uuid.uuid4()),
     "connection_id": lambda: str(uuid.uuid4()),
     "batch_id": lambda: str(uuid.uuid4()),
+    "run_id": lambda: str(uuid.uuid4()),
     "voter_id": lambda: "no-such-voter",
     "version": lambda: "9999",
     "check": lambda: "no-such-check",

@@ -28,12 +28,13 @@ from app.models.system import (
     Session,
     User,
 )
+from app.models.verification import ParcelVerificationRun
 
 __all__ = [
     "ApiConnection", "ApiSyncLog", "AssetType", "AuditLog", "Base", "BatchStatus",
     "Building", "BuildingParcel", "BuildingUnit", "CalculationSnapshot",
     "ConsentHistory", "ConsentPolicy", "ConsentRecord", "District",
     "DistrictBoundary", "DistrictParcel", "HousingType", "ImportBatch", "Owner", "OwnerConsent",
-    "Ownership", "OwnershipHistory", "Parcel", "ServiceKind", "Session", "Source",
+    "Ownership", "OwnershipHistory", "Parcel", "ParcelVerificationRun", "ServiceKind", "Session", "Source",
     "User", "VoterUnitRow",
 ]

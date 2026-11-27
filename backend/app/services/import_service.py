@@ -1493,6 +1493,9 @@ def rollback_batch(db: Session, batch_id: uuid.UUID, actor: User, force_partial:
         batch = _lock_batch(db, batch_id)
         if batch.status != BatchStatus.APPROVED:
             raise ImportConflict("only an APPROVED batch can be rolled back")
+        if batch.kind == "parcel_verification":
+            # applied verification proposal (docs/22): its own rollback restores the list exactly
+            raise ImportConflict("use the parcel verification rollback")
         if batch.kind == "consents":
             entries = (batch.undo or {}).get("consents", [])
             if any("owner_id" not in e for e in entries):
