@@ -29,6 +29,12 @@ export interface DashRate {
   joint_partial?: number | null;
   /** (0013) LAND only: "BUILDINGLESS" (default) or "ALL_LOTS" */
   land_basis?: "BUILDINGLESS" | "ALL_LOTS" | null;
+  /** (S) in-scope assets of this population with no owner (null in older snapshots) */
+  unassigned_assets?: number | null;
+  /** (S) units + unassigned assets */
+  denominator_all?: number | null;
+  /** (S) lower bound agree / denominator_all; null when there is nothing at all */
+  rate_all?: number | null;
 }
 
 export interface DashSnapshot {

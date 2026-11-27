@@ -161,6 +161,27 @@ describe("DashboardView", () => {
     expect(within(l).getByText("공식")).toBeInTheDocument();
   });
 
+  it("(S) a card with owner-unknown assets: the bar is the lower bound, captioned; the owner-known rate and the 소유자 미지정 row are shown", async () => {
+    setup({ ...DASH, latest_snapshot: { ...SNAP, building_rate: RATE("BUILDING", {
+      denominator: 137, counts_by_result: { AGREE: 116, DISAGREE: 16, PENDING: 4, UNKNOWN: 1 }, intent_agree: 116,
+      intent_rate: 116 / 137, unassigned_assets: 108, denominator_all: 245, rate_all: 116 / 245 }) } });
+    const b = await screen.findByTestId("dash-rate-BUILDING");
+    expect(within(b).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "47.3");
+    expect(within(b).getByTestId("rate-lower-BUILDING")).toHaveTextContent("소유자 미지정 108곳은 각각 미확인 1명으로 계산한 최소 수치");
+    expect(within(b).getByTestId("rate-assigned-BUILDING")).toHaveTextContent("소유자가 확인된 137곳 기준 84.7%");
+    const row = within(b).getByTestId("rate-unassigned-BUILDING");
+    expect(row).toHaveTextContent("소유자 미지정");
+    expect(row).toHaveTextContent("108");
+    expect(row).toHaveTextContent("전체 245");
+  });
+
+  it("(S) an older snapshot without the unassigned count shows the owner-known rate and no caption", async () => {
+    setup(DASH);
+    const b = await screen.findByTestId("dash-rate-BUILDING");
+    expect(within(b).queryByTestId("rate-lower-BUILDING")).toBeNull();
+    expect(within(b).queryByTestId("rate-unassigned-BUILDING")).toBeNull();
+  });
+
   it("(0013) the land card names its parcels: building-less by default, all lots when the snapshot says so", async () => {
     setup({ ...DASH, latest_snapshot: { ...SNAP, land_rate: RATE("LAND", { land_basis: "BUILDINGLESS" }) } });
     const l = await screen.findByTestId("dash-rate-LAND");

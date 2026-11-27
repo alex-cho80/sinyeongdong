@@ -1,4 +1,4 @@
-import { Inbox, Info, TriangleAlert } from "lucide-react";
+import { Inbox, Info } from "lucide-react";
 import type { ReactNode } from "react";
 import {
   formatNumber,
@@ -6,6 +6,8 @@ import {
   formatTargetPercent,
   targetAriaText,
   isSuppressed,
+  assignedRateLine,
+  lowerBoundCaption,
   populationBasis,
   POPULATION_TITLE,
   type OfficialStatus,
@@ -30,9 +32,9 @@ export const LAND_TARGET_PENDING = "토지 목표 동의율은 정책에서 정�
 export const LAND_NONE_HEADLINE = "산정 불가";
 export const LAND_NONE_REASON = "건물이 없는 토지에 지정된 소유자가 아직 없어 토지 동의율을 계산할 수 없습니다.";
 
-/** (0012) the verdict only for an OFFICIAL figure; otherwise this line says why there is none. */
+/** (0012) the verdict only for an OFFICIAL figure; otherwise this line says why there is none. (S) A provisional
+ *  figure with a target gets no line at all: the 잠정 chip already says it (the public page keeps it short). */
 export const NO_VERDICT = {
-  provisional: "잠정 수치라 목표 도달 여부는 판단하지 않습니다. 공식 동의율이 확정되면 표시합니다.",
   officialWithheld: "공식 동의율이 비공개라 목표 도달 여부는 판단하지 않습니다.",
   noTarget: "목표가 정해지지 않아 도달 여부는 판단하지 않습니다.",
   noFigure: "동의율이 없어 목표 도달 여부는 판단하지 않습니다.",
@@ -112,13 +114,19 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
   const unavailable = status === "UNAVAILABLE";
   const officialRate = status === "OFFICIAL" ? data.official_rate : null;
   const intentRate = unavailable ? null : data.intent_rate;
-  const figure = officialRate ?? intentRate;
+  // (S) the headline is the conservative LOWER BOUND over units + owner-unknown assets (each counted as one
+  // more 미확인 owner) whenever some assets have no owner; the owner-known figure is the secondary line.
+  // An OFFICIAL figure is the verified official rate (an unassigned asset already blocks OFFICIAL).
+  const unassigned = data.unassigned_assets ?? null;
+  const lowerBound =
+    // (no owner-known unit at all = UNAVAILABLE: 산정 불가 with the count, never a 0% headline — same as the admin card)
+    status === "PROVISIONAL" && typeof unassigned === "number" && unassigned > 0 && data.rate_all != null ? data.rate_all : null;
+  const unassignedHidden = status !== "OFFICIAL" && unassigned !== null && isSuppressed(unassigned);
+  const figure = officialRate ?? lowerBound ?? intentRate;
   const state: RateState = figure !== null ? "rate" : intentState === "rate" ? "unverified" : intentState;
   const target = data.target ?? null;
   const chip = status === "OFFICIAL" && officialRate === null ? null : CHIP[status];
   const basis = officialRate !== null ? "공식 동의율" : status === "PROVISIONAL" ? "의사 확인 기준 · 잠정" : "의사 확인 기준";
-  // PROVISIONAL reasons, and the reason an outdated result is unavailable (재계산 전)
-  const reasons = status !== "OFFICIAL" ? (data.provisional_reasons ?? []) : [];
   const agreeVisible = !isSuppressed(data.counts.agree) && data.counts.agree > 0 ? data.counts.agree : null;
   const band = state === "withheld" ? (data.intent_rate_band ?? null) : null;
   // (0013) results exist, but the land population is empty: a designed 산정 불가, not "아직 자료 없음"
@@ -149,12 +157,12 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
           ? NO_VERDICT.noTarget
           : status === "OFFICIAL"
             ? NO_VERDICT.officialWithheld
-            : NO_VERDICT.provisional;
-    verdict = (
+            : null; // (S) provisional with a target: nothing more to say on the public page
+    verdict = why ? (
       <p data-testid="no-verdict" className="text-base leading-relaxed text-pub-muted">
         {why}
       </p>
-    );
+    ) : null;
   }
 
   return (
@@ -198,6 +206,24 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
         {basis}
         {officialRate !== null && intentRate !== null && <span className="font-normal"> · 의사 확인 기준 {formatPercent(intentRate)}</span>}
       </p>
+      {lowerBound !== null && typeof unassigned === "number" && (
+        <div className="mt-1 space-y-0.5 text-base text-pub-muted">
+          <p data-testid={`lower-bound-caption-${pop}`}>{lowerBoundCaption(unassigned)}</p>
+          {intentRate !== null && data.voter_units !== null && (
+            <p data-testid={`assigned-rate-${pop}`}>{assignedRateLine(data.voter_units, intentRate, formatPercent)}</p>
+          )}
+        </div>
+      )}
+      {figure === null && typeof unassigned === "number" && unassigned > 0 && (
+        <p data-testid={`unassigned-only-${pop}`} className="mt-1 text-base text-pub-muted">
+          소유자 미지정 {formatNumber(unassigned)}곳 · 소유자가 확인된 곳이 아직 없습니다
+        </p>
+      )}
+      {unassignedHidden && figure !== null && (
+        <p data-testid={`lower-bound-caption-${pop}`} className="mt-1 text-base text-pub-muted">
+          소유자가 확인된 곳 기준 수치입니다 (소유자 미지정 {(unassigned as { lt: number }).lt} 미만 곳은 포함하지 않음)
+        </p>
+      )}
       {status === "OFFICIAL" && officialRate === null && figure !== null && (
         <p className="mt-1 text-base text-pub-muted">공식 동의율은 일부 집계 비공개로 표시하지 않습니다.</p>
       )}
@@ -230,20 +256,7 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
         </div>
       )}
 
-      {reasons.length > 0 && (
-        <div data-testid="provisional-reasons" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-base text-amber-900">
-          <p className="flex items-center gap-1.5 font-semibold">
-            <TriangleAlert aria-hidden="true" className="h-4 w-4 shrink-0" />
-            공식 동의율이 아닌 이유
-          </p>
-          <ul className="mt-1 list-disc space-y-0.5 pl-5">
-            {reasons.map((r) => (
-              <li key={r}>{r}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-
+      {/* (S) the reasons a result is not official are shown on the admin dashboard only */}
       {!target && (
         <div className="mt-auto pt-4">
           <p data-testid={`target-pending-${pop}`} className="flex items-center gap-1.5 border-t border-pub-border pt-4 text-base text-pub-muted">

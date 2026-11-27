@@ -45,7 +45,17 @@ export interface PopulationSummary {
   suppressed?: boolean;
   /** (0013) LAND only: which parcels the 토지 동의율 covers (see LAND_BASIS_TEXT); null for BUILDING */
   land_basis?: LandBasis | null;
+  /** (S) in-scope assets of this population with no owner yet (호 / 호 없는 건물 / 건물 없는 대); null = unknown */
+  unassigned_assets?: Count | null;
+  /** (S) conservative LOWER BOUND agree / (units + unassigned): each unassigned asset = one more 미확인 owner */
+  rate_all?: number | null;
 }
+
+/** (S) the headline caption when unassigned assets are counted as 미확인 */
+export const lowerBoundCaption = (n: number) => `소유자 미지정 ${n.toLocaleString("ko-KR")}곳은 각각 미확인 1명으로 계산한 최소 수치`;
+/** (S) the owner-known figure, shown as the secondary line */
+export const assignedRateLine = (m: number, rate: number, fmt: (r: number) => string) =>
+  `소유자가 확인된 ${m.toLocaleString("ko-KR")}곳 기준 ${fmt(rate)}`;
 
 /** (0013) "BUILDINGLESS" = owners of parcels WITHOUT a building (default policy); "ALL_LOTS" = the
  *  owners of the lots under buildings are counted too (policy land_include_building_lots). */

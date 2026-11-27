@@ -183,8 +183,9 @@ describe("unconfirmed list on the dashboard, public page and validation screen",
         <PublicDashboard />
       </QueryClientProvider>,
     );
-    const reasons = await screen.findByTestId("provisional-reasons");
-    expect(reasons).toHaveTextContent("편입 필지 목록 미확인 (잠정)");
+    // (S) the public page no longer lists the reasons (admin dashboard only); the 잠정 chip stays
+    expect(await screen.findByTestId("status-chip-BUILDING")).toHaveTextContent("잠정");
+    expect(screen.queryByTestId("provisional-reasons")).toBeNull();
     expect(document.body.textContent).not.toMatch(/공식[^0-9]*0\.0%/);
     expect(KpiCards).toBeTruthy();
   });

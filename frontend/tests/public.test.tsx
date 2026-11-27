@@ -60,7 +60,7 @@ function mockFetch(body: unknown, status = 200) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Old = Record<string, any>;
 const POP_KEYS = ["voter_units", "counts", "intent_rate", "official_rate", "target_ratio", "target", "additional_needed",
-  "intent_rate_band", "trend", "provisional_reasons", "suppressed"];
+  "intent_rate_band", "trend", "provisional_reasons", "suppressed", "unassigned_assets", "rate_all"];
 const LAND0: PopulationSummary = {
   population: "LAND", voter_units: null, counts: { agree: 0, disagree: 0, pending: 0, unknown: 0 }, intent_rate: null,
   official_rate: null, status: "UNAVAILABLE", target_ratio: null, target: null, additional_needed: null,
@@ -480,13 +480,53 @@ describe("(H) public redesign", () => {
     expect(screen.getByText("미확정")).toBeInTheDocument();
   });
 
-  it("provisional reasons are listed inside the hero", async () => {
-    mockSummary({ ...base, provisional_reasons: ["편입 필지 목록 미확인 (잠정)", "소유권 미확인 4건"] });
+  it("(S) the public hero shows no '공식 동의율이 아닌 이유' box and no provisional no-verdict paragraph; the 잠정 chip stays", async () => {
+    mockSummary({ ...base, provisional_reasons: ["편입 필지 목록 미확인 (잠정)", "소유권 미확인 4건"],
+      __land: { voter_units: 20, counts: { agree: 8, disagree: 4, pending: 4, unknown: 4 }, intent_rate: 0.4, status: "PROVISIONAL",
+        target: { num: 3, den: 10, op: "GTE" }, provisional_reasons: ["편입 필지 목록 미확인 (잠정)"] } });
+    renderPage();
+    for (const id of ["hero-BUILDING", "hero-LAND"]) {
+      const h = await screen.findByTestId(id);
+      expect(within(h).queryByTestId("provisional-reasons")).toBeNull();
+      expect(h).not.toHaveTextContent("공식 동의율이 아닌 이유");
+      expect(h).not.toHaveTextContent("편입 필지 목록 미확인");
+      expect(h).not.toHaveTextContent("잠정 수치라 목표 도달 여부는 판단하지 않습니다");
+    }
+    expect(screen.getByTestId("status-chip-BUILDING")).toHaveTextContent("잠정");
+    expect(screen.getByTestId("status-chip-LAND")).toHaveTextContent("잠정");
+  });
+
+  it("(S) unassigned assets: the headline is the lower bound with its caption, the owner-known rate is the second line", async () => {
+    mockSummary({ ...base, unassigned_assets: 108, rate_all: 116 / 245,
+      __land: { voter_units: 3, counts: { agree: 2, disagree: 0, pending: 0, unknown: 1 }, intent_rate: 2 / 3, status: "PROVISIONAL",
+        unassigned_assets: 10, rate_all: 2 / 13, land_basis: "BUILDINGLESS" } });
     renderPage();
     const b = await screen.findByTestId("hero-BUILDING");
-    const box = within(b).getByTestId("provisional-reasons");
-    expect(box).toHaveTextContent("공식 동의율이 아닌 이유");
-    expect(within(box).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(b).getByTestId("hero-figure-BUILDING")).toHaveTextContent("47.3%");
+    expect(within(b).getByTestId("lower-bound-caption-BUILDING")).toHaveTextContent("소유자 미지정 108곳은 각각 미확인 1명으로 계산한 최소 수치");
+    expect(within(b).getByTestId("assigned-rate-BUILDING")).toHaveTextContent(/^소유자가 확인된 \d+곳 기준 44\.4%$/);
+    const l = screen.getByTestId("hero-LAND");
+    expect(within(l).getByTestId("hero-figure-LAND")).toHaveTextContent("15.4%"); // 2 of 13
+    expect(within(l).getByTestId("lower-bound-caption-LAND")).toHaveTextContent("소유자 미지정 10곳은 각각 미확인 1명으로 계산한 최소 수치");
+    expect(within(l).getByTestId("assigned-rate-LAND")).toHaveTextContent("소유자가 확인된 3곳 기준 66.7%");
+    expect(within(l).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "15.4");
+  });
+
+  it("(S) nothing unassigned: the owner-known rate is the headline, no caption", async () => {
+    mockSummary({ ...base, unassigned_assets: 0, rate_all: 0.444 });
+    renderPage();
+    const b = await screen.findByTestId("hero-BUILDING");
+    expect(within(b).getByTestId("hero-figure-BUILDING")).toHaveTextContent("44.4%");
+    expect(within(b).queryByTestId("lower-bound-caption-BUILDING")).toBeNull();
+  });
+
+  it("(S) owner-unknown assets only (no owner-known unit): 산정 불가 with the count, never a 0% headline", async () => {
+    mockSummary({ ...base, __land: { voter_units: 0, status: "UNAVAILABLE", intent_rate: null, unassigned_assets: 13, rate_all: 0, land_basis: "BUILDINGLESS" } });
+    renderPage();
+    const l = await screen.findByTestId("hero-LAND");
+    expect(within(l).queryByTestId("hero-figure-LAND")).toBeNull();
+    expect(within(l).getByTestId("unassigned-only-LAND")).toHaveTextContent("소유자 미지정 13곳 · 소유자가 확인된 곳이 아직 없습니다");
+    expect(l).not.toHaveTextContent(/(^|\s)0(\.0)?%/);
   });
 
   it("header: 주거환경개선지구 해제 동의현황, link-only note, and a reading guide", async () => {
@@ -614,7 +654,7 @@ describe("(M) one hero: 달성 동의율 and 목표 동의율", () => {
     renderPage();
     const hero = await screen.findByTestId("hero-BUILDING");
     expect(within(hero).queryByTestId("target-gap")).toBeNull();
-    expect(within(hero).getByTestId("no-verdict")).toHaveTextContent("잠정 수치라 목표 도달 여부는 판단하지 않습니다");
+    expect(within(hero).queryByTestId("no-verdict")).toBeNull(); // (S) the 잠정 chip says it; no paragraph
     expect(hero).not.toHaveTextContent(/목표까지|도달 \(공식\)|미달/);
   });
 
@@ -741,7 +781,7 @@ describe("(0012) two rate cards: 건물 동의율 and 토지 동의율", () => {
     const l = await screen.findByTestId("hero-LAND");
     expect(within(l).getByTestId("target-pending-LAND")).toHaveTextContent("토지 목표 동의율은 정책에서 정해지면 표시됩니다");
     expect(within(l).queryByTestId("target-marker")).toBeNull();
-    expect(within(l).getByTestId("provisional-reasons")).toHaveTextContent("토지 목표 동의율 미설정 (잠정)");
+    expect(within(l).queryByTestId("provisional-reasons")).toBeNull(); // (S) reasons are admin-only
     expect(within(screen.getByTestId("hero-BUILDING")).getByTestId("target-marker")).toBeInTheDocument();
   });
 
@@ -777,7 +817,7 @@ describe("(0012) two rate cards: 건물 동의율 and 토지 동의율", () => {
     renderPage();
     for (const id of ["hero-BUILDING", "hero-LAND"]) {
       const h = await screen.findByTestId(id);
-      expect(within(h).getByTestId("provisional-reasons")).toHaveTextContent("재계산 전 이전 결과 (잠정)");
+      expect(within(h).queryByTestId("provisional-reasons")).toBeNull(); // (S) reasons are admin-only
       expect(h).not.toHaveTextContent(/(^|\s)0(\.0)?%/);
     }
   });

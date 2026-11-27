@@ -26,7 +26,7 @@ import {
   type RecentActivity,
 } from "@/lib/dashboard";
 import { errorMessage } from "@/lib/errors";
-import { formatDate, formatDateTime, formatNumber, formatPercent, formatTargetPercent, LAND_BASIS_TEXT, usePublicSummary, type OfficialStatus } from "@/lib/public";
+import { formatDate, formatDateTime, formatNumber, formatPercent, formatTargetPercent, LAND_BASIS_TEXT, assignedRateLine, lowerBoundCaption, usePublicSummary, type OfficialStatus } from "@/lib/public";
 
 const CONN_BADGE: Record<DashConnection["status"], BadgeKind> = { CONNECTED: "CONNECTED", ERROR: "ERROR", NOT_CONFIGURED: "NONE" };
 
@@ -178,6 +178,17 @@ function RateTable({ rate, title }: { rate: DashRate; title: string }) {
             <td className="py-1.5 text-right text-pub-muted">{share(r.v)}</td>
           </tr>
         ))}
+        {rate.unassigned_assets !== null && rate.unassigned_assets !== undefined && (
+          <tr data-testid={`rate-unassigned-${rate.population}`} className="border-b border-pub-border">
+            <th scope="row" className="py-1.5 pr-2 font-medium">
+              소유자 미지정 <span className="font-normal text-pub-muted">(각각 미확인 1명으로 계산)</span>
+            </th>
+            <td className="py-1.5 pr-2 text-right">{cell(rate.unassigned_assets)}</td>
+            <td className="py-1.5 text-right text-pub-muted">
+              {rate.denominator_all ? `전체 ${formatNumber(rate.denominator_all)}` : ""}
+            </td>
+          </tr>
+        )}
         <tr>
           <th scope="row" className="py-1.5 pr-2 font-medium">
             공유 기준 미달 <span className="font-normal text-pub-muted">(위 칸에 포함)</span>
@@ -218,8 +229,13 @@ function RateCard({ rate, population }: { rate: DashRate | null; population: "BU
   const t = rate.target;
   const c = rate.counts_by_result;
   const codes = rate.provisional || status === "UNAVAILABLE" ? known(rate.reasons ?? []) : [];
+  // (S) the bar shows the conservative LOWER BOUND (unassigned assets = 미확인 owners) while some assets have no
+  // owner; the owner-known rate is the secondary line. OFFICIAL keeps its own figures (unassigned blocks it anyway).
+  const unassigned = rate.unassigned_assets ?? null;
+  const lower = !official && unassigned !== null && unassigned > 0 && rate.rate_all != null ? rate.rate_all : null;
+  const shown = lower ?? rate.intent_rate;
   const verdict =
-    rate.intent_rate === null
+    shown === null
       ? "현재 산정할 수 없습니다."
       : official
         ? `공식 동의율 ${rate.official_rate === null ? "—" : formatPercent(rate.official_rate)}${
@@ -234,7 +250,7 @@ function RateCard({ rate, population }: { rate: DashRate | null; population: "BU
     <RateBar
       label={title}
       basis={`${rateBasis(population, rate)} · 의사 확인 기준(동의 의사 / 전체 대상)`}
-      rate={rate.intent_rate}
+      rate={shown}
       status={status}
       // the marker whenever this population has an approved target (policy, not a verdict)
       target={t ? t.num / t.den : null}
@@ -243,6 +259,16 @@ function RateCard({ rate, population }: { rate: DashRate | null; population: "BU
       className="h-full"
     >
       <div className="space-y-4">
+        {lower !== null && unassigned !== null && (
+          <div data-testid={`rate-lower-${population}`} className="space-y-0.5 text-sm text-pub-muted">
+            <p>{lowerBoundCaption(unassigned)}</p>
+            <p data-testid={`rate-assigned-${population}`}>
+              {rate.intent_rate !== null && rate.denominator
+                ? assignedRateLine(rate.denominator, rate.intent_rate, formatPercent)
+                : "소유자가 확인된 곳이 아직 없습니다"}
+            </p>
+          </div>
+        )}
         {codes.length > 0 && (
           <ul data-testid={`rate-blockers-${population}`} aria-label={`${title} 잠정 사유`} className="space-y-1.5 text-sm">
             {codes.map((code) => (
