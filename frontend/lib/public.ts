@@ -18,6 +18,17 @@ export interface PolicyTarget {
 
 export type Population = "BUILDING" | "LAND";
 
+export type TrendBasis = "ALL" | "OWNER_KNOWN";
+export interface TrendPoint {
+  date: string;
+  rate: number;
+  basis: TrendBasis;
+}
+export const TREND_BASIS_LABEL: Record<TrendBasis, string> = {
+  ALL: "의사 확인 기준 동의율",
+  OWNER_KNOWN: "이전 방식(소유자 확인된 곳 기준)",
+};
+
 /**
  * (0012) ONE population's public block: 건물 동의율 or 토지 동의율 (never combined). Each block has its own
  * cells (derived unit results), rates, status, approved target and small-cell hiding.
@@ -38,7 +49,9 @@ export interface PopulationSummary {
   additional_needed: number | null;
   /** PUBLIC_RATE_BAND_ENABLED only: "n% 이상" lower bound while the rate is withheld */
   intent_rate_band?: number | null;
-  trend: { date: string; intent_rate: number | null }[];
+  /** (S) one point per day on the basis it names: "ALL" = rate_all (the headline's basis), "OWNER_KNOWN" = a day
+   *  computed before item S (owner-known rate; never joined to the ALL line) */
+  trend: TrendPoint[];
   /** why a PROVISIONAL result is not official, in words */
   provisional_reasons: string[];
   /** a small cell hid something in this block */
@@ -51,11 +64,94 @@ export interface PopulationSummary {
   rate_all?: number | null;
 }
 
-/** (S) the headline caption when unassigned assets are counted as 미확인 */
-export const lowerBoundCaption = (n: number) => `소유자 미지정 ${n.toLocaleString("ko-KR")}곳은 각각 미확인 1명으로 계산한 최소 수치`;
-/** (S) the owner-known figure, shown as the secondary line */
-export const assignedRateLine = (m: number, rate: number, fmt: (r: number) => string) =>
-  `소유자가 확인된 ${m.toLocaleString("ko-KR")}곳 기준 ${fmt(rate)}`;
+/**
+ * (S) The public headline's lower bound: `rate_all` while the result is PROVISIONAL and some in-scope assets have
+ * no owner (each counted as one more 미확인 owner); null otherwise (OFFICIAL, nothing unassigned, unknown/hidden
+ * unassigned count, or a withheld `rate_all`). The one rule shared by the hero, the details and the admin preview.
+ */
+export function lowerBoundRate(d: Pick<PopulationSummary, "status" | "unassigned_assets" | "rate_all">): number | null {
+  const u = d.unassigned_assets ?? null;
+  return d.status === "PROVISIONAL" && typeof u === "number" && u > 0 && d.rate_all != null ? d.rate_all : null;
+}
+
+/** The four derived cells of one population (agree = the rate numerator). */
+export interface Cells {
+  agree: Count;
+  disagree: Count;
+  pending: Count;
+  unknown: Count;
+}
+export const CELL_KEYS = ["agree", "disagree", "pending", "unknown"] as const;
+
+export interface FullBasis {
+  /** true = the owner-unknown assets are folded into 미확인 (the headline is the lower bound) */
+  full: boolean;
+  /** the cells on the shown basis: 미확인 = owner-known 미확인 + unassigned assets when `full` */
+  counts: Cells;
+  /** the unassigned assets folded into 미확인 (0 when not `full`) */
+  unassigned: number;
+  /** owner-known units (the sum of the owner-known cells); null when any cell is hidden ("n 미만") */
+  ownerKnown: number | null;
+  /** the population on the shown basis (= denominator_all when `full`); null when any cell is hidden */
+  total: number | null;
+  /** each cell's share of `total` (0..1); null for every cell when `total` is null or 0 (never 0% of nothing) */
+  shares: Record<(typeof CELL_KEYS)[number], number | null>;
+}
+
+/**
+ * (S, full basis) The ONE derivation behind every population figure on both dashboards. While the rate is
+ * PROVISIONAL and the unassigned-asset count is known, positive and the lower bound `rateAll` is shown (i.e.
+ * exactly when the headline is the lower bound), the unassigned assets are part of the population: each one is
+ * one more 미확인 owner, so 미확인 = unknown + unassigned and the total = units + unassigned (= denominator_all).
+ * Otherwise (OFFICIAL, nothing unassigned, null = unknown, a hidden `{lt}` count, a withheld rate_all, any hidden
+ * cell) the owner-known cells are returned unchanged. Shares are exact fractions; see `formatShare` for display.
+ */
+export function fullBasisCounts(input: {
+  status: OfficialStatus;
+  counts: Cells;
+  unassigned: Count | null | undefined;
+  rateAll: number | null | undefined;
+}): FullBasis {
+  const { status, counts } = input;
+  const cells: Cells = { agree: counts.agree, disagree: counts.disagree, pending: counts.pending, unknown: counts.unknown };
+  const hidden = CELL_KEYS.some((k) => isSuppressed(cells[k]));
+  const ownerKnown = hidden ? null : CELL_KEYS.reduce((s, k) => s + (cells[k] as number), 0);
+  const u = input.unassigned ?? null;
+  const full = !hidden && status === "PROVISIONAL" && typeof u === "number" && u > 0 && input.rateAll != null;
+  const unassigned = full ? (u as number) : 0;
+  const shown: Cells = full ? { ...cells, unknown: (cells.unknown as number) + unassigned } : cells;
+  const total = ownerKnown === null ? null : ownerKnown + unassigned;
+  const shares = Object.fromEntries(
+    CELL_KEYS.map((k) => [k, total !== null && total > 0 ? (shown[k] as number) / total : null]),
+  ) as FullBasis["shares"];
+  return { full, counts: shown, unassigned, ownerKnown, total, shares };
+}
+
+/**
+ * (S, full basis) One public population's figures on the headline's basis: the cells (미확인 incl. the owner-unknown
+ * assets while the headline is the lower bound) and the 동의 대상 count (= units + unassigned then; the owner-known
+ * `voter_units` otherwise, including its null when a cell is hidden).
+ */
+export function populationFigures(r: PopulationSummary): { counts: PopulationSummary["counts"]; voterUnits: Count | null; basis: FullBasis } {
+  const basis = fullBasisCounts({ status: r.status, counts: r.counts, unassigned: r.unassigned_assets, rateAll: r.rate_all });
+  return basis.full
+    ? { counts: { ...r.counts, ...basis.counts }, voterUnits: basis.total, basis }
+    : { counts: r.counts, voterUnits: r.voter_units, basis };
+}
+
+/**
+ * Display rule for a share (documented in docs/09 and the design-system page notes): every share is rounded ON ITS
+ * OWN, half up, to one decimal — the same rounding as the headline, so 동의's share always equals the headline
+ * figure and each number can be checked by one division. The four shown shares therefore add up to 100.0 within
+ * rounding (at most ±0.2 for four cells), never more. A non-zero count whose share rounds to 0.0 is shown as
+ * "0.1% 미만" (never 0.0% for something that exists); a real 0 count is "0.0%"; no share (null) is "".
+ */
+export function formatShare(share: number | null, count: Count): string {
+  if (share === null) return "";
+  if (!isSuppressed(count) && count > 0 && Math.round(share * 1000) === 0) return "0.1% 미만";
+  return formatPercent(share);
+}
+
 
 /** (0013) "BUILDINGLESS" = owners of parcels WITHOUT a building (default policy); "ALL_LOTS" = the
  *  owners of the lots under buildings are counted too (policy land_include_building_lots). */

@@ -1,6 +1,6 @@
 import { CircleCheck, CircleDashed, CircleHelp, CircleX, Clock, type LucideIcon } from "lucide-react";
 import type { CSSProperties } from "react";
-import { formatPercent, isSuppressed, type Count, type PopulationSummary } from "@/lib/public";
+import { formatShare, isSuppressed, type Count, type PopulationSummary } from "@/lib/public";
 import { publicConsent } from "@/lib/theme";
 import { CountValue } from "./KpiCards";
 
@@ -51,7 +51,9 @@ function items(counts: PopulationSummary["counts"]): Item[] {
 /**
  * 동의 / (공유자 동의 확인 중) / 비동의 / 보류 / 미확인: a segmented bar (only when every cell is a real
  * number and there is at least one target — a suppressed cell makes the shares unknowable, never 0)
- * and the legend with each count. 미확인 is not 비동의, 보류 is not 미확인: four separate cells.
+ * and the legend with each count. 미확인 is not 비동의, 보류 is not 미확인: four separate cells. Callers pass the
+ * cells on the shown basis (`fullBasisCounts(...).counts`: 미확인 includes the owner-unknown assets while the
+ * headline is the lower bound); each share is rounded on its own (`formatShare`).
  */
 export function ConsentComposition({
   counts,
@@ -75,7 +77,7 @@ export function ConsentComposition({
   const total = numeric ? list.reduce((s, i) => s + (i.value as number), 0) : 0;
   const share = (v: Count) => (numeric && total > 0 && !isSuppressed(v) && v > 0 ? v / total : null);
   const summary = list
-    .map((i) => `${i.label} ${isSuppressed(i.value) ? `${i.value.lt} 미만` : i.value}${share(i.value) !== null ? ` (${formatPercent(share(i.value)!)})` : ""}`)
+    .map((i) => `${i.label} ${isSuppressed(i.value) ? `${i.value.lt} 미만` : i.value}${share(i.value) !== null ? ` (${formatShare(share(i.value), i.value)})` : ""}`)
     .join(", ");
 
   return (
@@ -107,7 +109,7 @@ export function ConsentComposition({
                 </p>
                 <p className="mt-1 text-2xl font-bold tabular-nums text-pub-ink">
                   <CountValue value={value} />
-                  {s !== null && <span className="ml-1.5 text-sm font-semibold text-pub-muted">{formatPercent(s)}</span>}
+                  {s !== null && <span className="ml-1.5 text-sm font-semibold text-pub-muted">{formatShare(s, value)}</span>}
                 </p>
                 {note && <p className="mt-1 text-xs text-pub-muted">{note}</p>}
               </li>

@@ -76,7 +76,8 @@ Checks kept: contrast (navy/ink/muted on white/#F8FAFC ≥ 4.5:1; marker navy on
 ## Checks
 
 - Text contrast >= 4.5:1 (ink 19.3, muted 7.2, accent 5.7 on #F8FAFC); segments >= 3:1 non-text.
-- 44px targets (the only control, "산정 기준 보기", is min-h-11); visible focus ring (global).
+- 44px targets (the only control is now the "자세한 현황 보기" summary, min-h-12; "산정 기준 보기" was removed with
+  현황 읽는 법); visible focus ring (global).
 - 375 / 768 / 1280: no horizontal scroll (asserted in `e2e/public-screens.spec.ts` and `e2e/public.spec.ts`).
 - No external requests (fonts self-hosted; e2e "makes no third-party requests").
 
@@ -144,9 +145,9 @@ the suppressed shots use a synthetic `min_cell: 5` response.
 | Suppressed + band 45 | ![](../screens/public-suppressed-band-375.png) | ![](../screens/public-suppressed-band-768.png) | ![](../screens/public-suppressed-band-1280.png) |
 | (S) 소유자 미지정 → 최소 수치 (건물 137+108, 토지 3+10) | ![](../screens/public-unassigned-lower-bound-375.png) | ![](../screens/public-unassigned-lower-bound-768.png) | ![](../screens/public-unassigned-lower-bound-1280.png) |
 
-`public-official-target-*.png` are pre-0012 shots (one combined rate) kept for history only. The (S) re-shoot
-(2026-11-28) covers every row except the MOCK-seed row (`public-provisional-*`, needs `seed_public_mock.py` applied by
-hand; that shot still shows the removed reasons box).
+`public-official-target-*.png` are pre-0012 shots (one combined rate) kept for history only. The full-basis re-shoot
+(2026-11-28, section below) covers every row **including** the MOCK-seed row (`public-provisional-*`, shot after
+`seed_public_mock.py`).
 
 ## (S) Item S — honest denominator, no reasons box
 
@@ -158,3 +159,39 @@ hand; that shot still shows the removed reasons box).
   second line "소유자가 확인된 m곳 기준 x%" (`docs/09` §0.2 Ruling S-1). The bar follows the headline. No owner-known
   unit at all → '산정 불가' + "소유자 미지정 n곳 · 소유자가 확인된 곳이 아직 없습니다". 현황 읽는 법 gains
   "소유자 미지정과 최소 수치".
+- (later, user decision) the caption and the second line were removed from the public hero (4081c05).
+
+## (S, full basis) One population everywhere; hero and guide removals — supersedes the sections above
+
+User decisions (2026-11-28). Source: `lib/public.ts` (`fullBasisCounts`, `populationFigures`, `lowerBoundRate`,
+`formatShare`), `components/public/{ConsentHero,PublicDashboard,KpiCards,ConsentComposition,TrendChart}.tsx`.
+
+- **Full basis.** Whenever the headline is the lower bound (PROVISIONAL, `unassigned_assets` a known number > 0 and
+  `rate_all` sent), every population figure on the page uses the same population: the details composition (bar,
+  counts, percentages, aria text) and the KPI cards `건물 동의 대상` / `토지 동의 대상` show units + unassigned (e.g.
+  245 / 11), and **미확인 = owner-known 미확인 + unassigned** (e.g. 1 + 108 = 109). The unassigned part appears only
+  inside 미확인 — no explanatory line on the public page. OFFICIAL, `unassigned_assets` 0 / null, a hidden `{lt}`
+  count or a withheld `rate_all` → the owner-known figures as before (with the existing "소유자 미지정 n 미만 곳은 포함하지
+  않음" note when the count is hidden). `추가 필요 동의` stays `—` while not OFFICIAL.
+- **Shares** are rounded **each on its own**, half up, to one decimal — the headline's rounding, so 동의's share always
+  equals the headline and each number is one division away. The four shown shares add up to 100.0 within rounding
+  (at most ±0.2), e.g. 47.3 + 6.5 + 1.6 + 44.5 = 99.9. A non-zero count whose share would round to 0.0 shows
+  `0.1% 미만`; a real 0 count shows no share (public) / `0.0%` (admin table); no share over a zero or unknown total.
+- **Hero removals:** no "승인된 정책 기준" under the 목표 percent; no basis line under the 달성 numeral
+  (`의사 확인 기준 · 잠정`, and for OFFICIAL nothing extra either). The basis survives only in the progress bar's
+  accessible name (`건물 동의율 — 의사 확인 기준 · 잠정` / `— 공식 동의율`); the 잠정/공식/미확정 chip is unchanged.
+  Visible words that still say "의사 확인 기준": only the trend titles/subtitle inside 자세한 현황 보기 (the hero says
+  `달성 동의율` + the chip).
+- **현황 읽는 법 removed** (the whole card incl. "산정 기준 보기"). The API's `basis_note` is still sent but no longer
+  rendered; nothing else on the page referenced it. The details summary line no longer lists "읽는 법".
+- **Trend** (`trend[] = {date, rate, basis}`, `two-rates-api.md` §6b): the line is the full-basis `rate_all` series
+  (filled markers); days computed before item S (`basis: "OWNER_KNOWN"`) are **hollow grey markers, never joined to
+  the line**, with a visible legend `의사 확인 기준 동의율` / `이전 방식(소유자 확인된 곳 기준)` (only when such days
+  exist). The sr-only table lists 날짜 · 동의율 · 기준. A single point still renders (marker + one-row table); no
+  points → the existing "추이를 표시할 수 없습니다" text.
+
+| State (full-basis re-shoot) | 375 | 768 | 1280 |
+|---|---|---|---|
+| (S) 소유자 미지정, full basis + marked trend (건물 137+108, 토지 3+8) | ![](../screens/public-unassigned-lower-bound-375.png) | ![](../screens/public-unassigned-lower-bound-768.png) | ![](../screens/public-unassigned-lower-bound-1280.png) |
+| Provisional, MOCK seed (seed snapshots carry `rate_all`) | ![](../screens/public-provisional-375.png) | ![](../screens/public-provisional-768.png) | ![](../screens/public-provisional-1280.png) |
+| Empty / official-both / suppressed / suppressed-band / no-target / land-target-missing | see the 0012 table above (all re-shot) | | |

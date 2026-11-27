@@ -161,24 +161,42 @@ describe("DashboardView", () => {
     expect(within(l).getByText("공식")).toBeInTheDocument();
   });
 
-  it("(S) a card with owner-unknown assets: the bar is the lower bound, captioned; the owner-known rate and the 소유자 미지정 row are shown", async () => {
+  it("(S, full basis) owner-unknown assets: the bar, the composition and the whole table use the headline's population", async () => {
     setup({ ...DASH, latest_snapshot: { ...SNAP, building_rate: RATE("BUILDING", {
       denominator: 137, counts_by_result: { AGREE: 116, DISAGREE: 16, PENDING: 4, UNKNOWN: 1 }, intent_agree: 116,
       intent_rate: 116 / 137, unassigned_assets: 108, denominator_all: 245, rate_all: 116 / 245 }) } });
     const b = await screen.findByTestId("dash-rate-BUILDING");
     expect(within(b).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "47.3");
-    expect(within(b).getByTestId("rate-lower-BUILDING")).toHaveTextContent("소유자 미지정 108곳은 각각 미확인 1명으로 계산한 최소 수치");
-    expect(within(b).getByTestId("rate-assigned-BUILDING")).toHaveTextContent("소유자가 확인된 137곳 기준 84.7%");
-    const row = within(b).getByTestId("rate-unassigned-BUILDING");
-    expect(row).toHaveTextContent("소유자 미지정");
-    expect(row).toHaveTextContent("108");
-    expect(row).toHaveTextContent("전체 245");
+    // 동의 대상 = denominator_all, the split told once inside the table
+    expect(within(b).getByTestId("rate-total-BUILDING")).toHaveTextContent(/^245$/);
+    expect(within(b).getByTestId("rate-split-BUILDING")).toHaveTextContent("소유자 확인 137 · 미지정 108");
+    expect(within(b).getByTestId("rate-row-BUILDING-AGREE")).toHaveTextContent(/동의11647\.3%$/); // = the headline
+    expect(within(b).getByTestId("rate-row-BUILDING-DISAGREE")).toHaveTextContent(/166\.5%$/);
+    expect(within(b).getByTestId("rate-row-BUILDING-PENDING")).toHaveTextContent(/41\.6%$/);
+    expect(within(b).getByTestId("rate-row-BUILDING-UNKNOWN")).toHaveTextContent(/미확인\(소유자 미지정 108 포함\)10944\.5%$/);
+    // no separate 소유자 미지정 row, no two sentences under the headline, no owner-known 84.7% / 137 as THE figures
+    expect(within(b).queryByTestId("rate-unassigned-BUILDING")).toBeNull();
+    expect(b).not.toHaveTextContent("최소 수치");
+    expect(b).not.toHaveTextContent("84.7%");
+    expect(b).not.toHaveTextContent("11.7%");
+    expect(within(b).getByTestId("composition-bar")).toHaveAccessibleName(
+      /동의 116 \(47\.3%\), 비동의 16 \(6\.5%\), 보류 4 \(1\.6%\), 미확인 109 \(44\.5%\)/,
+    );
   });
 
-  it("(S) an older snapshot without the unassigned count shows the owner-known rate and no caption", async () => {
+  it("(S) OFFICIAL or nothing unassigned: the owner-known table as before (with the 0 소유자 미지정 row)", async () => {
+    setup({ ...DASH, latest_snapshot: { ...SNAP, building_rate: RATE("BUILDING", { unassigned_assets: 0, denominator_all: 10, rate_all: 0.4 }) } });
+    const b = await screen.findByTestId("dash-rate-BUILDING");
+    expect(within(b).getByTestId("rate-total-BUILDING")).toHaveTextContent(/^10$/);
+    expect(within(b).queryByTestId("rate-split-BUILDING")).toBeNull();
+    expect(within(b).queryByTestId("rate-unknown-incl-BUILDING")).toBeNull();
+    expect(within(b).getByTestId("rate-unassigned-BUILDING")).toHaveTextContent("전체 10");
+  });
+
+  it("(S) an older snapshot without the unassigned count shows the owner-known rate and no split", async () => {
     setup(DASH);
     const b = await screen.findByTestId("dash-rate-BUILDING");
-    expect(within(b).queryByTestId("rate-lower-BUILDING")).toBeNull();
+    expect(within(b).queryByTestId("rate-split-BUILDING")).toBeNull();
     expect(within(b).queryByTestId("rate-unassigned-BUILDING")).toBeNull();
   });
 
@@ -286,6 +304,13 @@ describe("DashboardView", () => {
     const pv = await screen.findByTestId("public-preview");
     expect(await within(pv).findByText("산정 불가")).toBeInTheDocument(); // building UNAVAILABLE
     expect(pv).toHaveTextContent("토지 동의율 (의사 확인 기준)25.0% (잠정)");
+  });
+
+  it("(S) public preview shows the public headline: the lower bound while some assets have no owner", async () => {
+    setup(DASH, { ...PUBLIC, land: { ...PUBLIC.land, unassigned_assets: 6, rate_all: 0.1 } });
+    const pv = await screen.findByTestId("public-preview");
+    expect(await within(pv).findByText("10.0% (잠정)")).toBeInTheDocument();
+    expect(pv).not.toHaveTextContent("25.0%");
   });
 
   it("quick links", async () => {

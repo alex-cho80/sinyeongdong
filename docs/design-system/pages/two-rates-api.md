@@ -230,6 +230,22 @@ implements this (`frontend/components/admin/TargetRateDialog.tsx`).
   "소유자 미지정 n곳은 각각 미확인 1명으로 계산한 최소 수치" and the second line "소유자가 확인된 m곳 기준 x%"
   (`intent_rate`). UNAVAILABLE (no owner-known unit) → 산정 불가 + "소유자 미지정 n곳". OFFICIAL is unchanged.
 - The public page no longer renders `provisional_reasons` (still sent; the admin dashboard shows the reasons).
+- **(Full basis, UI)** While the headline is `rate_all`, every population figure on both dashboards uses
+  units + unassigned: 동의 대상 = `denominator_all` (public: `voter_units + unassigned_assets`), 미확인 = unknown +
+  unassigned, shares of that total. One helper: `frontend/lib/public.ts::fullBasisCounts` (admin via
+  `lib/dashboard.ts::dashFullBasis`). No new field was needed.
+
+## 6b. (Item S) Trend points on the headline's basis
+
+- Public `building.trend[]` / `land.trend[]`: `{date, rate, basis}` (was `{date, intent_rate}`). `basis: "ALL"` =
+  that day's snapshot carries `unassigned_assets` and `rate` is its `rate_all` (= `intent_rate` when nothing is
+  unassigned); `basis: "OWNER_KNOWN"` = a snapshot written before item S, `rate` = its owner-known `intent_rate`
+  (never re-computed or guessed). UI: one line for ALL, separate unjoined markers for OWNER_KNOWN.
+- Hiding: an ALL day is dropped when `rate_all_withheld` (its denominator, a unit cell, the unassigned count, the
+  numerator or its complement is a small cell) — the owner-known figure is never substituted; an OWNER_KNOWN day uses
+  the old `rate_withheld` rule; a block with a hidden cell still has `trend: []`. `PUBLIC_MIN_CELL=1` hides nothing.
+  A day with `rate_all` null (nothing at all) has no point (never 0%). Only `api/public.py::_trend` and
+  `schemas/public.py::TrendPoint` changed; the admin dashboard has no trend.
 
 ## 6b. (0014) Policy option exclude_public_owners
 

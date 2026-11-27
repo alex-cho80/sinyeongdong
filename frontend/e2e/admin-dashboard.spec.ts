@@ -130,14 +130,14 @@ for (const [state, building, land] of [
   });
 }
 
-test("(S) synthetic owner-unknown assets: lower bound on the bar, owner-known rate, '소유자 미지정' row", async ({ browser }) => {
+test("(S, full basis) synthetic owner-unknown assets: the bar, composition and table all on the headline's population", async ({ browser }) => {
   const ctx = await contextFor(browser, ADMIN_ROLE);
   const page = await ctx.newPage();
-  // the user's real shape (synthetic copy): 137 owner-known 건물 units (116 동의) + 108 without an owner
+  // the user's real shape (synthetic copy): 137 owner-known 건물 units (116 동의) + 108 without an owner; 토지 3 + 8
   const building = rate("BUILDING", { denominator: 137, counts_by_result: { AGREE: 116, DISAGREE: 16, PENDING: 4, UNKNOWN: 1 },
     intent_agree: 116, intent_rate: 116 / 137, unassigned_assets: 108, denominator_all: 245, rate_all: 116 / 245, target: T_B });
   const land = rate("LAND", { denominator: 3, counts_by_result: { AGREE: 2, DISAGREE: 0, PENDING: 0, UNKNOWN: 1 },
-    intent_agree: 2, intent_rate: 2 / 3, unassigned_assets: 10, denominator_all: 13, rate_all: 2 / 13, land_basis: "BUILDINGLESS" });
+    intent_agree: 2, intent_rate: 2 / 3, unassigned_assets: 8, denominator_all: 11, rate_all: 2 / 11, land_basis: "BUILDINGLESS" });
   await page.route("**/api/admin/dashboard", async (route) => {
     const res = await route.fetch();
     const body = await res.json();
@@ -151,12 +151,25 @@ test("(S) synthetic owner-unknown assets: lower bound on the bar, owner-known ra
     await open(page, w);
     const b = page.getByTestId("dash-rate-BUILDING");
     await expect(b.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "47.3");
-    await expect(b.getByTestId("rate-lower-BUILDING")).toContainText("소유자 미지정 108곳은 각각 미확인 1명으로 계산한 최소 수치");
-    await expect(b.getByTestId("rate-assigned-BUILDING")).toHaveText("소유자가 확인된 137곳 기준 84.7%");
-    await expect(b.getByTestId("rate-unassigned-BUILDING")).toContainText("108");
+    await expect(b.getByTestId("rate-total-BUILDING")).toHaveText("245");
+    await expect(b.getByTestId("rate-split-BUILDING")).toHaveText("소유자 확인 137 · 미지정 108");
+    await expect(b.getByTestId("rate-row-BUILDING-AGREE")).toContainText("47.3%");
+    await expect(b.getByTestId("rate-row-BUILDING-DISAGREE")).toContainText("6.5%");
+    await expect(b.getByTestId("rate-row-BUILDING-PENDING")).toContainText("1.6%");
+    await expect(b.getByTestId("rate-row-BUILDING-UNKNOWN")).toContainText("109");
+    await expect(b.getByTestId("rate-row-BUILDING-UNKNOWN")).toContainText("44.5%");
+    await expect(b.getByTestId("rate-unknown-incl-BUILDING")).toHaveText("(소유자 미지정 108 포함)");
+    await expect(b.getByTestId("composition-bar")).toHaveAttribute("aria-label", /미확인 109 \(44\.5%\)/);
+    // the two sentences under the headline and the separate row are gone; no owner-known 84.7% / 11.7%
+    await expect(b.getByTestId("rate-lower-BUILDING")).toHaveCount(0);
+    await expect(b.getByTestId("rate-unassigned-BUILDING")).toHaveCount(0);
+    await expect(b).not.toContainText("84.7%");
+    await expect(b).not.toContainText("11.7%");
     const l = page.getByTestId("dash-rate-LAND");
-    await expect(l.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "15.4"); // 2 of 13
-    await expect(l.getByTestId("rate-assigned-LAND")).toHaveText("소유자가 확인된 3곳 기준 66.7%");
+    await expect(l.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "18.2"); // 2 of 11
+    await expect(l.getByTestId("rate-total-LAND")).toHaveText("11");
+    await expect(l.getByTestId("rate-split-LAND")).toHaveText("소유자 확인 3 · 미지정 8");
+    await expect(l).not.toContainText("66.7%");
     await shoot(page, "unassigned-lower-bound");
   }
   await ctx.close();

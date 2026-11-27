@@ -4,6 +4,7 @@ import {
   formatNumber,
   formatPercent,
   formatTargetPercent,
+  lowerBoundRate,
   targetAriaText,
   isSuppressed,
   populationBasis,
@@ -116,9 +117,8 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
   // more 미확인 owner) whenever some assets have no owner; the owner-known figure is the secondary line.
   // An OFFICIAL figure is the verified official rate (an unassigned asset already blocks OFFICIAL).
   const unassigned = data.unassigned_assets ?? null;
-  const lowerBound =
-    // (no owner-known unit at all = UNAVAILABLE: 산정 불가 with the count, never a 0% headline — same as the admin card)
-    status === "PROVISIONAL" && typeof unassigned === "number" && unassigned > 0 && data.rate_all != null ? data.rate_all : null;
+  // (no owner-known unit at all = UNAVAILABLE: 산정 불가 with the count, never a 0% headline — same as the admin card)
+  const lowerBound = lowerBoundRate(data);
   const unassignedHidden = status !== "OFFICIAL" && unassigned !== null && isSuppressed(unassigned);
   const figure = officialRate ?? lowerBound ?? intentRate;
   const state: RateState = figure !== null ? "rate" : intentState === "rate" ? "unverified" : intentState;
@@ -196,29 +196,25 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
             <p data-testid={`target-percent-${pop}`} className="mt-1 text-3xl font-bold tabular-nums tracking-tight text-pub-ink">
               {formatTargetPercent(target)}
             </p>
-            <p className="text-sm text-pub-muted">승인된 정책 기준</p>
           </div>
         )}
       </div>
-      <p data-testid="achieved-basis" className="mt-2 text-base font-semibold text-pub-muted">
-        {basis}
-        {officialRate !== null && intentRate !== null && <span className="font-normal"> · 의사 확인 기준 {formatPercent(intentRate)}</span>}
-      </p>
       {figure === null && typeof unassigned === "number" && unassigned > 0 && (
-        <p data-testid={`unassigned-only-${pop}`} className="mt-1 text-base text-pub-muted">
+        <p data-testid={`unassigned-only-${pop}`} className="mt-2 text-base text-pub-muted">
           소유자 미지정 {formatNumber(unassigned)}곳 · 소유자가 확인된 곳이 아직 없습니다
         </p>
       )}
       {unassignedHidden && figure !== null && (
-        <p data-testid={`lower-bound-caption-${pop}`} className="mt-1 text-base text-pub-muted">
+        <p data-testid={`lower-bound-caption-${pop}`} className="mt-2 text-base text-pub-muted">
           소유자가 확인된 곳 기준 수치입니다 (소유자 미지정 {(unassigned as { lt: number }).lt} 미만 곳은 포함하지 않음)
         </p>
       )}
       {status === "OFFICIAL" && officialRate === null && figure !== null && (
-        <p className="mt-1 text-base text-pub-muted">공식 동의율은 일부 집계 비공개로 표시하지 않습니다.</p>
+        <p className="mt-2 text-base text-pub-muted">공식 동의율은 일부 집계 비공개로 표시하지 않습니다.</p>
       )}
 
-      {figure !== null && <AchievedBar rate={figure} target={target} label={title} />}
+      {/* (user decision) the basis is no longer a visible line under the figure: screen readers get it in the bar's name */}
+      {figure !== null && <AchievedBar rate={figure} target={target} label={`${title} — ${basis}`} />}
 
       {(verdict || reason || (state === "withheld" && (agreeVisible !== null || band !== null))) && (
         <div className="mt-4 space-y-2">

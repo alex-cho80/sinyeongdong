@@ -126,6 +126,12 @@ docker compose --profile e2e run --rm --build e2e      # E2E
 - API `test_public_owner_exclusion.py::test_korean_agency_names_are_accepted_normalised_and_suggested`: 한글 이름 허용, 앞뒤 공백 제거·연속 공백 축소, 기존 영문/코드 값 유효, 제어 문자·65자·공백만은 422, PRIVATE→PUBLIC 수정도 같은 정규화, `GET /people/agencies` 목록(READ_ONLY 포함). `…same_agency_name_is_one_unit…`: 공백만 다른 같은 이름 = 한 단위, 다른 이름 = 다른 단위.
 - Vitest `owners.test.tsx`: 라벨 '재산관리청 이름 (예: 서울특별시, 종로구, 국토교통부)'과 도움말(접근성 설명), '기관 ID' 문구 없음, 기관처럼 보이는 표시명(서울특별시)이면 종류를 공공으로 바꿀 때 미리 채움(수정 가능), 사람 이름(김민구)은 채우지 않음, 저장 시 공백 정리, 이미 쓰인 이름 자동 완성(datalist).
 
+## 3.5e 화면 전체 같은 기준(full basis)·추이·공개 화면 정리 (Item S 후속)
+
+- 백엔드 `tests/api/test_public.py`: `test_trend_uses_rate_all_and_marks_old_snapshots`(S 이후 스냅숏은 `rate_all`·`basis: ALL`, 이전 스냅숏은 `intent_rate`·`OWNER_KNOWN`), `test_trend_day_with_withheld_rate_all_is_dropped_not_replaced`(소유자 미지정 3 = 작은 칸 → 그날 점 없음, 소유자 확인 기준으로 대체하지 않음), `test_trend_min_cell_one_hides_nothing`, `test_trend_zero_denominator_day_is_never_zero_percent`; 기존 추이 단언은 `{date, rate, basis}`로.
+- Vitest `tests/full-basis.test.ts`(`fullBasisCounts`: 245/109/47.3·6.5·1.6·44.5%, 토지 2/11, 합 100.0 ± 반올림, '0.1% 미만', 0 합계 → 비율 없음, OFFICIAL·0·null·`{lt}`·`rate_all` 없음 → 그대로, 숨김 칸 → 합계 없음; `populationFigures`, `dashFullBasis`), `public.test.tsx`(자세한 현황·KPI 245/11, 미확인 109, 설명 문장 없음, 숨김 `{lt}`·OFFICIAL은 그대로, 추이 이전 방식 표시·한 점, 머리 숫자 아래 기준 줄·'승인된 정책 기준'·현황 읽는 법 없음, 막대 접근 이름에 기준 유지), `dashboard.test.tsx`(표 245 · '소유자 확인 137 · 미지정 108', 미확인 109 '(소유자 미지정 108 포함)', 84.7%·11.7% 없음, 0이면 이전 표, 주민 화면 미리보기 = 최소 수치).
+- e2e `admin-dashboard.spec.ts`(합성 (S): 표·구성 막대 전체 같은 기준, 토지 2/11 = 18.2%), `public-screens.spec.ts`(같은 기준 + 이전 방식 추이 점, 스크린숏 재촬영), `public.spec.ts`(기준 줄·현황 읽는 법 없음, 숫자 테스트가 최소 수치와 같은 기준의 동의 대상을 따름; MOCK 시드 상태도 실행).
+
 ## 4. 검증하지 않은 것
 
 실제 공공 API 키·응답, HTTPS/TLS 프록시 뒤 배포, 실제 GPU, 운영 DB로의 백업 복구, 다중 워커, 실제 사용자 규모 부하, 자동 접근성 검사(axe), 실제 Safari/모바일 기기.
