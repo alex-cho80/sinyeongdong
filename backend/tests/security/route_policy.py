@@ -114,6 +114,7 @@ POLICY: dict[tuple[str, str], Policy] = {
     ("POST", "/api/admin/gis/boundary"): _s(ADMIN_SET, True),
     ("POST", "/api/admin/gis/parcels-geojson"): _s(ADMIN_SET, True),
     ("POST", "/api/admin/gis/identify"): _s(ADMIN_SET, True),
+("POST", "/api/admin/gis/fetch-parcel-shapes/{district_id}"): _s(ADMIN_SET, True),
     # ---- imports ---------------------------------------------------------------
     ("GET", "/api/admin/imports"): _s(ALL5),
     ("POST", "/api/admin/imports"): _s(DATA_WRITE, True),

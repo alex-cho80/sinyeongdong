@@ -282,3 +282,32 @@ def parcel_detail(
     if out is None:
         raise HTTPException(status_code=404, detail="parcel not found")
     return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/fetch-parcel-shapes/{district_id}")
+def fetch_parcel_shapes_endpoint(
+    district_id: uuid.UUID,
+    apply: bool = Query(default=False),
+    actor: User = Depends(WRITE),
+    db: Session = Depends(get_session),
+):
+    """Polygons of the district's 편입 필지 from the V-World 2D 데이터 API (LAND_REGISTER connection,
+    tested OK). Dry run unless ``apply=true``. Never touches the official boundary. Audited
+    with counts only. Same lock as the district sync."""
+    from app.integrations.runner import SyncInProgressError, sync_guard
+    from app.services.parcel_shapes import fetch_parcel_shapes
+    from app.services.sync_service import district_sync_lock_id
+
+    try:
+        with sync_guard(db, district_sync_lock_id()):
+            rep = fetch_parcel_shapes(db, district_id, actor.id, dry_run=not apply)
+            db.commit()
+    except SyncInProgressError:
+        raise HTTPException(status_code=409, detail="sync_in_progress") from None
+    except LookupError:
+        db.rollback()
+        raise HTTPException(status_code=404, detail="district_not_found") from None
+    except BaseException:
+        db.rollback()
+        raise
+    return rep

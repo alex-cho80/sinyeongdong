@@ -364,7 +364,8 @@ def import_parcel_geometries(
     if rows:
         stmt = (
             update(Parcel.__table__).where(Parcel.__table__.c.pnu == bindparam("b_pnu"))
-            .values(geom=func.ST_SetSRID(func.ST_GeomFromWKB(bindparam("b_geom")), 4326))
+            .values(geom=func.ST_SetSRID(func.ST_GeomFromWKB(bindparam("b_geom")), 4326),
+                    geom_source="FILE")
             .execution_options(synchronize_session=False)
         )
         for k in range(0, len(rows), _CHUNK):

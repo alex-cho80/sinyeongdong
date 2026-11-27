@@ -91,13 +91,20 @@ class DistrictBoundary(IdTimestampMixin, Base):
 
 class Parcel(IdTimestampMixin, SourceMixin, Base):
     __tablename__ = "parcels"
-    __table_args__ = (source_check(),)
+    __table_args__ = (
+        source_check(),
+        CheckConstraint("geom_source IS NULL OR geom_source IN ('FILE', 'API_VWORLD_CBND')",
+                        name="geom_source"),
+    )
 
     pnu: Mapped[str] = mapped_column(String(19), unique=True, nullable=False)
     address: Mapped[str | None] = mapped_column(String(300))
     jimok: Mapped[str | None] = mapped_column(String(50))
     area_m2: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     geom = mapped_column(Geometry("MULTIPOLYGON", srid=4326), nullable=True)
+    # where ``geom`` came from (migration 0008): FILE (uploaded GeoJSON) or API_VWORLD_CBND
+    # (V-World 연속지적도 via the explicit 'Fetch parcel shapes' action; never overwrites FILE)
+    geom_source: Mapped[str | None] = mapped_column(String(30))
     # Set when a SUCCESSFUL building-register lookup found no building on this lot
     # (나대지); cleared when a building is linked. NULL + no building = unmatched.
     no_building_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

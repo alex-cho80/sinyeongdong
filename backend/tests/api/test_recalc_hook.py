@@ -140,6 +140,8 @@ ALLOW: dict[tuple[str, str], str] = {
     ("POST", "/api/admin/imports"): "creates a PREVIEW batch only; data is written on approve",
     ("POST", "/api/admin/imports/{batch_id}/discard"): "discards a PREVIEW batch, no data",
     ("POST", "/api/admin/gis/boundary"): "boundary geometry is display-only, never a calc input",
+    ("POST", "/api/admin/gis/fetch-parcel-shapes/{district_id}"):
+        "parcel polygons (Parcel.geom) are map display only, never a calc input",
     ("POST", "/api/super/users"): "user accounts",
     ("PATCH", "/api/super/users/{user_id}"): "user accounts",
     ("POST", "/api/super/users/{user_id}/reset-mfa"): "user accounts",
