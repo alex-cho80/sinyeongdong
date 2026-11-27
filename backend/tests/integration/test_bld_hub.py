@@ -406,3 +406,73 @@ def test_unreadable_shapes_surface_a_safe_diagnostic(body, expect):
     for e in expect:
         assert e in msg, (e, msg)
     assert RAW_KEY not in msg and ENC_KEY not in msg and "?: " not in msg
+
+
+# ---- 전유공용면적 (getBrExposPubuseAreaInfo): the 호 list of 집합 buildings -------------------------
+def _expos(ad, page=1, size=10, pnu=PNU_A):
+    q = pnu_to_query(pnu)
+    return ad.fetch_expos_area(
+        _cfg(), q["sigunguCd"], q["bjdongCd"], q["platGbCd"], q["bun"], q["ji"], page, size
+    )
+
+
+def test_expos_area_maps_documented_fields_and_params():
+    srv = FakeServer()
+    srv.route("/getBrExposPubuseAreaInfo", load("bld_expos_pubuse_area.json"))
+    page = _expos(_adapter(srv))
+    assert srv.requests[0].url.path.endswith("/getBrExposPubuseAreaInfo")
+    p = srv.params()
+    assert {k: p[k] for k in ("sigunguCd", "bjdongCd", "platGbCd", "bun", "ji", "_type")} == {
+        "sigunguCd": "99999", "bjdongCd": "10100", "platGbCd": "0", "bun": "0012", "ji": "0000",
+        "_type": "json"}
+    assert page.total == 5 and len(page.items) == 5  # ALL rows: the caller filters (paging!)
+    first = page.items[0]
+    assert first.register_unit_id == "99999-200000101" and first.ho == "101호"
+    assert first.dong is None and first.exclusive is True and first.collective is True
+    assert first.area_m2 == Decimal("45.12") and first.floor_name == "1층"
+    assert [x.exclusive for x in page.items] == [True, False, True, True, False]
+    names = {f for f in type(first).__dataclass_fields__}
+    assert not any(w in n.lower() for n in names for w in ("owner", "posesn", "소유"))
+
+
+@pytest.mark.parametrize(
+    ("row", "exclusive"),
+    [
+        ({"exposPubuseGbCdNm": "전유", "exposPubuseGbCd": "1"}, True),
+        ({"exposPubuseGbCdNm": " 전유 "}, True),
+        ({"exposPubuseGbCd": "1"}, True),  # name absent: code 1 (전유, unverified mapping)
+        ({"exposPubuseGbCdNm": "공용", "exposPubuseGbCd": "2"}, False),
+        ({"exposPubuseGbCd": "2"}, False),
+        ({}, False),  # unknown: never imported as a 호
+        ({"exposPubuseGbCdNm": "공용", "exposPubuseGbCd": "1"}, False),  # name wins over code
+    ],
+)
+def test_only_exclusive_rows_are_flagged(row, exclusive):
+    srv = FakeServer()
+    item = {"mgmBldrgstPk": "99999-200000101", "hoNm": "101호", **row}
+    srv.route("/getBrExposPubuseAreaInfo", {"response": {
+        "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE."},
+        "body": {"items": {"item": item}, "numOfRows": 10, "pageNo": 1, "totalCount": 1}}})
+    (x,) = _expos(_adapter(srv)).items
+    assert x.exclusive is exclusive
+
+
+def test_expos_area_empty_result_envelope_is_an_empty_page():
+    srv = FakeServer()
+    srv.route("/getBrExposPubuseAreaInfo", load("bld_empty.json"))  # items: "" (real gateways)
+    page = _expos(_adapter(srv))
+    assert page.items == [] and page.total == 0
+    srv.route("/getBrExposPubuseAreaInfo", {"response": {
+        "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE."},
+        "body": {"items": None, "numOfRows": 10, "pageNo": 1, "totalCount": 0}}})
+    assert _expos(_adapter(srv)).items == []
+
+
+def test_title_carries_register_kind_and_dong_name():
+    srv = FakeServer()
+    body = load("bld_title_two_buildings.json")
+    body["response"]["body"]["items"]["item"][0].update(regstrGbCd="2", regstrGbCdNm="집합", dongNm="가동")
+    srv.route("/getBrTitleInfo", body)
+    a, b = _title(_adapter(srv)).items
+    assert a.collective is True and a.dong_name == "가동"
+    assert b.collective is False and b.dong_name is None

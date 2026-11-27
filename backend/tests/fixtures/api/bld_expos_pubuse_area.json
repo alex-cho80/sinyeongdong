@@ -1,0 +1,34 @@
+{
+  "_comment": "SYNTHETIC fixture shaped from the official 건축HUB getBrExposPubuseAreaInfo swagger (docs/04 §2): a 집합 building with two 호 (101 has 전유 + 공용 rows, 201 has a 전유 row on two floors) and one 공용-only row. Field names from the swagger; code values (regstrGbCd 2 = 집합, exposPubuseGbCd 1 = 전유) are NOT verified against real data. No owner fields exist in this operation. Not real data.",
+  "response": {
+    "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE."},
+    "body": {
+      "items": {
+        "item": [
+          {"rnum": "1", "platPlc": "가상시 모의구 시험동 12번지", "sigunguCd": "99999", "bjdongCd": "10100", "platGbCd": "0", "bun": "0012", "ji": "0000",
+           "mgmBldrgstPk": "99999-200000101", "regstrGbCd": "2", "regstrGbCdNm": "집합", "regstrKindCd": "4", "regstrKindCdNm": "전유부",
+           "bldNm": "시험빌라", "dongNm": "", "hoNm": "101호", "flrGbCd": "20", "flrGbCdNm": "지상", "flrNo": "1", "flrNoNm": "1층",
+           "exposPubuseGbCd": "1", "exposPubuseGbCdNm": "전유", "mainAtchGbCd": "0", "mainAtchGbCdNm": "주건축물",
+           "mainPurpsCdNm": "공동주택", "etcPurps": "다세대주택", "area": "45.12", "crtnDay": "20260101"},
+          {"rnum": "2", "platPlc": "가상시 모의구 시험동 12번지", "sigunguCd": "99999", "bjdongCd": "10100", "platGbCd": "0", "bun": "0012", "ji": "0000",
+           "mgmBldrgstPk": "99999-200000101", "regstrGbCd": "2", "regstrGbCdNm": "집합", "regstrKindCdNm": "전유부",
+           "bldNm": "시험빌라", "dongNm": "", "hoNm": "101호", "flrNo": "1", "flrNoNm": "1층",
+           "exposPubuseGbCd": "2", "exposPubuseGbCdNm": "공용", "mainPurpsCdNm": "계단실", "area": "5.01", "crtnDay": "20260101"},
+          {"rnum": "3", "platPlc": "가상시 모의구 시험동 12번지", "sigunguCd": "99999", "bjdongCd": "10100", "platGbCd": "0", "bun": "0012", "ji": "0000",
+           "mgmBldrgstPk": "99999-200000201", "regstrGbCd": "2", "regstrGbCdNm": "집합", "regstrKindCdNm": "전유부",
+           "bldNm": "시험빌라", "dongNm": "", "hoNm": "201호", "flrNo": "2", "flrNoNm": "2층",
+           "exposPubuseGbCd": "1", "exposPubuseGbCdNm": "전유", "mainPurpsCdNm": "공동주택", "area": "40.00", "crtnDay": "20260101"},
+          {"rnum": "4", "platPlc": "가상시 모의구 시험동 12번지", "sigunguCd": "99999", "bjdongCd": "10100", "platGbCd": "0", "bun": "0012", "ji": "0000",
+           "mgmBldrgstPk": "99999-200000201", "regstrGbCd": "2", "regstrGbCdNm": "집합", "regstrKindCdNm": "전유부",
+           "bldNm": "시험빌라", "dongNm": "", "hoNm": "201호", "flrNo": "3", "flrNoNm": "3층",
+           "exposPubuseGbCd": "1", "exposPubuseGbCdNm": "전유", "mainPurpsCdNm": "공동주택", "area": "20.00", "crtnDay": "20260101"},
+          {"rnum": "5", "platPlc": "가상시 모의구 시험동 12번지", "sigunguCd": "99999", "bjdongCd": "10100", "platGbCd": "0", "bun": "0012", "ji": "0000",
+           "mgmBldrgstPk": "99999-200000900", "regstrGbCd": "2", "regstrGbCdNm": "집합", "regstrKindCdNm": "전유부",
+           "bldNm": "시험빌라", "dongNm": "", "hoNm": "", "flrNo": "0", "flrNoNm": "지하",
+           "exposPubuseGbCd": "2", "exposPubuseGbCdNm": "공용", "mainPurpsCdNm": "주차장", "area": "60.00", "crtnDay": "20260101"}
+        ]
+      },
+      "numOfRows": 10, "pageNo": 1, "totalCount": 5
+    }
+  }
+}

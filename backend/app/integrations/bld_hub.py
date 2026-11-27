@@ -11,6 +11,7 @@ from __future__ import annotations
 import time
 
 from app.integrations.base import (
+    ExposAreaDTO,
     AdapterError,
     AttachedJibunDTO,
     BuildingDTO,
@@ -33,6 +34,26 @@ from app.integrations.common import (
 
 TITLE_OP = "getBrTitleInfo"
 ATTACHED_OP = "getBrAtchJibunInfo"
+# 전유공용면적 (official operationId, data.go.kr 15134735 Swagger; docs/04 §2)
+EXPOS_OP = "getBrExposPubuseAreaInfo"
+
+
+def _is_collective(item: dict) -> bool:
+    """대장구분 집합. The Swagger gives only field names (regstrGbCd 대장구분코드 /
+    regstrGbCdNm 대장구분코드명); "집합" by name, else code "2" — code mapping UNVERIFIED."""
+    nm = s(item.get("regstrGbCdNm"))
+    if nm is not None:
+        return nm == "집합"
+    return s(item.get("regstrGbCd")) == "2"
+
+
+def _is_exclusive(item: dict) -> bool:
+    """전유 (not 공용): by exposPubuseGbCdNm "전유", else code "1" when the name is absent —
+    code mapping UNVERIFIED. Anything else is never imported as a 호."""
+    nm = s(item.get("exposPubuseGbCdNm"))
+    if nm is not None:
+        return nm == "전유"
+    return s(item.get("exposPubuseGbCd")) == "1"
 MAX_ROWS = 100  # maximum not documented: conservative cap
 
 # PNU 대장구분 (부동산종합공부시스템 운영 및 관리규정 별표3: 1 토지대장, 2 임야대장)
@@ -97,6 +118,8 @@ def _building(item: dict, fallback_pnu: str | None) -> BuildingDTO | None:
         parcel_pnus=(pnu,) if pnu else (),
         source="API",
         plat_plc=s(item.get("platPlc")),
+        collective=_is_collective(item),
+        dong_name=s(item.get("dongNm")),
     )
 
 
@@ -180,6 +203,27 @@ class BldHubAdapter(BaseHttpAdapter):
                                   x.get("bun"), x.get("ji")),
                 attached_pnu=_try_pnu(x.get("atchSigunguCd"), x.get("atchBjdongCd"),
                                       x.get("atchPlatGbCd"), x.get("atchBun"), x.get("atchJi")),
+            ))
+        return Page(out, nxt, total)
+
+    def fetch_expos_area(
+        self, conn: ConnectionConfig, sigungu_cd: str, bjdong_cd: str, plat_gb_cd: str,
+        bun: str, ji: str, page: int, page_size: int,
+    ) -> Page[ExposAreaDTO]:
+        """ALL 전유공용면적 rows of one lot (전유 and 공용, flagged): filtering here would make
+        a page of only 공용 rows look empty and stop the pager early."""
+        q = {"sigunguCd": sigungu_cd, "bjdongCd": bjdong_cd, "platGbCd": plat_gb_cd,
+             "bun": bun, "ji": ji}
+        items, nxt, total = self._call(conn, EXPOS_OP, q, page, page_size)
+        out = []
+        for x in items:
+            rid = s(x.get("mgmBldrgstPk"))
+            if rid is None:
+                continue
+            out.append(ExposAreaDTO(
+                register_unit_id=rid, dong=s(x.get("dongNm")), ho=s(x.get("hoNm")),
+                floor_name=s(x.get("flrNoNm")), area_m2=d(x.get("area")),
+                exclusive=_is_exclusive(x), collective=_is_collective(x),
             ))
         return Page(out, nxt, total)
 

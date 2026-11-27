@@ -96,6 +96,23 @@ class BuildingDTO:
     parcel_pnus: tuple[str, ...]
     source: str
     plat_plc: str | None = None  # register's 대지위치 text (used as an address search term)
+    # not persisted: used by the sync to decide the 호 (전유부) lookup and to map 호 -> 동
+    collective: bool = False  # 대장구분 집합 (regstrGbCdNm "집합" / regstrGbCd "2", unverified)
+    dong_name: str | None = None  # 동명칭
+
+
+@dataclass(frozen=True)
+class ExposAreaDTO:
+    """One 건축HUB 전유공용면적 row. A 호 may have several rows (floors, 공용 parts): only
+    ``exclusive`` rows describe the 호 itself. No owner data exists in this operation."""
+
+    register_unit_id: str  # mgmBldrgstPk of the 전유부 record
+    dong: str | None  # 동명칭
+    ho: str | None  # 호명칭
+    floor_name: str | None  # 층번호명
+    area_m2: Decimal | None  # 면적(㎡)
+    exclusive: bool  # 전유 (not 공용)
+    collective: bool  # 대장구분 집합
 
 
 @dataclass(frozen=True)
