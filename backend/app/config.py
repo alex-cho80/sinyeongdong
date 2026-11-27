@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     public_cache_seconds: int = 60
     public_rate_limit: int = 60
     public_rate_window_s: int = 60
+    # (M) when a cell is hidden, publish a banded LOWER BOUND of the 의사 확인 기준 rate
+    # ("85% 이상", multiples of 5) computed from public numbers only. Off by default (docs/12 §3a).
+    public_rate_band_enabled: bool = False
     # Addresses whose X-Forwarded-For uvicorn honours (the Next proxy only; never "*").
     # uvicorn reads the same FORWARDED_ALLOW_IPS variable (--forwarded-allow-ips).
     forwarded_allow_ips: str = "127.0.0.1"

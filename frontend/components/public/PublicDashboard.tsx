@@ -1,28 +1,23 @@
 "use client";
 
-import { BookOpen, Inbox, Link2, Lock, TriangleAlert } from "lucide-react";
+import { BookOpen, ChevronDown, Link2, Lock, TriangleAlert } from "lucide-react";
+import { useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
-import {
-  formatDate,
-  formatDateTime,
-  formatNumber,
-  formatPercent,
-  isSuppressed,
-  usePublicSummary,
-  type PublicSummary,
-} from "@/lib/public";
+import { formatDate, formatDateTime, isSuppressed, usePublicSummary, type PublicSummary } from "@/lib/public";
 import { ConsentComposition } from "./ConsentComposition";
+import { ConsentHero, type RateState } from "./ConsentHero";
 import { KpiCards } from "./KpiCards";
-import { RateBar } from "./RateBar";
 import { TrendChart } from "./TrendChart";
 import { TypeBreakdown } from "./TypeBreakdown";
+
+export type { RateState } from "./ConsentHero";
 
 /** NEXT_PUBLIC_* is inlined at build time; this is a public, non-secret label. */
 const SITE_TITLE = process.env.NEXT_PUBLIC_SITE_TITLE || "신영동 너와나우리마을";
 
-const INTENT_BASIS = "동의 의사가 확인된 대상 ÷ 전체 산정 대상 · 추진 현황 지표";
-const OFFICIAL_BASIS = "승인된 정책과 검증된 동의서 기준";
+/** (M) the details section is open by default from this width up (desktop), collapsed below (mobile/tablet). */
+export const DETAILS_OPEN_QUERY = "(min-width: 1024px)";
 
 /**
  * Always-present polite live region (empty for REAL data). The banner text is
@@ -86,15 +81,8 @@ function Loading() {
       <p className="sr-only" role="status">
         현황을 불러오는 중입니다
       </p>
-      <div className="grid gap-4 lg:grid-cols-5">
-        <Skeleton className="h-72 w-full rounded-2xl lg:col-span-3" />
-        <Skeleton className="h-72 w-full rounded-2xl lg:col-span-2" />
-      </div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-        {Array.from({ length: 6 }, (_, i) => (
-          <Skeleton key={i} className="h-24 rounded-xl" />
-        ))}
-      </div>
+      <Skeleton className="h-80 w-full rounded-2xl" />
+      <Skeleton className="h-14 w-full rounded-xl" />
     </div>
   );
 }
@@ -102,27 +90,16 @@ function Loading() {
 /** No consent target exists yet (e.g. no owner register): a designed state, never a 0% rate. */
 const isEmpty = (d: PublicSummary) => d.voter_units === 0 || (d.voter_units === null && d.data_source === "NONE");
 
-function EmptyHint() {
-  return (
-    <div data-testid="empty-state" className="flex items-start gap-3 rounded-xl border border-dashed border-pub-border bg-pub-bg p-4">
-      <Inbox aria-hidden="true" className="mt-0.5 h-6 w-6 shrink-0 text-pub-accent" />
-      <div>
-        <p className="font-semibold text-pub-ink">아직 집계할 자료가 없습니다</p>
-        <p className="mt-1 text-sm leading-relaxed text-pub-muted">
-          동의 대상(소유자)이 등록되면 동의·비동의·보류·미확인 현황이 여기에 표시됩니다. 필지·건축물 규모는 아래에서 먼저 확인할 수 있습니다.
-        </p>
-      </div>
-    </div>
-  );
-}
-
-function ReadingGuide({ basisNote }: { basisNote: string }) {
+function ReadingGuide({ basisNote, band }: { basisNote: string; band: boolean }) {
   const points: [string, string][] = [
-    ["의사 확인 기준", "동의 의사가 확인된 대상의 비율입니다. 추진 상황을 보여 주는 지표이며 법적 동의율이 아닙니다."],
-    ["공식(잠정)", "승인된 기준과 검증된 동의서로만 계산합니다. 검증이 끝나기 전에는 ‘잠정’으로 표시되고 달라질 수 있습니다."],
+    ["달성 동의율", "동의 의사가 확인된 대상의 비율(의사 확인 기준)입니다. 추진 상황을 보여 주는 지표이며, 검증 전에는 ‘잠정’으로 표시되고 법적 동의율이 아닙니다."],
+    ["공식 동의율", "승인된 기준과 검증된 동의서로만 계산합니다. 확정되면 달성 동의율 자리에 ‘공식 동의율’로 표시됩니다."],
+    ["목표 동의율", "동의 정책이 승인되어 목표가 정해졌을 때만 표시됩니다. 목표까지 남은 차이는 공식 동의율일 때만 표시합니다."],
     ["미확인과 보류", "미확인은 아직 의사를 확인하지 못한 경우로 비동의가 아닙니다. 보류는 의사를 정하지 않았다고 밝힌 경우입니다."],
     ["가려진 숫자와 ‘일부 집계 비공개’", "5 미만인 집계는 개인을 알아볼 수 없도록 ‘5 미만’으로만 표시하고, 그런 구간이 있으면 비율도 표시하지 않습니다(‘일부 집계 비공개’). 보이는 건수는 그대로 표시합니다."],
-    ["목표 동의 비율", "동의 정책이 승인되어 목표가 정해졌을 때만 표시됩니다."],
+    ...(band
+      ? ([["‘n% 이상’", "비율을 가렸을 때 보이는 숫자만으로 계산한 최솟값입니다. 가려진 집계를 가장 크게 잡아 계산하므로 실제 비율은 이보다 같거나 높습니다."]] as [string, string][])
+      : []),
   ];
   return (
     <section aria-labelledby="guide-h" className="rounded-2xl border border-pub-border bg-pub-surface p-5 sm:p-6">
@@ -146,9 +123,6 @@ function ReadingGuide({ basisNote }: { basisNote: string }) {
   );
 }
 
-/** (K) Three different things a missing rate can mean — said in words, never as 0%. */
-export type RateState = "rate" | "empty" | "withheld" | "unverified";
-
 export function rateStates(data: PublicSummary): { intent: RateState; official: RateState } {
   const suppressed = Object.values(data.counts).some(isSuppressed);
   const empty = isEmpty(data);
@@ -166,93 +140,42 @@ export function rateStates(data: PublicSummary): { intent: RateState; official: 
   };
 }
 
-const HEADLINE: Record<Exclude<RateState, "rate">, string> = {
-  empty: "아직 자료 없음",
-  withheld: "일부 집계 비공개",
-  unverified: "산정 불가(검증 전)",
-};
-const WITHHELD_REASON = "5 미만 구간이 있어 비율을 표시하지 않습니다.";
+/** (M) the "n% 이상" band is only ever shown while the rate is withheld by the small-cell rule */
+const showsBand = (data: PublicSummary) => rateStates(data).intent === "withheld" && (data.intent_rate_band ?? null) !== null;
 
-function Content({ data }: { data: PublicSummary }) {
-  const unavailable = data.official_status === "UNAVAILABLE";
-  const st = rateStates(data);
-  const officialRate = unavailable ? null : data.official_rate;
-  const intentReason =
-    st.intent === "withheld" ? WITHHELD_REASON : st.intent === "unverified" ? (unavailable ? "대상 확정 전입니다." : "현재 산정할 수 없습니다.") : undefined;
-  const officialReason =
-    st.official === "rate"
-      ? data.official_status === "PROVISIONAL"
-        ? "검증이 끝나지 않은 잠정 값입니다. 확정 전에 달라질 수 있습니다."
-        : "승인된 정책 기준의 공식 값입니다."
-      : st.official === "empty"
-        ? "동의 대상이 등록되면 표시됩니다."
-        : st.official === "withheld"
-          ? WITHHELD_REASON
-          : unavailable
-            ? "대상이 확정되지 않아 산정하지 않습니다."
-            : "검증이 끝나지 않아 아직 산정하지 않았습니다.";
-  // the 동의 기준 marker and the 목표 row only for a real policy target (never a placeholder)
-  const target = data.target_ratio !== null && !unavailable ? data.target_ratio : null;
-  const reasons = data.official_status === "PROVISIONAL" ? (data.provisional_reasons ?? []) : [];
-  // visible counts stay prominent when the rate is withheld (a hidden cell is never revealed)
-  const agreeVisible = !isSuppressed(data.counts.agree) && (data.counts.agree as number) > 0 ? (data.counts.agree as number) : null;
+function initiallyOpen(): boolean {
+  try {
+    return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(DETAILS_OPEN_QUERY).matches;
+  } catch {
+    return false;
+  }
+}
 
+/**
+ * (M) Everything below the hero — composition, KPI cards, trend, housing types, the reading guide — in one
+ * native disclosure (keyboard + screen-reader support for free, no JS button). Collapsed by default below
+ * 1024px, open on desktop; the reader's choice survives the 30 s polls (state lives here, not in the data).
+ */
+function Details({ data }: { data: PublicSummary }) {
+  const [open, setOpen] = useState(initiallyOpen);
   return (
-    <div className="space-y-5">
-      <div aria-live="polite" className="space-y-5">
-        <div className="grid gap-5 lg:grid-cols-2">
-          <RateBar
-            variant="hero"
-            large
-            label="의사 확인 기준 동의율"
-            basis={INTENT_BASIS}
-            rate={data.intent_rate}
-            target={target}
-            nullHeadline={st.intent === "rate" ? undefined : HEADLINE[st.intent]}
-            reason={intentReason}
-            highlight={
-              st.intent === "withheld" && agreeVisible !== null ? (
-                <p data-testid="visible-agree" className="text-2xl font-bold tabular-nums text-pub-navy">
-                  동의 확인 {formatNumber(agreeVisible)}건
-                </p>
-              ) : undefined
-            }
-            footer="공식 동의율은 별도 검증 후 표시"
-          >
-            {st.intent === "empty" ? <EmptyHint /> : null}
-          </RateBar>
-          <RateBar
-            large
-            label="공식(잠정) 동의율"
-            basis={OFFICIAL_BASIS}
-            rate={officialRate}
-            status={data.official_status}
-            nullHeadline={st.official === "rate" ? undefined : HEADLINE[st.official]}
-            reason={officialReason}
-            footer={
-              data.target_ratio !== null ? (
-                <span data-testid="target-row">
-                  목표 동의 비율 <strong className="text-pub-ink">{formatPercent(data.target_ratio)}</strong>
-                </span>
-              ) : undefined
-            }
-          >
-            {reasons.length > 0 && (
-              <div data-testid="provisional-reasons" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-base text-amber-900">
-                <p className="flex items-center gap-1.5 font-semibold">
-                  <TriangleAlert aria-hidden="true" className="h-4 w-4 shrink-0" />
-                  공식 동의율이 아닌 이유
-                </p>
-                <ul className="mt-1 list-disc space-y-0.5 pl-5">
-                  {reasons.map((r) => (
-                    <li key={r}>{r}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </RateBar>
-        </div>
-
+    <details
+      data-testid="details"
+      open={open}
+      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+      className="group"
+    >
+      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-xl border border-pub-border bg-pub-surface px-5 py-3 text-pub-ink transition-colors duration-200 hover:bg-pub-bg motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0">
+          <span className="block text-base font-bold sm:text-lg">자세한 현황 보기</span>
+          <span className="block text-sm text-pub-muted">동의 현황 · 대상 규모 · 추이 · 건축물 유형 · 읽는 법</span>
+        </span>
+        <ChevronDown
+          aria-hidden="true"
+          className="h-5 w-5 shrink-0 text-pub-accent transition-transform duration-200 group-open:rotate-180 motion-reduce:transition-none"
+        />
+      </summary>
+      <div className="mt-5 space-y-5">
         <section aria-labelledby="comp-h" className="rounded-2xl border border-pub-border bg-pub-surface p-5 shadow-sm sm:p-6">
           <h2 id="comp-h" className="text-lg font-bold text-pub-ink">
             동의 현황
@@ -265,14 +188,26 @@ function Content({ data }: { data: PublicSummary }) {
 
         <h2 className="sr-only">대상 규모</h2>
         <KpiCards data={data} />
-      </div>
 
-      <div className="grid gap-5 lg:grid-cols-2">
-        <TrendChart trend={data.trend} />
-        <TypeBreakdown buckets={data.by_housing_type} />
-      </div>
+        <div className="grid gap-5 lg:grid-cols-2">
+          <TrendChart trend={data.trend} />
+          <TypeBreakdown buckets={data.by_housing_type} />
+        </div>
 
-      <ReadingGuide basisNote={data.basis_note} />
+        <ReadingGuide basisNote={data.basis_note} band={showsBand(data)} />
+      </div>
+    </details>
+  );
+}
+
+function Content({ data }: { data: PublicSummary }) {
+  const st = rateStates(data);
+  return (
+    <div className="space-y-5">
+      <div aria-live="polite">
+        <ConsentHero data={data} intentState={st.intent} />
+      </div>
+      <Details data={data} />
     </div>
   );
 }

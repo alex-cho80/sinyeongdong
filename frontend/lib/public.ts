@@ -9,6 +9,12 @@ export interface SuppressedCount {
 export type Count = number | SuppressedCount;
 export type OfficialStatus = "PROVISIONAL" | "OFFICIAL" | "UNAVAILABLE";
 export type DataSource = "MOCK" | "REAL" | "MIXED" | "NONE";
+/** (M) the approved policy's target as entered: 3/4 GTE = "4분의 3 이상". Policy, never a default. */
+export interface PolicyTarget {
+  num: number;
+  den: number;
+  op: "GTE" | "GT";
+}
 
 export interface PublicSummary {
   as_of: string | null;
@@ -34,8 +40,16 @@ export interface PublicSummary {
   intent_rate: number | null;
   official_rate: number | null;
   official_status: OfficialStatus;
+  /** policy target as a float, OFFICIAL results only */
   target_ratio: number | null;
+  /** (M) the approved policy target whatever the status; null/absent without an approved target */
+  target?: PolicyTarget | null;
   additional_needed: number | null;
+  /**
+   * (M) PUBLIC_RATE_BAND_ENABLED only: while the rate is withheld by the small-cell rule, a lower bound
+   * of the 의사 확인 기준 rate in whole percent (a multiple of 5), shown as "n% 이상" — never an exact rate.
+   */
+  intent_rate_band?: number | null;
   trend: { date: string; intent_rate: number | null }[];
   by_housing_type: { type: string; count: Count }[];
   data_source: DataSource;
@@ -55,6 +69,18 @@ export const formatCount = (c: Count) => (isSuppressed(c) ? `${c.lt} 미만` : f
 
 /** Rate (0..1) -> "41.6%". Callers must handle null themselves; this never maps null to 0. */
 export const formatPercent = (rate: number) => `${(Math.round(rate * 1000) / 10).toFixed(1)}%`;
+
+/** (M) 3/4 -> "4분의 3" (Korean reads the denominator first). */
+export const formatFraction = (t: PolicyTarget) => `${t.den}분의 ${t.num}`;
+
+/** (M) GTE -> 이상, GT -> 초과 */
+export const targetOpWord = (t: PolicyTarget) => (t.op === "GT" ? "초과" : "이상");
+
+/** (M) 3/4 -> "75%", 2/3 -> "66.7%" (whole percent when exact, else one decimal). */
+export function formatTargetPercent(t: PolicyTarget): string {
+  const p = (t.num * 100) / t.den;
+  return Number.isInteger(p) ? `${p}%` : `${(Math.round(p * 10) / 10).toFixed(1)}%`;
+}
 
 /** "YYYY-MM-DD" -> "2026년 11월 20일" without any timezone conversion. */
 export function formatDate(value: string | null): string {

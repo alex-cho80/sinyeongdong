@@ -11,6 +11,9 @@ interface Summary {
   voter_units: number | null;
   exclusive_units?: number | null;
   intent_rate: number | null;
+  official_rate: number | null;
+  official_status: "PROVISIONAL" | "OFFICIAL" | "UNAVAILABLE";
+  target?: { num: number; den: number; op: "GTE" | "GT" } | null;
   counts: Record<string, number | { suppressed: true; lt: number }>;
   by_housing_type: { type: string; count: number | { suppressed: true; lt: number } }[];
 }
@@ -22,8 +25,17 @@ async function openWithSummary(page: Page): Promise<Summary> {
   expect(res.status()).toBe(200);
   const data = (await res.json()) as Summary;
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "의사 확인 기준 동의율", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "달성 동의율", exact: true })).toBeVisible();
   return data;
+}
+
+/** (M) the details below the hero sit in a native <details>; open it if the viewport started it collapsed. */
+async function openDetails(page: Page) {
+  const details = page.getByTestId("details");
+  if (!(await details.evaluate((d) => (d as HTMLDetailsElement).open))) {
+    await page.getByText("자세한 현황 보기", { exact: true }).click();
+  }
+  await expect(details).toHaveJSProperty("open", true);
 }
 
 test("public page has no inputs or mutating requests", async ({ page }) => {
@@ -50,17 +62,34 @@ test("makes no third-party requests", async ({ page }) => {
     if (!["localhost", ""].includes(u.hostname) && u.protocol.startsWith("http")) foreign.push(r.url());
   });
   await openWithSummary(page);
+  await openDetails(page);
   expect(foreign).toEqual([]);
 });
 
-test("mobile 375px has no horizontal scroll", async ({ page }) => {
+test("mobile 375px: no horizontal scroll, hero first, details collapsed and opened by a 44px summary", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await openWithSummary(page);
-  const { scrollWidth, innerWidth } = await page.evaluate(() => ({
-    scrollWidth: document.documentElement.scrollWidth,
-    innerWidth: window.innerWidth,
-  }));
-  expect(scrollWidth).toBeLessThanOrEqual(innerWidth);
+  const width = () => page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
+  let w = await width();
+  expect(w.scrollWidth).toBeLessThanOrEqual(w.innerWidth);
+  const details = page.getByTestId("details");
+  await expect(details).toHaveJSProperty("open", false);
+  await expect(page.getByText("전체 필지")).toBeHidden();
+  const summary = details.locator(":scope > summary");
+  expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // keyboard: the summary is focusable and toggles with Enter
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await expect(details).toHaveJSProperty("open", true);
+  await expect(page.getByText("전체 필지")).toBeVisible();
+  w = await width();
+  expect(w.scrollWidth).toBeLessThanOrEqual(w.innerWidth);
+});
+
+test("desktop 1280px: the details start open", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openWithSummary(page);
+  await expect(page.getByTestId("details")).toHaveJSProperty("open", true);
 });
 
 // The two state tests are explicit about the DB state they need and SKIP (visibly, with a reason)
@@ -69,22 +98,32 @@ test("shows 아직 자료 없음 and the 없음 banner on an empty database", as
   const data = await openWithSummary(page);
   test.skip(data.data_source !== "NONE", `needs an empty e2e database (data_source is ${data.data_source}); run before seed_public_mock.py`);
   await expect(page.getByRole("status", { name: "데이터 안내" })).toContainText("집계 대상 데이터가 아직 없습니다");
-  await expect(page.getByText("아직 자료 없음").first()).toBeVisible(); // (K) the empty state, never 0%
-  await expect(page.getByTestId("target-row")).toHaveCount(0); // no approved target on an empty DB
+  const hero = page.getByTestId("hero");
+  await expect(hero.getByText("아직 자료 없음")).toBeVisible(); // (K) the empty state, never 0%
+  await expect(page.getByTestId("target-block")).toHaveCount(0); // no approved target on an empty DB
+  await expect(hero.getByTestId("target-pending")).toHaveText("목표 동의율은 정책 승인 후 표시됩니다");
   await expect(page.getByRole("progressbar")).toHaveCount(0);
   await expect(page.getByText(/(^|\s)0(\.0)?%/)).toHaveCount(0);
 });
 
-test("shows the 시험 데이터 banner and real rates on a MOCK-seeded database", async ({ page }) => {
+test("shows the 시험 데이터 banner, the 잠정 rate and the approved target without a verdict on a MOCK-seeded database", async ({ page }) => {
   const data = await openWithSummary(page);
   test.skip(data.data_source !== "MOCK", `needs MOCK data (data_source is ${data.data_source}); run seed_public_mock.py first`);
   await expect(page.getByRole("status", { name: "데이터 안내" })).toContainText("시험 데이터입니다 — 실제 현황이 아닙니다");
   expect(data.intent_rate).not.toBeNull();
+  expect(data.target).toEqual({ num: 3, den: 4, op: "GTE" });
+  const hero = page.getByTestId("hero");
   await expect(page.getByRole("progressbar")).toHaveCount(1);
+  await expect(hero.getByTestId("achieved-basis")).toHaveText("의사 확인 기준 · 잠정");
+  await expect(hero.getByTestId("target-block")).toContainText("4분의 3 이상");
+  await expect(hero.getByTestId("target-marker")).toContainText("목표 75%");
+  await expect(hero.getByTestId("target-gap")).toHaveCount(0); // never 달성/미달 for a provisional number
+  await expect(hero.getByTestId("provisional-no-verdict")).toBeVisible();
 });
 
 test("numbers shown come from the API response", async ({ page }) => {
   const data = await openWithSummary(page);
+  await openDetails(page);
   const fmt = (n: number) => n.toLocaleString("ko-KR");
   await expect(page.getByText("전체 필지").locator("xpath=..")).toContainText(fmt(data.parcels));
   await expect(page.getByText("전체 건축물").locator("xpath=..")).toContainText(fmt(data.buildings));
@@ -95,11 +134,13 @@ test("numbers shown come from the API response", async ({ page }) => {
   // (I) imported 전유 호: — when none, else the total with the buildings it covers
   const units = page.getByText("전유부(호) 수", { exact: true }).locator("xpath=..");
   await expect(units).toContainText(data.exclusive_units == null ? "—" : fmt(data.exclusive_units));
-  const intentCard = page.locator("section", { has: page.getByRole("heading", { name: "의사 확인 기준 동의율", exact: true }) });
-  if (data.intent_rate === null) {
-    await expect(intentCard).toContainText(/아직 자료 없음|일부 집계 비공개|산정 불가/);
+  const hero = page.getByTestId("hero");
+  const pct = (r: number) => `${(Math.round(r * 1000) / 10).toFixed(1)}%`;
+  const figure = data.official_status === "OFFICIAL" && data.official_rate !== null ? data.official_rate : data.intent_rate;
+  if (figure === null || data.official_status === "UNAVAILABLE") {
+    await expect(hero).toContainText(/아직 자료 없음|일부 집계 비공개|산정 불가/);
   } else {
-    await expect(intentCard).toContainText(`${(Math.round(data.intent_rate * 1000) / 10).toFixed(1)}%`);
+    await expect(hero).toContainText(pct(figure));
   }
   const agree = data.counts.agree!;
   const agreeCard = page.getByRole("listitem").filter({ has: page.getByText("동의", { exact: true }) });

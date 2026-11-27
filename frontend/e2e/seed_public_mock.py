@@ -41,7 +41,10 @@ def result(day: int) -> dict:
         "official_rate_float": None,
         "target_reached": None,
         "additional_needed": None,
-        "policy": {"target_ratio": None},
+        # (M) a synthetic APPROVED target (3/4 이상) so the provisional page shows 목표 동의율 and its
+        # marker, but never a gap / 도달 verdict (the snapshot is provisional)
+        "policy": {"version": 9999, "approved": True, "target_ratio": {"num": 3, "den": 4},
+                   "target_op": "GTE"},
     }
 
 

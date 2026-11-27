@@ -148,6 +148,58 @@ def rate_withheld(res: dict, m: int, num_key: str) -> bool:
     return False
 
 
+def hidden_cells(cells: dict[str, int], min_cell: int) -> set[str]:
+    """The cells published as ``{"suppressed": true, "lt": min_cell}``: every cell in
+    1..min_cell-1, plus -- because a lone hidden cell is recoverable by subtraction from any
+    total or rate -- the smallest remaining positive cell (the *complement*, which is itself
+    >= min_cell)."""
+    hidden = {k for k, v in cells.items() if _small(v, min_cell)}
+    if hidden:
+        rest = sorted((v, k) for k, v in cells.items() if v > 0 and k not in hidden)
+        if rest:
+            hidden.add(rest[0][1])
+    return hidden
+
+
+def intent_rate_band(counts: dict, min_cell: int) -> int | None:
+    """(M) Lower bound of the 의사 확인 기준 rate, in whole percent rounded DOWN to a multiple
+    of 5, for a summary whose rate is withheld. Computed from the PUBLISHED counts alone (never
+    from a hidden value), so it tells a reader nothing the response does not already imply:
+
+    - the visible ``agree`` count is the numerator (no band when it is hidden or 0);
+    - every visible cell counts as itself;
+    - each hidden cell counts at its public upper bound: ``min_cell - 1`` for the small ones
+      ("5 미만") and, for the one complement cell ``hidden_cells`` adds, the smallest visible
+      positive count (the complement is the smallest positive cell not already hidden, so it
+      can never exceed any visible positive cell). Counting the complement as 4 would overstate
+      the bound -- the complement is >= min_cell by construction.
+
+    None unless at least one cell is hidden, the visible agree count is positive, and the bound
+    is >= 5%. Integer arithmetic only. docs/12 §3a."""
+    hidden = [k for k, v in counts.items() if isinstance(v, dict)]
+    agree = counts.get("agree")
+    if not hidden or not isinstance(agree, int) or agree <= 0:
+        return None
+    visible = [v for v in counts.values() if isinstance(v, int)]
+    smallest_visible = min(v for v in visible if v > 0)
+    hidden_upper = (len(hidden) - 1) * (min_cell - 1) + smallest_visible
+    den_upper = sum(visible) + hidden_upper
+    pct = (100 * agree) // den_upper
+    band = pct - pct % 5
+    return band if band >= 5 else None
+
+
+def policy_target(res: dict) -> dict | None:
+    """(M) The snapshot's APPROVED policy target {num, den, op}; None without one. The target
+    is policy (entered and approved by a SUPER_ADMIN), never a hard-coded default."""
+    pol = res.get("policy") or {}
+    frac = pol.get("target_ratio")
+    op = pol.get("target_op")
+    if pol.get("approved") is not True or not frac or not frac.get("den") or op not in ("GTE", "GT"):
+        return None
+    return {"num": int(frac["num"]), "den": int(frac["den"]), "op": op}
+
+
 def _trend(db: Session, m: int) -> list[dict]:
     since = datetime.now(UTC) - timedelta(days=TREND_DAYS)
     rows = db.execute(
@@ -178,13 +230,7 @@ def build_summary(db: Session) -> dict:
     res = effective_result(snap.result) if snap is not None else {}
 
     cells = public_cells(res)
-    hidden = {k for k, v in cells.items() if 0 < v < min_cell}
-    if hidden:
-        # A lone hidden cell is recoverable by subtraction from any total or
-        # rate; hide the smallest remaining positive cell as well.
-        rest = sorted((v, k) for k, v in cells.items() if v > 0 and k not in hidden)
-        if rest:
-            hidden.add(rest[0][1])
+    hidden = hidden_cells(cells, min_cell)
     counts = {k: (_suppressed(min_cell) if k in hidden else v) for k, v in cells.items()}
 
     denominator = int(res.get("denominator") or 0)
@@ -212,11 +258,14 @@ def build_summary(db: Session) -> dict:
     voter_units = sum(cells.values()) if snap is not None else None
     note = BASIS_NOTE
 
+    band = None
     if hidden:
         voter_units = None
         intent_rate = official_rate = additional = None
         trend = []
         note += SUPPRESSION_NOTE
+        if available and get_settings().public_rate_band_enabled:
+            band = intent_rate_band(counts, min_cell)
 
     # Asset counts follow the calculation scope (official 편입 필지 list once it exists).
     scope = scope_sql(db)
@@ -258,7 +307,9 @@ def build_summary(db: Session) -> dict:
         official_rate=official_rate,
         official_status=status,
         target_ratio=target_ratio,
+        target=policy_target(res),
         additional_needed=additional,
+        intent_rate_band=band,
         trend=trend,
         by_housing_type=_housing(db, min_cell),
         data_source=_data_source(db),
