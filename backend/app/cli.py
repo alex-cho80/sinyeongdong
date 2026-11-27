@@ -209,6 +209,130 @@ def fix_unit_labels(db: Session, apply: bool) -> int:
     return 0
 
 
+BACKUP_MAX_AGE_S = 3600
+
+
+def recent_backup(backup_dir: str, now: float | None = None) -> str | None:
+    """Newest regular file in ``backup_dir`` younger than BACKUP_MAX_AGE_S, else None."""
+    import time
+    from pathlib import Path
+
+    now = time.time() if now is None else now
+    d = Path(backup_dir)
+    if not d.is_dir():
+        return None
+    files = [p for p in d.iterdir() if p.is_file() and now - p.stat().st_mtime < BACKUP_MAX_AGE_S]
+    return str(max(files, key=lambda p: p.stat().st_mtime)) if files else None
+
+
+def _print_verification(out: dict) -> None:
+    s = out["summary"]
+    print(f"status: {s['status']}  parcels: {s['targets']}  external calls: {s['external_calls']}")
+    for name, src in s["sources"].items():
+        if not src["available"] or src["disabled"]:
+            print(f"  source {name}: {'disabled' if src['disabled'] else 'unavailable'} ({src['error']})")
+    print("verdicts: " + ", ".join(f"{k}={v}" for k, v in s["verdicts"].items()))
+    for c, counts in s["checks"].items():
+        print(f"  {c:9s} " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+    if s["flags"]:
+        print("flags: " + ", ".join(f"{k}={v}" for k, v in sorted(s["flags"].items())))
+    imp = s["import"]
+    print(f"import: {imp['district_parcels']} parcels, {imp['distinct_pnus']} distinct, "
+          f"not from a batch {imp['not_from_batch']}, malformed {imp['malformed_pnus']}, "
+          f"산 {imp['mountain_lots']}")
+    for b in imp["batches"]:
+        print(f"  batch {b['batch_id']} {b['status']}: rows {b['rows']}, applied {b['applied']}, "
+              f"links {b['links_present']}/{b['links_recorded']}")
+    order = ("FILE_ONLY", "API_ONLY", "SOURCE_CONFLICT", "CHECK_FAILED")
+    for v in order:
+        for r in (x for x in out["results"] if x["verdict"] == v):
+            hints = "; ".join(f"{h['kind']}->{h['alt_lot']}" for h in r.get("hints") or [])
+            print(f"  [{v}] {r['pnu']} {r['jibun']}: {', '.join(r['verdict_reasons'])}"
+                  + (f"  hints: {hints}" if hints else "") + (f"  ({r['note']})" if r.get("note") else ""))
+    for a in out["api_only"]:
+        print(f"  [API_ONLY {a['kind']}] {a['pnu']} {a.get('jibun') or ''}: {a['reason']} "
+              f"register {a['register_id']} (via {a.get('from_pnu')})")
+    p = out["proposal"]
+    print(f"proposal: remove {len(p['remove'])}, hold {len(p['hold'])}, "
+          f"add buildings {len(p['add_buildings'])}, add lots (opt-in) {len(p['add_lots'])}")
+    for x in p["remove"]:
+        print(f"  remove {x['pnu']} {x['jibun']}")
+    for x in p["hold"]:
+        print(f"  HOLD   {x['pnu']} {x['jibun']}: {', '.join(x['reasons'])}")
+    for x in p["add_buildings"]:
+        print(f"  add building {x['register_id']} on {x['pnu']} {x.get('jibun') or ''}")
+    for x in p["add_lots"]:
+        print(f"  add lot? {x['pnu']} {x['jibun']} (register {', '.join(x['register_ids'])})")
+    if out.get("run_id"):
+        print(f"run: {out['run_id']}  proposal hash: {out['proposal_hash']}")
+        print("apply (after a backup): python -m app.cli verify-parcels --apply <run> --hash <hash> "
+              "[--add-lot PNU ...]")
+
+
+def verify_parcels_cmd(db: Session, args) -> int:
+    from app.integrations.runner import SyncInProgressError, sync_guard
+    from app.models import District
+    from app.services import parcel_corrections as pc
+    from app.services import parcel_verification as pv
+    from app.services.export_service import write_csv
+    from app.services.sync_service import district_sync_lock_id
+
+    try:
+        with sync_guard(db, district_sync_lock_id()):
+            if args.rollback:
+                out = pc.rollback_apply(db, uuid_arg(args.rollback), None, via="cli")
+                db.commit()
+                print(f"rolled back: {out}")
+                return 0
+            if args.apply:
+                if not args.i_have_a_backup:
+                    bdir = os.environ.get("BACKUP_DIR", "./backups")
+                    found = recent_backup(bdir)
+                    if found is None:
+                        print(f"refused: no backup younger than 1 hour in {bdir} "
+                              "(run scripts/backup.sh first, or pass --i-have-a-backup)", file=sys.stderr)
+                        return 2
+                out = pc.apply_proposal(db, uuid_arg(args.apply), args.hash or "", None,
+                                        add_lots=args.add_lot or [], via="cli")
+                db.commit()
+                print(f"applied: batch {out['batch_id']}" + (" (already applied)" if out["already_applied"] else ""))
+                for k in ("removed", "added_lots", "added_buildings", "held", "skipped", "missing_in_register_now"):
+                    if out.get(k):
+                        print(f"  {k}: {out[k]}")
+                return 0
+            district_id = uuid_arg(args.district) if args.district else db.scalar(
+                select(District.id).order_by(District.created_at))
+            if district_id is None:
+                print("error: no district", file=sys.stderr)
+                return 1
+            out = pv.verify_parcels(
+                db, district_id, None, via="cli", store=not args.no_store,
+                progress=lambda n, t: print(f"\r{n}/{t}", end="", file=sys.stderr, flush=True))
+            print(file=sys.stderr)
+            db.commit()
+    except SyncInProgressError:
+        print("error: a district sync is in progress", file=sys.stderr)
+        return 3
+    except pc.ProposalError as e:
+        db.rollback()
+        print(f"refused: {e.code} {e.extra or ''}", file=sys.stderr)
+        return 2
+    _print_verification(out)
+    if args.csv:
+        spool, n = write_csv(pv.CSV_HEADER, pv.csv_rows(out["results"], out["api_only"],
+                                                        issues_only=not args.all))
+        with open(args.csv, "wb") as f:
+            f.write(spool.read())
+        print(f"csv: {args.csv} ({n} rows)")
+    return 0
+
+
+def uuid_arg(v: str):
+    import uuid
+
+    return uuid.UUID(v)
+
+
 def _with_session(fn: Callable[[Session], int]) -> int:
     from sqlalchemy.orm import sessionmaker
 
@@ -235,7 +359,22 @@ def main(argv: list[str] | None = None) -> int:
     fl = sub.add_parser("fix-unit-labels",
                         help="repair provisional-owner names with a doubled 동/호 suffix (dry run unless --apply)")
     fl.add_argument("--apply", action="store_true")
+    vp = sub.add_parser("verify-parcels",
+                        help="cross-check the 편입 필지 with 토지대장/연속지적도/주소/건축물대장 (read-only; "
+                             "stores the result + a correction proposal). --apply/--rollback change data")
+    vp.add_argument("--district")
+    vp.add_argument("--csv", help="write the issues (or --all rows) as CSV")
+    vp.add_argument("--all", action="store_true")
+    vp.add_argument("--no-store", action="store_true", help="do not store the run (no proposal id)")
+    vp.add_argument("--apply", metavar="RUN_ID")
+    vp.add_argument("--hash", help="the proposal hash printed by the run (required with --apply)")
+    vp.add_argument("--add-lot", action="append", metavar="PNU",
+                    help="also link this proposed outside lot (opt-in, repeatable)")
+    vp.add_argument("--i-have-a-backup", action="store_true")
+    vp.add_argument("--rollback", metavar="BATCH_ID")
     args = parser.parse_args(argv)
+    if args.cmd == "verify-parcels":
+        return _with_session(lambda db: verify_parcels_cmd(db, args))
     if args.cmd == "fix-unit-labels":
         return _with_session(lambda db: fix_unit_labels(db, apply=args.apply))
     if args.cmd == "recalc":

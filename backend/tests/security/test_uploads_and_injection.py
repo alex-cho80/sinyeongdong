@@ -404,7 +404,8 @@ def _fill_path(path, w):
     vals = {"parcel_id": w.parcel_ids[0], "building_id": w.building_id, "unit_id": w.unit_id,
             "owner_id": w.owner_ids["A"], "batch_id": w.batch_ids["ok"], "pnu": w.pnus[0],
             "voter_id": w.voter_ids[0], "report": "parcels", "check": "unverified_ownerships",
-            "district_id": w.district_id, "connection_id": "00000000-0000-0000-0000-000000000001"}
+            "district_id": w.district_id, "connection_id": "00000000-0000-0000-0000-000000000001",
+            "run_id": "00000000-0000-0000-0000-000000000002"}
     return re.sub(r"\{(\w+)\}", lambda m: str(vals[m.group(1)]), path)
 
 

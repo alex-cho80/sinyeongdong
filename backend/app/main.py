@@ -20,6 +20,7 @@ from app.api import (
     admin_people,
     admin_publish,
     admin_validation,
+    admin_verification,
     auth,
     public,
     super_users,
@@ -75,6 +76,7 @@ app.include_router(admin_exports.router)
 app.include_router(admin_history.router)
 app.include_router(admin_validation.router)
 app.include_router(admin_publish.router)
+app.include_router(admin_verification.router)
 app.include_router(public.router)
 
 

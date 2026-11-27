@@ -146,6 +146,8 @@ ALLOW: dict[tuple[str, str], str] = {
         "parcel polygons (Parcel.geom) are map display only, never a calc input",
     ("POST", "/api/admin/connections/fetch-co-owner-ref/{district_id}"):
         "공유지연명 counts/class are warnings/hints only, never a calc input",
+    ("POST", "/api/admin/parcel-verification/districts/{district_id}/run"):
+        "read-only cross-check; writes only its own parcel_verification_runs row (docs/22)",
     ("POST", "/api/admin/publish/preview"): "dry run of the public snapshot, no data",
     ("POST", "/api/admin/publish"): "copies the public summary to GitHub Pages, no data",
     ("POST", "/api/admin/publish/token"): "publishing credential, no data",
@@ -163,6 +165,8 @@ DELEGATES = {
     "rollback_batch": "app.services.import_service",
     "run_sync": "app.integrations.runner",
     "sync_district": "app.services.sync_service",
+    "apply_proposal": "app.services.parcel_corrections",  # docs/22 apply step
+    "rollback_apply": "app.services.parcel_corrections",
 }
 HOOK_CALLS = ("after_data_change(",)
 
