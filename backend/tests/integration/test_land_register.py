@@ -52,6 +52,13 @@ def test_domain_param_is_sent_only_when_configured():
     assert srv.params()["domain"] == "https://consent.example"
 
 
+def test_localhost_domain_param_is_sent_unchanged():
+    srv = FakeServer()
+    srv.route("ladfrlList", load("land_with_owner_fields.json"))
+    _adapter(srv).fetch_land(_cfg(domain="localhost"), PNU_A)
+    assert srv.params()["domain"] == "localhost"
+
+
 def test_land_adapter_discards_owner_fields():
     srv = FakeServer()
     srv.route("ladfrlList", load("land_with_owner_fields.json"))

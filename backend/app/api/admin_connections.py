@@ -51,8 +51,12 @@ OPERATE = require_role(Role.ADMIN, Role.SUPER_ADMIN)
 
 TEST_TIMEOUT_S = 10
 DEFAULT_MOCK_ENDPOINT = "mock://local"
+# A dotted hostname with an alphabetic TLD, or exactly the bare name `localhost`
+# (case-insensitive): V-World development keys are registered with service URL
+# `localhost`. No other single-label name; never a scheme, port, path or credentials.
 _HOSTNAME = re.compile(
-    r"(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}"
+    r"(?i:localhost)"
+    r"|(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}"
 )
 
 

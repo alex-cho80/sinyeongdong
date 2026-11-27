@@ -5,7 +5,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DistrictSyncReport } from "@/components/admin/DistrictSyncReport";
 import { PublicDataView } from "@/components/admin/PublicDataView";
 import { setCsrfToken } from "@/lib/api";
+import { validateDomain } from "@/lib/connections";
 import { json, stubFetch, type Call } from "./admin-mock";
+
+// V-World development keys are registered with service URL `localhost`: the bare name is the only
+// single-label exception (mirrors backend admin_connections._HOSTNAME).
+describe("validateDomain", () => {
+  it.each(["localhost", "LOCALHOST", " localhost ", "consent.example.org", ""])("accepts %j", (v) => {
+    expect(validateDomain(v)).toBeNull();
+  });
+  it.each(["localhost:3000", "http://localhost", "https://localhost/", "localhost/x", "user@localhost", "local", "intranet", "localhost.", "xlocalhost", "localhostx"])(
+    "rejects %j with the same message",
+    (v) => {
+      expect(validateDomain(v)).toBe("도메인은 호스트 이름만 입력하세요 (예: example.org). http://, 경로, 포트는 넣을 수 없습니다.");
+    },
+  );
+});
 
 const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), message: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }));

@@ -207,7 +207,10 @@ export function describeTestResult(r: TestResult): TestOutcome {
 }
 
 // ---- validation (mirrors backend admin_connections) ------------------------------------------
+// a dotted hostname with an alphabetic TLD, or exactly `localhost` (V-World development keys are
+// registered with service URL `localhost`); mirrors backend admin_connections._HOSTNAME
 const HOSTNAME = /^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
+const isHostname = (v: string) => /^localhost$/i.test(v) || HOSTNAME.test(v);
 
 export function validateEndpoint(raw: string): string | null {
   const v = raw.trim();
@@ -227,7 +230,7 @@ export function validateEndpoint(raw: string): string | null {
 export function validateDomain(raw: string): string | null {
   const v = raw.trim();
   if (!v) return null;
-  return HOSTNAME.test(v) ? null : "도메인은 호스트 이름만 입력하세요 (예: example.org). http://, 경로, 포트는 넣을 수 없습니다.";
+  return isHostname(v) ? null : "도메인은 호스트 이름만 입력하세요 (예: example.org). http://, 경로, 포트는 넣을 수 없습니다.";
 }
 
 // ---- district sync report ----------------------------------------------------------------------

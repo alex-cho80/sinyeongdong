@@ -137,3 +137,39 @@ def test_domain_reaches_adapter_on_test_connection_and_runner(
     assert spy.params and all(p["domain"] == "consent.example.org" for p in spy.params)
     # system keys can never be overridden by extra_params
     assert all(p["timeout_s"] != "consent.example.org" for p in spy.params)
+
+
+# ---- follow-up: V-World dev keys are registered with service URL `localhost` ------------
+@pytest.mark.parametrize("domain", ["localhost", "LocalHost", " localhost "])
+def test_localhost_domain_is_accepted(sclient, login_as, domain):
+    csrf = login_as()
+    r = sclient.post(BASE, json=_land(extra_params={"domain": domain}), headers={H: csrf})
+    assert r.status_code == 201, r.text
+    assert r.json()["extra_params"] == {"domain": domain.strip()}
+
+
+@pytest.mark.parametrize(
+    "domain",
+    ["localhost:3000", "http://localhost", "https://localhost/", "localhost/x", "user@localhost",
+     "local", "intranet", "localhost.", "xlocalhost", "localhostx"],
+)
+def test_only_bare_localhost_is_a_single_label_exception(sclient, login_as, domain):
+    csrf = login_as()
+    r = sclient.post(BASE, json=_land(extra_params={"domain": domain}), headers={H: csrf})
+    assert r.status_code == 422 and r.json()["detail"] == "invalid_extra_params"
+
+
+def test_localhost_domain_reaches_adapter_unchanged(sclient, login_as, db_session, monkeypatch):
+    monkeypatch.setattr(net, "_resolve", lambda h, p: ["93.184.216.34"])
+    csrf = login_as()
+    cid = sclient.post(BASE, json=_land(extra_params={"domain": "localhost"}, enabled=True),
+                       headers={H: csrf}).json()["id"]
+    spy = Spy()
+    register_adapter(ServiceKind.LAND_REGISTER, lambda p: spy)
+    try:
+        assert sclient.post(f"{BASE}/{cid}/test", headers={H: csrf}).status_code == 200
+        run_sync(db_session, db_session.scalar(select(ApiConnection.id)), spy,
+                 sleep=lambda s: None)
+    finally:
+        register_adapter(ServiceKind.LAND_REGISTER, None)
+    assert len(spy.params) >= 2 and all(p["domain"] == "localhost" for p in spy.params)
