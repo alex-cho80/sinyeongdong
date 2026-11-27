@@ -33,6 +33,8 @@ interface Props {
   extraFields?: Record<string, string>;
   /** called after an approve or rollback changed data, so the caller can refresh */
   onDone?: () => void;
+  /** 편입 필지 목록 only: the list's 출처 (sent as parcel_list_source) */
+  sourceField?: boolean;
 }
 
 type Phase = { name: "idle" } | { name: "preview"; batch: ImportBatch } | { name: "approved"; batch: ImportBatch } | { name: "rolled_back"; batch: ImportBatch };
@@ -51,7 +53,7 @@ const n = (v: unknown) => formatNumber(typeof v === "number" ? v : 0);
  * Only batch summaries are shown; the file content is never logged or kept (only the File handle
  * lives in state until the preview is created).
  */
-export function ImportWizard({ kind, label, columns = [], extraFields, onDone }: Props) {
+export function ImportWizard({ kind, label, columns = [], extraFields, onDone, sourceField = false }: Props) {
   const ids = useId();
   const qc = useQueryClient();
   const { user } = useSession();
@@ -61,6 +63,7 @@ export function ImportWizard({ kind, label, columns = [], extraFields, onDone }:
   const [phase, setPhase] = useState<Phase>({ name: "idle" });
   const [file, setFile] = useState<File | null>(null);
   const [mapping, setMapping] = useState<{ header: string; column: string }[]>([]);
+  const [listSource, setListSource] = useState("");
   const [skipErrors, setSkipErrors] = useState(false);
   const [busy, setBusy] = useState<"upload" | "approve" | "discard" | "rollback" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -96,6 +99,7 @@ export function ImportWizard({ kind, label, columns = [], extraFields, onDone }:
       fd.append("file", file);
       fd.append("kind", kind);
       for (const [k, v] of Object.entries(extraFields ?? {})) fd.append(k, v);
+      if (sourceField && listSource.trim()) fd.append("parcel_list_source", listSource.trim());
       const map = Object.fromEntries(mapping.filter((m) => m.header.trim() && m.column).map((m) => [m.header.trim(), m.column]));
       if (Object.keys(map).length > 0) fd.append("column_map", JSON.stringify(map));
       const batch = await apiFetch<ImportBatch>("/api/admin/imports", { method: "POST", body: fd });
@@ -193,6 +197,24 @@ export function ImportWizard({ kind, label, columns = [], extraFields, onDone }:
             />
           </div>
 
+          {sourceField && (
+            <div className="space-y-1.5">
+              <Label htmlFor={`${ids}-source`}>목록 출처 (필수)</Label>
+              <Input
+                id={`${ids}-source`}
+                value={listSource}
+                maxLength={500}
+                aria-describedby={`${ids}-source-hint`}
+                placeholder="예: 네이버 지적도 + 토지대장 API로 자체 작성(구청 미확인)"
+                onChange={(e) => setListSource(e.target.value)}
+              />
+              <p id={`${ids}-source-hint`} className="text-xs text-muted-foreground">
+                이 목록을 어디서 받았거나 어떻게 만들었는지 적습니다(예: 구청 공문 번호, 자체 작성). 비워 두면 파일의 &apos;출처&apos; 열 값을 씁니다. 둘 다 없으면
+                미리보기를 만들 수 없습니다.
+              </p>
+            </div>
+          )}
+
           {columns.length > 0 && (
             <div className="space-y-2">
               <Button type="button" variant="outline" size="sm" onClick={() => setMapping((m) => [...m, { header: "", column: "" }])}>
@@ -260,6 +282,16 @@ export function ImportWizard({ kind, label, columns = [], extraFields, onDone }:
           </ul>
           {s.ignored_columns && s.ignored_columns.length > 0 && (
             <p className="text-xs text-muted-foreground">무시된 열: {s.ignored_columns.join(", ")}</p>
+          )}
+          {s.parcel_list_source && (
+            <div className="space-y-1 text-sm">
+              <p data-testid="import-list-source">
+                목록 출처: {s.parcel_list_source} ({s.parcel_list_source_from === "file" ? "파일의 출처 열" : "직접 입력"})
+              </p>
+              <p className="text-xs font-medium text-consent-pending-text">
+                승인하면 목록이 &apos;구청 미확인&apos; 상태가 됩니다(기존 구청 확인 기록은 해제). 구청 확인 전에는 공식 동의율이 산정되지 않습니다.
+              </p>
+            </div>
           )}
 
           {s.errors.length > 0 && (

@@ -37,6 +37,7 @@ test("create a district, import a synthetic 편입 필지 CSV through the wizard
   // wizard: preview with one error row; approve blocked until 오류 행 제외
   await boundary.getByRole("button", { name: "공식 편입 필지 목록 가져오기" }).click();
   await expect(boundary.getByText(/미리보기 데이터는 7일 후 삭제됩니다/)).toBeVisible();
+  await boundary.getByLabel(/목록 출처/).fill("e2e 시험 목록 (자체 작성)");
   await boundary.getByLabel("파일 선택 (.xlsx 또는 .csv)").setInputFiles({ name: "편입필지.csv", mimeType: "text/csv", buffer: Buffer.from(CSV) });
   await boundary.getByRole("button", { name: "미리보기 만들기" }).click();
 
@@ -52,7 +53,9 @@ test("create a district, import a synthetic 편입 필지 CSV through the wizard
   await expect(approve).toBeEnabled();
   await approve.click();
   await expect(boundary.getByTestId("import-result")).toContainText("적용 2");
-  await expect(boundary.getByText("2필지")).toBeVisible();
+  await expect(boundary.getByText("2필지").first()).toBeVisible();
+  await expect(boundary.getByTestId("parcel-list-chip")).toHaveText("구청 미확인");
+  await expect(boundary.getByTestId("parcel-list-status")).toContainText("e2e 시험 목록 (자체 작성)");
 
   // the sync stays blocked on the missing provider connections (listed one by one)
   await expect(sync).toBeDisabled();

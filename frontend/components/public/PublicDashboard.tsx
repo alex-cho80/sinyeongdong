@@ -121,6 +121,12 @@ function Content({ data }: { data: PublicSummary }) {
             }
           />
         </div>
+        {data.official_status === "PROVISIONAL" && (data.provisional_reasons?.length ?? 0) > 0 && (
+          <div data-testid="provisional-reasons" className="rounded-md border border-border bg-consent-pending-soft px-4 py-2 text-sm text-consent-pending-text">
+            <span className="font-semibold">공식 동의율이 아닌 이유: </span>
+            {data.provisional_reasons!.join(", ")}
+          </div>
+        )}
 
         <h2 className="sr-only">동의 현황과 대상 규모</h2>
         <KpiCards data={data} />

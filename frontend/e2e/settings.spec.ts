@@ -121,6 +121,7 @@ test("policy: typed draft, explicit approval, public summary stays 잠정 until 
     multipart: {
       kind: "district_parcels",
       district_id: districtId,
+      parcel_list_source: "e2e 시험 목록",
       file: { name: "편입필지.csv", mimeType: "text/csv", buffer: Buffer.from(`pnu\n${PARCEL_PNU}\n`) },
     },
   });
@@ -137,6 +138,13 @@ test("policy: typed draft, explicit approval, public summary stays 잠정 until 
     data: { owner_id: owners.items[0].id, asset_type: "LAND", asset_id: parcels.items[0].id, verified: true },
   });
   expect(res.status()).toBe(201);
+  // the list is still '구청 미확인': never official until the confirmation is recorded
+  expect((await snapshot(ctx)).provisional).toBe(true);
+  const conf = await ctx.request.put(`/api/admin/districts/${districtId}/parcel-list/confirm`, {
+    headers,
+    data: { note: "e2e: 구청 확인 공문" },
+  });
+  expect(conf.status()).toBe(200);
   expect((await snapshot(ctx)).provisional).toBe(false);
   let official: Pub | null = null;
   await expect

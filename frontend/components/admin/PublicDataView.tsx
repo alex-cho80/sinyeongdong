@@ -7,6 +7,7 @@ import { ConnectionCard } from "@/components/admin/ConnectionCard";
 import { DistrictForm } from "@/components/admin/DistrictForm";
 import { DistrictSyncReport } from "@/components/admin/DistrictSyncReport";
 import { ImportWizard } from "@/components/admin/ImportWizard";
+import { ParcelListStatus } from "@/components/admin/ParcelListStatus";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -190,6 +191,7 @@ export function PublicDataView() {
         ) : (
           <p className="mt-3 text-sm text-muted-foreground">아직 정비구역 정보가 없습니다.</p>
         )}
+        {district && <ParcelListStatus district={district} onChanged={refreshDistrict} />}
         {(districts.data?.length ?? 0) > 1 && <p className="mt-1 text-xs text-muted-foreground">구역이 여러 개입니다. 첫 번째 구역만 표시합니다.</p>}
 
         {canAdmin ? (
@@ -233,8 +235,11 @@ export function PublicDataView() {
             {panel === "parcels" && district && (
               <div className="mt-4 rounded-md border border-border bg-muted/40 p-4">
                 <h4 className="mb-1 text-sm font-semibold">공식 편입 필지 목록 가져오기</h4>
-                <p className="mb-3 text-xs text-muted-foreground">고시에 따른 편입 필지 목록(PNU 19자리 열 필수, 편입 면적 열 선택)을 엑셀/CSV로 올립니다.</p>
-                <ImportWizard kind="district_parcels" label="공식 편입 필지 목록" columns={["pnu", "included_area_m2"]} extraFields={{ district_id: district.id }} onDone={refreshDistrict} />
+                <p className="mb-3 text-xs text-muted-foreground">
+                  편입 필지 목록(PNU 19자리 열 필수, 편입 면적 열 선택)을 엑셀/CSV로 올립니다. 그 밖의 열은 무시됩니다(면적_m2 같은 열은 편입 면적으로 쓰지
+                  않습니다 — 필요하면 열 이름 매핑으로 included_area_m2에 연결하세요). 승인하면 목록은 &apos;구청 미확인&apos; 상태가 됩니다.
+                </p>
+                <ImportWizard kind="district_parcels" label="공식 편입 필지 목록" columns={["pnu", "included_area_m2"]} extraFields={{ district_id: district.id }} sourceField onDone={refreshDistrict} />
               </div>
             )}
           </>

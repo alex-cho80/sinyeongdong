@@ -35,6 +35,8 @@ export interface PublicSummary {
   by_housing_type: { type: string; count: Count }[];
   data_source: DataSource;
   basis_note: string;
+  /** why a PROVISIONAL result is not official, in words (e.g. "편입 필지 목록 미확인 (잠정)") */
+  provisional_reasons?: string[];
 }
 
 export const PRIVACY_NOTE = "일부 집계는 개인 식별 방지를 위해 표시하지 않습니다";

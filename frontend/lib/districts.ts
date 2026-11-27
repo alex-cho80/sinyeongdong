@@ -11,7 +11,39 @@ export interface District {
   boundary_status: string;
   created_at: string;
   updated_at: string;
+  /** 편입 필지 목록: where it came from (set by the list import) */
+  parcel_list_source: string | null;
+  /** UNCONFIRMED until a SUPER_ADMIN records the 구청's confirmation; a new list import resets it */
+  parcel_list_status: "UNCONFIRMED" | "CONFIRMED";
+  parcel_list_confirmed_by: string | null;
+  parcel_list_confirmed_by_email: string | null;
+  parcel_list_confirmed_at: string | null;
+  parcel_list_confirm_note: string | null;
+  parcel_count: number;
 }
+
+export const PARCEL_LIST_NOTE_MAX = 500;
+
+const PARCEL_LIST_MESSAGES: Record<string, string> = {
+  parcel_list_empty: "편입 필지 목록이 아직 없어 확인을 기록할 수 없습니다. 먼저 목록을 가져오세요.",
+  parcel_list_already_confirmed: "이미 구청 확인이 기록되어 있습니다. 화면을 새로고침해 주세요.",
+  parcel_list_not_confirmed: "구청 확인이 기록되어 있지 않습니다. 화면을 새로고침해 주세요.",
+};
+
+export function parcelListErrorMessage(e: unknown): string {
+  const code = detailCode(e);
+  if (code && PARCEL_LIST_MESSAGES[code]) return PARCEL_LIST_MESSAGES[code]!;
+  return errorMessage(e);
+}
+
+export const confirmParcelList = (districtId: string, note: string) =>
+  apiFetch<District>(`/api/admin/districts/${encodeURIComponent(districtId)}/parcel-list/confirm`, { method: "PUT", body: { note } });
+
+export const unconfirmParcelList = (districtId: string, note: string | null) =>
+  apiFetch<District>(`/api/admin/districts/${encodeURIComponent(districtId)}/parcel-list/unconfirm`, {
+    method: "PUT",
+    body: note ? { note } : {},
+  });
 
 export interface GisStatus {
   boundary: "AVAILABLE" | "UNAVAILABLE";

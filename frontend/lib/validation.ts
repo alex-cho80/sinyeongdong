@@ -55,7 +55,7 @@ export interface Column {
   label: string;
 }
 
-type Shape = "parcel" | "building" | "unit" | "owner" | "ownership" | "same_name" | "batch" | "joint";
+type Shape = "parcel" | "building" | "unit" | "owner" | "ownership" | "same_name" | "batch" | "joint" | "district";
 
 /** Why an AGREE multi-owner unit is in neither rate (backend engine.rates.joint_status). */
 export const JOINT_REASON_LABEL: Record<string, string> = {
@@ -80,6 +80,7 @@ const SHAPE: Record<string, Shape> = {
   official_parcels_not_fetched: "parcel",
   import_batches_preview_pending: "batch",
   agree_incomplete_joint: "joint",
+  official_list_unconfirmed: "district",
 };
 
 const COLUMNS: Record<Shape, Column[]> = {
@@ -113,6 +114,11 @@ const COLUMNS: Record<Shape, Column[]> = {
   same_name: [
     { key: "display_name", label: "이름" },
     { key: "owner_count", label: "등록된 소유자 수" },
+  ],
+  district: [
+    { key: "district_name", label: "정비구역" },
+    { key: "parcel_list_source", label: "목록 출처" },
+    { key: "parcel_count", label: "필지 수" },
   ],
   joint: [
     { key: "owner_display_name", label: "소유자" },
@@ -150,6 +156,8 @@ export function linkFor(check: string): { href: string; label: string } {
       return { href: "/admin/imports", label: "가져오기" };
     case "joint":
       return { href: "/admin/consents", label: "동의 대상자 관리" };
+    case "district":
+      return { href: "/admin/public-data", label: "공공데이터 연계(정비구역)" };
     default:
       return { href: "/admin/parcels", label: "토지 관리" };
   }

@@ -42,6 +42,8 @@ export const BLOCKER_LABELS: Record<string, string> = {
   OFFICIAL_LIST_MISSING: "정비구역 편입 필지 목록이 없어 저장된 모든 자료로 잠정 집계 중입니다.",
   MOCK_DATA_PRESENT: "산정 대상에 시험(MOCK) 데이터가 섞여 있어 공식 동의율을 산정하지 않습니다.",
   AREA_RULE_NOT_IMPLEMENTED: "승인된 정책이 면적 요건을 요구하지만 면적 기준 판정은 아직 구현되지 않아 잠정입니다.",
+  OFFICIAL_LIST_UNCONFIRMED:
+    "구청 확인 전 편입 필지 목록 — 공식 수치 아님. 구청 확인이 기록될 때까지 동의율은 잠정으로만 표시됩니다.",
   SNAPSHOT_OUTDATED:
     "이전 버전에서 계산된 결과라 편입 목록·시험 데이터 점검이 빠져 있어 잠정으로 표시합니다. 재계산(recalc)하면 최신 기준으로 바뀝니다.",
 };

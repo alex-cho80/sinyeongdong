@@ -21,6 +21,9 @@ export interface ImportSummary {
   conflicts: number;
   ignored_columns?: string[];
   columns?: string[];
+  /** district_parcels: the list source used and where it came from */
+  parcel_list_source?: string;
+  parcel_list_source_from?: "form" | "file";
   applied?: Record<string, number | string>;
   rollback?: { removed: number; conflict_count: number; forced: boolean };
 }
@@ -74,6 +77,8 @@ const FIXED: Record<string, string> = {
   "district not found": "정비구역을 찾을 수 없습니다. 구역 정보를 먼저 저장하세요.",
   "district_id is required for this kind": "정비구역을 먼저 저장해야 합니다.",
   "district no longer exists": "정비구역이 더 이상 없습니다. 구역 정보를 다시 확인하세요.",
+  parcel_list_source_required: "목록 출처를 입력하세요. 파일에 '출처' 열이 있으면 그 값을 씁니다.",
+  "parcel_list_source is too long (max 500)": "목록 출처는 500자 이하로 입력하세요.",
   preview_expired: `미리보기가 만료되었습니다(${PREVIEW_TTL_DAYS}일 경과). 파일을 다시 올려 주세요.`,
   rollback_conflict: "되돌리는 동안 데이터가 변경되었습니다. 다시 시도해 주세요.",
   "batch is not in PREVIEW state": "이미 처리된 미리보기입니다. 화면을 새로고침해 주세요.",
