@@ -30,6 +30,10 @@ import {
 import { VILLA_HINT, typeLabel } from "@/lib/housing";
 import { useSession } from "@/lib/session";
 
+// owner-approved lot-unique rule (docs/04 §1): an estimate, so it is flagged and an admin edit replaces it
+const LOT_NAME_HINT =
+  "주소 API 추정 건물명: 이 필지에 건축물이 하나뿐이고 같은 지번(본번-부번)의 주소 API 결과에 건물명이 하나만 있어 넣은 이름입니다. 건물관리번호로 확인된 이름은 아닙니다. 수정하면 관리자 입력 이름이 됩니다.";
+
 const intOrNull = (s: string) => (s.trim() === "" ? null : Number(s.trim()));
 
 function BuildingDialog({ building, onClose, onSaved }: { building: Building | null; onClose: () => void; onSaved: (msg: string) => void }) {
@@ -117,6 +121,11 @@ function BuildingDialog({ building, onClose, onSaved }: { building: Building | n
         <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2" noValidate>
           <TextField label="건축물대장 번호 (register_id)" value={registerId} onChange={setRegisterId} error={errors.register_id} disabled={editing} maxLength={64} autoComplete="off" required />
           <TextField label="건축물명" value={name} onChange={setName} error={errors.name} maxLength={200} />
+          {building?.name_source === "API_ADDRESS_LOT" && (
+            <p className="text-xs text-consent-pending-text sm:col-span-2">
+              현재 이름은 API 추정(필지 기준)입니다. 확인 후 저장하면 관리자 입력 이름으로 바뀝니다.
+            </p>
+          )}
           <TextField label="관리건축물대장 번호" value={mgmt} onChange={setMgmt} error={errors.mgmt_bld_no} maxLength={64} />
           <TextField label="주용도" value={mainUse} onChange={setMainUse} error={errors.main_use_name} maxLength={100} />
           <TextField label="기타용도" value={etcUse} onChange={setEtcUse} error={errors.etc_use_text} />
@@ -257,6 +266,14 @@ export function BuildingsView() {
                         <span className={b.name ? undefined : "font-normal text-muted-foreground"}>{displayBuildingName(b)}</span>
                         {b.name_source === "API_ADDRESS" && (
                           <span className="ml-1 rounded bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground">주소 API 건물명</span>
+                        )}
+                        {b.name_source === "API_ADDRESS_LOT" && (
+                          <span
+                            title={LOT_NAME_HINT}
+                            className="ml-1 rounded bg-consent-pending-soft px-1.5 py-0.5 text-xs font-normal text-consent-pending-text"
+                          >
+                            API 추정(필지 기준)
+                          </span>
                         )}
                         {b.name_hint_villa && (
                           <span className="mt-1 flex items-start gap-1 rounded bg-consent-pending-soft px-2 py-1 text-xs font-normal text-consent-pending-text">

@@ -269,5 +269,6 @@ export interface SyncReport {
   /** register 세대수 vs imported 호 count (세대수 is never changed) */
   unit_count_mismatch?: { register_id: string; household_count: number; units: number }[];
   /** blank building names filled from the 주소 API (exact management number only) */
-  names?: { filled: number; unmatched: number; lot_unique_candidates: number };
+  /** filled = filled_exact (API_ADDRESS) + filled_lot (API_ADDRESS_LOT, lot-unique estimate) */
+  names?: { filled: number; filled_exact: number; filled_lot: number; ambiguous: number; unmatched: number };
 }

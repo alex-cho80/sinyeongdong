@@ -627,7 +627,7 @@ describe("district sync (05)", () => {
       gis: gisWith(5),
       extra: (c) =>
         c.path === "/api/admin/connections/fill-building-names/d1"
-          ? json({ district_id: "d1", status: "ok", targets: 5, processed: 5, missing_connection: [], disabled_connections: [], connection_errors: {}, stopped_early: false, truncated: [], no_building: [], unmatched: [], errors: [], diff: {}, recalculated: true, steps: ["names"], names: { filled: 3, unmatched: 7, lot_unique_candidates: 0 } })
+          ? json({ district_id: "d1", status: "ok", targets: 5, processed: 5, missing_connection: [], disabled_connections: [], connection_errors: {}, stopped_early: false, truncated: [], no_building: [], unmatched: [], errors: [], diff: {}, recalculated: true, steps: ["names"], names: { filled: 3, filled_exact: 1, filled_lot: 2, ambiguous: 4, unmatched: 7 } })
           : undefined,
     });
     const { user } = renderView();
@@ -637,6 +637,7 @@ describe("district sync (05)", () => {
     await waitFor(() => expect(of("POST", /fill-building-names\/d1$/)).toHaveLength(1));
     expect(of("POST", /sync-district/)).toHaveLength(0);
     expect(await screen.findByTestId("sync-report")).toHaveTextContent("건물명 채움 3");
+    expect(screen.getByTestId("sync-report")).toHaveTextContent("필지 기준 추정 2");
   });
 
   it("I8: a long sync shows 진행 중 with the maximum time and survives leaving the page", async () => {

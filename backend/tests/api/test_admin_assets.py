@@ -1,3 +1,4 @@
+import uuid
 import pytest
 
 H = "X-CSRF-Token"
@@ -219,3 +220,17 @@ def test_admin_typed_name_is_marked_manual_and_carries_the_parcel_address(sclien
     assert r.json()["name_source"] == "MANUAL"
     r = sclient.put(f"{BASE}/buildings/{b['id']}", json={"name": None}, headers={H: csrf})
     assert r.json()["name"] is None and r.json()["name_source"] is None
+
+
+def test_admin_edit_turns_a_lot_estimated_name_into_a_manual_one(sclient, login_as, db_session):
+    """An API_ADDRESS_LOT (필지 기준 추정) name is overwritten by an admin edit -> MANUAL."""
+    from app.models.assets import Building
+
+    csrf = login_as()
+    b = sclient.post(f"{BASE}/buildings", json={"register_id": "R-LOT"}, headers={H: csrf}).json()
+    row = db_session.get(Building, uuid.UUID(b["id"]))
+    row.name, row.name_source = "추정빌라", "API_ADDRESS_LOT"
+    db_session.commit()
+    assert sclient.get(f"{BASE}/buildings/{b['id']}").json()["name_source"] == "API_ADDRESS_LOT"
+    r = sclient.put(f"{BASE}/buildings/{b['id']}", json={"name": "확인빌라"}, headers={H: csrf})
+    assert (r.json()["name"], r.json()["name_source"]) == ("확인빌라", "MANUAL")

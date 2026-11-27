@@ -35,7 +35,7 @@ describe("(A)(B) sync report", () => {
     diff: {}, recalculated: true,
     units: { created: 12, updated: 1, unchanged: 3, unmatched: 2, lots_queried: 2 },
     unit_count_mismatch: [{ register_id: "11110-100", household_count: 8, units: 6 }],
-    names: { filled: 4, unmatched: 9, lot_unique_candidates: 0 },
+    names: { filled: 4, filled_exact: 1, filled_lot: 3, ambiguous: 2, unmatched: 9 },
   };
   it("shows 호 and building-name counts and reports (never applies) a 세대수 difference", () => {
     render(<DistrictSyncReport report={base} />);
@@ -43,6 +43,9 @@ describe("(A)(B) sync report", () => {
     expect(r).toHaveTextContent("세대(호) 신규 12");
     expect(r).toHaveTextContent("건물명 채움 4");
     expect(r).toHaveTextContent("건물명 미일치 9");
+    expect(r).toHaveTextContent("정확 일치 1");
+    expect(r).toHaveTextContent("필지 기준 추정 3");
+    expect(r).toHaveTextContent("건물명 후보 여럿(비워 둠) 2");
     expect(screen.getByTestId("unit-count-mismatch")).toHaveTextContent("대장 세대수 8 · 가져온 호 6");
     expect(screen.getByTestId("unit-count-mismatch")).toHaveTextContent("세대수는 바꾸지 않았습니다");
   });

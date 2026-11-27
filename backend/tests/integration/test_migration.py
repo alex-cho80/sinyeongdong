@@ -194,3 +194,30 @@ def test_0007_backfills_name_source_from_row_source_and_downgrades(mig_db):
         assert "name_source" not in cols
     finally:
         eng.dispose()
+
+
+# ---- 0009: API_ADDRESS_LOT name source (owner-approved lot-unique rule) ------------------------
+def test_0009_allows_api_address_lot_and_downgrade_clears_those_estimates(mig_db):
+    from sqlalchemy.exc import IntegrityError
+
+    cfg = _cfg(mig_db)
+    command.upgrade(cfg, "0008")
+    eng = create_engine(mig_db)
+    ins = text("INSERT INTO buildings (id, register_id, name, source, name_source) "
+               "VALUES (gen_random_uuid(), :r, :n, 'API', :s)")
+    try:
+        with pytest.raises(IntegrityError), eng.begin() as c:
+            c.execute(ins, {"r": "L0", "n": "추정", "s": "API_ADDRESS_LOT"})
+        command.upgrade(cfg, "0009")
+        with eng.begin() as c:
+            c.execute(ins, {"r": "L1", "n": "추정빌라", "s": "API_ADDRESS_LOT"})
+            c.execute(ins, {"r": "L2", "n": "정확빌라", "s": "API_ADDRESS"})
+        with pytest.raises(IntegrityError), eng.begin() as c:
+            c.execute(ins, {"r": "L3", "n": "x", "s": "GUESS"})
+        command.downgrade(cfg, "0008")
+        with eng.connect() as c:
+            got = {r[0]: (r[1], r[2]) for r in c.execute(
+                text("SELECT register_id, name, name_source FROM buildings")).all()}
+        assert got == {"L1": (None, None), "L2": ("정확빌라", "API_ADDRESS")}
+    finally:
+        eng.dispose()

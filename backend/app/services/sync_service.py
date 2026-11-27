@@ -11,8 +11,12 @@ Per target PNU (in PNU order):
                                     the lot's single 집합 building or by exact 동명칭; never owners.
                                     세대수 is never changed from the unit count (difference reported)
   4. 건물명 (names)              -> a BLANK, non-manual Building.name is filled from the 주소 API
-                                    only when a result's building management number equals the
-                                    building's mgmt_bld_no exactly (one distinct name)
+                                    (a) when a result's building management number equals the
+                                    building's mgmt_bld_no exactly (one distinct name) ->
+                                    name_source API_ADDRESS; else (b) owner-approved lot rule:
+                                    the building is the ONLY building on the lot AND the results
+                                    for that exact 본번-부번 carry exactly ONE distinct non-blank
+                                    name -> API_ADDRESS_LOT (>=2 names -> left blank, ambiguous)
 ``steps`` limits a run (e.g. {"names"} re-runs only the name fill, ADDRESS connection only).
 The system never discovers zone parcels by address search or radius: no DistrictParcel
 rows -> ``no_target_parcels`` and zero outbound calls.
@@ -121,11 +125,11 @@ class SyncReport:
         "created": 0, "updated": 0, "unchanged": 0, "unmatched": 0, "lots_queried": 0})
     # register 세대수 that differs from the imported 호 count (세대수 is never changed)
     unit_count_mismatch: list[dict] = field(default_factory=list)
-    # (A) blank building names filled from the 주소 API (exact management number only).
-    # lot_unique_candidates: diagnostic only (never written) — buildings that are the only
-    # building on a lot whose exact-lot results carry exactly one name.
+    # (A) blank building names filled from the 주소 API: filled = filled_exact (API_ADDRESS)
+    # + filled_lot (API_ADDRESS_LOT, lot-unique rule); ambiguous = lot rule applied but the
+    # exact lot carried >=2 distinct names (left blank); unmatched = everything else tried.
     names: dict = field(default_factory=lambda: {
-        "filled": 0, "unmatched": 0, "lot_unique_candidates": 0})
+        "filled": 0, "filled_exact": 0, "filled_lot": 0, "ambiguous": 0, "unmatched": 0})
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -294,6 +298,8 @@ def sync_district(
     mismatch: dict[str, dict] = {}
     names_tried: set[uuid.UUID] = set()
     names_filled: set[uuid.UUID] = set()
+    names_lot: set[uuid.UUID] = set()  # subset of names_filled filled by the lot rule
+    names_ambiguous: set[uuid.UUID] = set()
     for _parcel_id, pnu in targets:
         if conns and all(c.disabled for c in conns.values()):
             rep.stopped_early = True  # nothing usable left: account for the rest, no calls
@@ -404,7 +410,7 @@ def sync_district(
                 db.rollback()
                 fail(c, pnu, "ADDRESS", e)
 
-        # 4. blank building names (exact building management number only)
+        # 4. blank building names (exact management number, else the lot-unique rule)
         if "names" in steps and c and not c.disabled and parcel is not None:
             nameless = [
                 b for b in db.scalars(
@@ -420,7 +426,8 @@ def sync_district(
                     if items is None:
                         items = call(c, c.adapter.search, term, 1, 20).items
                         c.fetched += len(items)
-                    _fill_names(db, nameless, items, pnu, parcel.id, names_tried, names_filled, rep)
+                    _fill_names(db, nameless, items, pnu, parcel.id, names_tried, names_filled,
+                                names_lot, names_ambiguous)
                     db.commit()
                 except Exception as e:  # noqa: BLE001
                     db.rollback()
@@ -432,7 +439,10 @@ def sync_district(
     rep.parcels_skipped = len(skipped)
     rep.rerun_resumes = bool(rep.disabled_connections) or rep.status == "deadline_exceeded"
     rep.names["filled"] = len(names_filled)
-    rep.names["unmatched"] = len(names_tried - names_filled)
+    rep.names["filled_lot"] = len(names_lot)
+    rep.names["filled_exact"] = len(names_filled - names_lot)
+    rep.names["ambiguous"] = len(names_ambiguous - names_filled)
+    rep.names["unmatched"] = len(names_tried - names_filled - names_ambiguous)
     rep.unit_count_mismatch = sorted(mismatch.values(), key=lambda m: m["register_id"])
 
     # 나대지 marker: a successful lookup with no own register AND no building linked at all
@@ -549,24 +559,41 @@ def _lot_hits(items: list, pnu: str) -> list:
             and a.main_no == main and a.sub_no == sub]
 
 
+def _distinct_names(results) -> set[str]:
+    """Distinct non-blank 건물명 of these results (results without a name never count)."""
+    return {a.building_name.strip()[:200] for a in results if a.building_name and a.building_name.strip()}
+
+
+def _set_name(b: Building, name: str, source: str) -> None:
+    b.name = name
+    b.name_source = source
+    apply_suggestion(b, *suggest_for_building(b))  # the name feeds the villa hint
+
+
 def _fill_names(db: Session, nameless: list[Building], items: list, pnu: str,
-                parcel_id: uuid.UUID, tried: set, filled: set, rep: SyncReport) -> None:
+                parcel_id: uuid.UUID, tried: set, filled: set, lot: set, ambiguous: set) -> None:
+    # Only blank, non-MANUAL names reach here (the caller filters): MANUAL / REGISTER / IMPORT
+    # names are never overwritten.
+    on_lot = db.scalar(select(func.count(BuildingParcel.id)).where(BuildingParcel.parcel_id == parcel_id))
     for b in nameless:
         tried.add(b.id)
-        names = {a.building_name.strip() for a in items
-                 if a.building_mgmt_no and a.building_mgmt_no == b.mgmt_bld_no
-                 and a.building_name and a.building_name.strip()}
-        if len(names) == 1:
-            b.name = names.pop()[:200]
-            b.name_source = "API_ADDRESS"
-            apply_suggestion(b, *suggest_for_building(b))  # the name feeds the villa hint
+        exact = _distinct_names(a for a in items
+                                if a.building_mgmt_no and a.building_mgmt_no == b.mgmt_bld_no)
+        if len(exact) == 1:
+            _set_name(b, exact.pop(), "API_ADDRESS")
             filled.add(b.id)
-    # diagnostic only: the lot's single building and exactly one name among exact-lot results
-    on_lot = db.scalar(select(func.count(BuildingParcel.id)).where(BuildingParcel.parcel_id == parcel_id))
-    lot_names = {a.building_name.strip() for a in _lot_hits(items, pnu)
-                 if a.building_name and a.building_name.strip()}
-    if on_lot == 1 and len(nameless) == 1 and nameless[0].id not in filled and len(lot_names) == 1:
-        rep.names["lot_unique_candidates"] += 1
+            continue
+        # owner-approved lot rule (2026-11-27): the lot's ONLY building, and exactly one
+        # distinct name among results for this exact 본번-부번 (never neighbouring lots)
+        if on_lot != 1:
+            continue
+        lot_names = _distinct_names(_lot_hits(items, pnu))
+        if len(lot_names) == 1:
+            _set_name(b, lot_names.pop(), "API_ADDRESS_LOT")
+            filled.add(b.id)
+            lot.add(b.id)
+        elif len(lot_names) > 1:
+            ambiguous.add(b.id)
     db.flush()
 
 

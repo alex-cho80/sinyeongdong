@@ -144,8 +144,8 @@ def test_no_exact_match_leaves_the_name_blank_and_reports_it(db_session, actor):
     b = db_session.scalar(select(Building).where(Building.register_id == NAMELESS_RID))
     assert b.name is None and b.name_source is None
     assert rep.names["filled"] == 0 and rep.names["unmatched"] == 1
-    # same lot, several buildings: the lot alone is never used to pick a name
-    assert rep.names["lot_unique_candidates"] == 0
+    # same lot, two buildings: the lot rule never applies (owner-approved rule, 2026-11-27)
+    assert rep.names["filled_lot"] == 0
 
 
 def test_two_different_names_for_the_same_number_is_not_a_match(db_session, actor):
@@ -158,6 +158,102 @@ def test_two_different_names_for_the_same_number_is_not_a_match(db_session, acto
     rep = _sync(db_session, d, actor, srv)
     assert db_session.scalar(select(Building.name).where(Building.register_id == NAMELESS_RID)) is None
     assert rep.names["unmatched"] == 1
+
+
+# ---- (A) owner-approved lot-unique rule (2026-11-27) -----------------------------------
+def _single_building_titles():
+    """Only the nameless title (bldNm "") on PNU_A: the lot's only building."""
+    body = load("bld_title_two_buildings.json")
+    items = body["response"]["body"]["items"]["item"]
+    body["response"]["body"]["items"]["item"] = [it for it in items if it["mgmBldrgstPk"] == NAMELESS_RID]
+    body["response"]["body"]["totalCount"] = 1
+    return body
+
+
+def _lot_juso(*names):
+    """주소 API results for PNU_A's exact lot (시험동 12) with the given bdNm values, plus the
+    neighbour lot 12-3 (never counted) — bdMgtSn are 25-digit numbers (never an exact match)."""
+    body = load("juso_ok.json")
+    base, neighbour = body["results"]["juso"]
+    neighbour["bdNm"] = "이웃빌라"
+    rows = []
+    for k, n in enumerate(names):
+        r = dict(base, bdNm=n, bdMgtSn=f"99999101001001200000000{k:02d}")
+        rows.append(r)
+    body["results"]["juso"] = rows + [neighbour]
+    body["results"]["common"]["totalCount"] = str(len(rows) + 1)
+    return body
+
+
+def _lot_run(db, actor, juso, **kw):
+    _conns(db)
+    d = _district(db, [PNU_A])
+    srv = _server()
+    srv.route("/getBrTitleInfo", _title_route(_single_building_titles()))
+    srv.route("addrLinkApi.do", juso)
+    return d, srv, _sync(db, d, actor, srv, **kw)
+
+
+def _named(db):
+    b = db.scalar(select(Building).where(Building.register_id == NAMELESS_RID))
+    return b.name, b.name_source
+
+
+def test_lot_rule_fills_the_only_building_with_the_lots_single_name(db_session, actor):
+    _d, _srv, rep = _lot_run(db_session, actor, _lot_juso("새롬빌라"))
+    assert _named(db_session) == ("새롬빌라", "API_ADDRESS_LOT")
+    assert (rep.names["filled_exact"], rep.names["filled_lot"], rep.names["ambiguous"],
+            rep.names["unmatched"], rep.names["filled"]) == (0, 1, 0, 0, 1)
+
+
+def test_lot_rule_ignores_blank_names_and_neighbour_lots(db_session, actor):
+    _lot_run(db_session, actor, _lot_juso("", "새롬빌라", "  "))
+    assert _named(db_session) == ("새롬빌라", "API_ADDRESS_LOT")
+
+
+def test_two_distinct_names_on_the_lot_leave_it_blank_as_ambiguous(db_session, actor):
+    _d, _srv, rep = _lot_run(db_session, actor, _lot_juso("새롬빌라", "다른빌라"))
+    assert _named(db_session) == (None, None)
+    assert rep.names["ambiguous"] == 1 and rep.names["unmatched"] == 0 and rep.names["filled"] == 0
+
+
+def test_no_name_on_the_lot_is_unmatched(db_session, actor):
+    _d, _srv, rep = _lot_run(db_session, actor, _lot_juso(""))
+    assert _named(db_session) == (None, None)
+    assert rep.names["unmatched"] == 1 and rep.names["ambiguous"] == 0
+
+
+def test_two_buildings_on_the_lot_never_use_the_lot_rule(db_session, actor):
+    _conns(db_session)
+    d = _district(db_session, [PNU_A])
+    srv = _server()  # both titles on PNU_A
+    srv.route("addrLinkApi.do", _lot_juso("새롬빌라"))
+    rep = _sync(db_session, d, actor, srv)
+    assert _named(db_session) == (None, None)
+    assert rep.names["filled_lot"] == 0 and rep.names["unmatched"] == 1
+
+
+def test_exact_number_match_wins_and_keeps_api_address(db_session, actor):
+    juso = _lot_juso("새롬빌라")
+    juso["results"]["juso"][0]["bdMgtSn"] = NAMELESS_RID  # exact management-number match
+    juso["results"]["juso"][0]["bdNm"] = "정확빌라"
+    _d, _srv, rep = _lot_run(db_session, actor, juso)
+    assert _named(db_session) == ("정확빌라", "API_ADDRESS")
+    assert rep.names["filled_exact"] == 1 and rep.names["filled_lot"] == 0
+
+
+def test_lot_fill_is_idempotent_and_never_touches_manual_names(db_session, actor):
+    d, srv, _ = _lot_run(db_session, actor, _lot_juso("새롬빌라"))
+    rep = _sync(db_session, d, actor, srv, steps={"names"})
+    assert _named(db_session) == ("새롬빌라", "API_ADDRESS_LOT")
+    assert rep.names == {"filled": 0, "filled_exact": 0, "filled_lot": 0, "ambiguous": 0, "unmatched": 0}
+    b = db_session.scalar(select(Building).where(Building.register_id == NAMELESS_RID))
+    b.name, b.name_source = None, None  # an admin cleared it, then typed one
+    db_session.flush()
+    b.name, b.name_source = "관리자 이름", "MANUAL"
+    db_session.flush()
+    _sync(db_session, d, actor, srv, steps={"names"})
+    assert _named(db_session) == ("관리자 이름", "MANUAL")
 
 
 def test_register_sync_never_overwrites_a_manual_name(db_session, actor):

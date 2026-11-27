@@ -40,7 +40,7 @@ export interface Building {
   housing_type: string;
   parcel_ids: string[];
   source: string;
-  /** REGISTER | API_ADDRESS | MANUAL | IMPORT | null (no name) */
+  /** REGISTER | API_ADDRESS | API_ADDRESS_LOT (lot-unique estimate) | MANUAL | IMPORT | null (no name) */
   name_source?: string | null;
   /** jibun address of a linked parcel, for the neutral label of a nameless building */
   parcel_address?: string | null;

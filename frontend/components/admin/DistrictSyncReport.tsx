@@ -51,6 +51,9 @@ export function DistrictSyncReport({ report }: { report: SyncReport }) {
         {report.names && (
           <>
             <Item label="건물명 채움" value={report.names.filled} />
+            <Item label="건물명 정확 일치" value={report.names.filled_exact ?? 0} />
+            <Item label="건물명 필지 기준 추정" value={report.names.filled_lot ?? 0} />
+            <Item label="건물명 후보 여럿(비워 둠)" value={report.names.ambiguous ?? 0} warn />
             <Item label="건물명 미일치" value={report.names.unmatched} warn />
           </>
         )}

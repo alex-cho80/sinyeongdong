@@ -150,6 +150,23 @@ describe("buildings", () => {
     expect(screen.getByRole("link", { name: /건물 유형 확정(?!하기)/ })).toHaveAttribute("href", "/admin/buildings/housing");
   });
 
+  it("API 추정(필지 기준) badge with a tooltip; the edit dialog says saving makes it a manual name", async () => {
+    const user = userEvent.setup();
+    stubFetch("ADMIN", list([
+      building({ name: "추정빌라", name_source: "API_ADDRESS_LOT" }),
+      building({ id: "b2", register_id: "REG-2", name: "정확빌라", name_source: "API_ADDRESS" }),
+    ]));
+    renderWithClient(<BuildingsView />);
+    const badge = await screen.findByText("API 추정(필지 기준)");
+    expect(badge).toHaveAttribute("title", expect.stringMatching(/필지에 건축물이 하나뿐/));
+    expect(screen.getAllByText("API 추정(필지 기준)")).toHaveLength(1); // the exact match keeps its own badge
+    expect(screen.getByText("주소 API 건물명")).toBeInTheDocument();
+    const row = screen.getByText("추정빌라").closest("tr")!;
+    await user.click(within(row).getByRole("button", { name: /수정/ }));
+    const dialog = await screen.findByRole("dialog", { name: "건축물 수정" });
+    expect(within(dialog).getByText(/저장하면 관리자 입력 이름으로 바뀝니다/)).toBeInTheDocument();
+  });
+
   it("빌라 hint badge", async () => {
     stubFetch("ADMIN", list([building({ name: "너와나빌라", name_hint_villa: true })]));
     renderWithClient(<BuildingsView />);
