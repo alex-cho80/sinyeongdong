@@ -22,7 +22,7 @@ LOCK = threading.Lock()
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         action = self.path.strip("/")
-        if action not in ("seed", "seed-gis", "clear"):
+        if action not in ("seed", "seed-land", "seed-gis", "clear"):
             self.send_error(404)
             return
         try:

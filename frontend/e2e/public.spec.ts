@@ -2,21 +2,32 @@ import { expect, test, type Page, type Response } from "@playwright/test";
 
 const SUMMARY = "/api/public/summary";
 
+type Count = number | { suppressed: true; lt: number };
+
+/** (0012) one population's block: 건물 동의율 or 토지 동의율 (never a combined rate) */
+interface Block {
+  population: "BUILDING" | "LAND";
+  voter_units: number | null;
+  intent_rate: number | null;
+  official_rate: number | null;
+  status: "PROVISIONAL" | "OFFICIAL" | "UNAVAILABLE";
+  target?: { num: number; den: number; op: "GTE" | "GT" } | null;
+  counts: Record<string, Count>;
+}
+
 interface Summary {
   data_source: "MOCK" | "REAL" | "MIXED" | "NONE";
   parcels: number;
   buildings: number;
   households: number | null;
   dwellings: number | null;
-  voter_units: number | null;
   exclusive_units?: number | null;
-  intent_rate: number | null;
-  official_rate: number | null;
-  official_status: "PROVISIONAL" | "OFFICIAL" | "UNAVAILABLE";
-  target?: { num: number; den: number; op: "GTE" | "GT" } | null;
-  counts: Record<string, number | { suppressed: true; lt: number }>;
-  by_housing_type: { type: string; count: number | { suppressed: true; lt: number } }[];
+  building: Block;
+  land: Block;
+  by_housing_type: { type: string; count: Count }[];
 }
+
+const TITLE = { BUILDING: "건물 동의율", LAND: "토지 동의율" } as const;
 
 /** Opens the page and returns the summary response the page itself requested. */
 async function openWithSummary(page: Page): Promise<Summary> {
@@ -25,7 +36,9 @@ async function openWithSummary(page: Page): Promise<Summary> {
   expect(res.status()).toBe(200);
   const data = (await res.json()) as Summary;
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "달성 동의율", exact: true })).toBeVisible();
+  // (0012) two rate cards, each its own heading
+  await expect(page.getByRole("heading", { name: TITLE.BUILDING, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: TITLE.LAND, exact: true })).toBeVisible();
   return data;
 }
 
@@ -98,10 +111,13 @@ test("shows 아직 자료 없음 and the 없음 banner on an empty database", as
   const data = await openWithSummary(page);
   test.skip(data.data_source !== "NONE", `needs an empty e2e database (data_source is ${data.data_source}); run before seed_public_mock.py`);
   await expect(page.getByRole("status", { name: "데이터 안내" })).toContainText("집계 대상 데이터가 아직 없습니다");
-  const hero = page.getByTestId("hero");
-  await expect(hero.getByText("아직 자료 없음")).toBeVisible(); // (K) the empty state, never 0%
-  await expect(page.getByTestId("target-block")).toHaveCount(0); // no approved target on an empty DB
-  await expect(hero.getByTestId("target-pending")).toHaveText("목표 동의율은 정책 승인 후 표시됩니다");
+  for (const pop of ["BUILDING", "LAND"] as const) {
+    const hero = page.getByTestId(`hero-${pop}`);
+    await expect(hero.getByText("아직 자료 없음")).toBeVisible(); // (K) the empty state, never 0%
+    await expect(page.getByTestId(`target-block-${pop}`)).toHaveCount(0); // no approved target on an empty DB
+  }
+  await expect(page.getByTestId("target-pending-BUILDING")).toHaveText("목표 동의율은 정책 승인 후 표시됩니다");
+  await expect(page.getByTestId("target-pending-LAND")).toHaveText("토지 목표 동의율은 정책에서 정해지면 표시됩니다");
   await expect(page.getByRole("progressbar")).toHaveCount(0);
   await expect(page.getByText(/(^|\s)0(\.0)?%/)).toHaveCount(0);
 });
@@ -110,16 +126,25 @@ test("shows the 시험 데이터 banner, the 잠정 rate and the approved target
   const data = await openWithSummary(page);
   test.skip(data.data_source !== "MOCK", `needs MOCK data (data_source is ${data.data_source}); run seed_public_mock.py first`);
   await expect(page.getByRole("status", { name: "데이터 안내" })).toContainText("시험 데이터입니다 — 실제 현황이 아닙니다");
-  expect(data.intent_rate).not.toBeNull();
-  expect(data.target).toEqual({ num: 3, den: 4, op: "GTE" });
-  const hero = page.getByTestId("hero");
-  await expect(page.getByRole("progressbar")).toHaveCount(1);
+  expect(data.building.intent_rate).not.toBeNull();
+  expect(data.building.target).toEqual({ num: 3, den: 4, op: "GTE" });
+  expect(data.land.intent_rate).not.toBeNull();
+  expect(data.land.target ?? null).toBeNull(); // the land target is never seeded
+  await expect(page.getByRole("progressbar")).toHaveCount(2); // one bar per rate
+  const hero = page.getByTestId("hero-BUILDING");
   await expect(hero.getByTestId("achieved-basis")).toHaveText("의사 확인 기준 · 잠정");
-  await expect(hero.getByTestId("target-percent")).toHaveText("75%"); // percent only (user decision)
-  await expect(hero.getByTestId("target-block")).not.toContainText("분의");
+  await expect(hero.getByTestId("target-percent-BUILDING")).toHaveText("75%"); // percent only (user decision)
+  await expect(hero.getByTestId("target-block-BUILDING")).not.toContainText("분의");
   await expect(hero.getByTestId("target-marker")).toContainText("목표 75%");
   await expect(hero.getByTestId("target-gap")).toHaveCount(0); // never 달성/미달 for a provisional number
   await expect(hero.getByTestId("provisional-no-verdict")).toBeVisible();
+  // one target missing: the 토지 card shows its 잠정 figure, no target, no marker, and why
+  const land = page.getByTestId("hero-LAND");
+  await expect(land.getByTestId("hero-figure-LAND")).toBeVisible();
+  await expect(land.getByTestId("target-block-LAND")).toHaveCount(0);
+  await expect(land.getByTestId("target-marker")).toHaveCount(0);
+  await expect(land.getByTestId("target-pending-LAND")).toBeVisible();
+  await expect(land.getByTestId("provisional-reasons")).toContainText("토지 목표 동의율 미설정");
 });
 
 test("numbers shown come from the API response", async ({ page }) => {
@@ -135,17 +160,20 @@ test("numbers shown come from the API response", async ({ page }) => {
   // (I) imported 전유 호: — when none, else the total with the buildings it covers
   const units = page.getByText("전유부(호) 수", { exact: true }).locator("xpath=..");
   await expect(units).toContainText(data.exclusive_units == null ? "—" : fmt(data.exclusive_units));
-  const hero = page.getByTestId("hero");
   const pct = (r: number) => `${(Math.round(r * 1000) / 10).toFixed(1)}%`;
-  const figure = data.official_status === "OFFICIAL" && data.official_rate !== null ? data.official_rate : data.intent_rate;
-  if (figure === null || data.official_status === "UNAVAILABLE") {
-    await expect(hero).toContainText(/아직 자료 없음|일부 집계 비공개|산정 불가/);
-  } else {
-    await expect(hero).toContainText(pct(figure));
+  for (const block of [data.building, data.land]) {
+    const hero = page.getByTestId(`hero-${block.population}`);
+    const figure = block.status === "OFFICIAL" && block.official_rate !== null ? block.official_rate : block.intent_rate;
+    if (figure === null || block.status === "UNAVAILABLE") {
+      await expect(hero).toContainText(/아직 자료 없음|일부 집계 비공개|산정 불가/);
+    } else {
+      await expect(hero).toContainText(pct(figure));
+    }
+    const agree = block.counts.agree!;
+    const region = page.getByRole("region", { name: `${TITLE[block.population]} 동의 현황` });
+    const agreeCard = region.getByRole("listitem").filter({ has: page.getByText("동의", { exact: true }) });
+    await expect(agreeCard).toContainText(typeof agree === "number" ? fmt(agree) : `${agree.lt} 미만`);
   }
-  const agree = data.counts.agree!;
-  const agreeCard = page.getByRole("listitem").filter({ has: page.getByText("동의", { exact: true }) });
-  await expect(agreeCard).toContainText(typeof agree === "number" ? fmt(agree) : `${agree.lt} 미만`);
   for (const b of data.by_housing_type) {
     const row = page.getByRole("row", { name: new RegExp(`^${b.type}`) });
     await expect(row).toContainText(typeof b.count === "number" ? fmt(b.count) : `${b.count.lt} 미만`);

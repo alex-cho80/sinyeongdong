@@ -1,7 +1,8 @@
 /**
  * (C) Per-세대 consent entry on the real stack: a 호 without an owner shows '소유자 미지정' with the
  * consent select disabled; 소유자 지정 (new owner, typed name, 미검증) creates the UNIT ownership,
- * the select becomes usable and 동의 is saved through the existing consent PUT.
+ * the select becomes usable and 동의 is saved through the owner consent PUT (0012: per owner; the
+ * 호's 건물 unit result is derived from its owner).
  * Starts from the seeded consent data (useSeededDatabase: clear + seed, clear afterwards); the
  * owner-less 호 is added through the admin API. Synthetic names only.
  */
@@ -46,9 +47,9 @@ test("assign an owner to a 호, then record 동의 for it", async ({ browser }) 
   await expect
     .poll(async () => {
       const units = (await (await ctx.request.get(`/api/admin/assets/buildings/${buildingId}/units?page_size=200`)).json()) as {
-        items: { ho: string; consent: { intent: string } | null }[];
+        items: { ho: string; consent: { result: string } | null }[];
       };
-      return units.items.find((u) => u.ho === "104")?.consent?.intent ?? null;
+      return units.items.find((u) => u.ho === "104")?.consent?.result ?? null;
     }, { timeout: 15_000, intervals: [500, 1_000] })
     .toBe("AGREE");
   await ctx.close();
@@ -88,9 +89,9 @@ test("(F) without picking a building: see the 호, assign an owner, record 동�
   await expect
     .poll(async () => {
       const units = (await (await ctx.request.get("/api/admin/assets/units?q=905")).json()) as {
-        items: { ho: string; consent: { intent: string } | null }[];
+        items: { ho: string; consent: { result: string } | null }[];
       };
-      return units.items.find((u) => u.ho === "905")?.consent?.intent ?? null;
+      return units.items.find((u) => u.ho === "905")?.consent?.result ?? null;
     }, { timeout: 15_000, intervals: [500, 1_000] })
     .toBe("AGREE");
   await ctx.close();
@@ -123,10 +124,10 @@ test("(G) 동의 on a 호 without an owner: confirm -> provisional owner badge -
   await expect
     .poll(async () => {
       const units = (await (await ctx.request.get("/api/admin/assets/units?q=907")).json()) as {
-        items: { ho: string; owners: { is_provisional: boolean }[]; consent: { intent: string } | null }[];
+        items: { ho: string; owners: { is_provisional: boolean }[]; consent: { result: string } | null }[];
       };
       const u = units.items.find((x) => x.ho === "907");
-      return u ? `${u.owners[0]?.is_provisional}:${u.consent?.intent ?? null}` : null;
+      return u ? `${u.owners[0]?.is_provisional}:${u.consent?.result ?? null}` : null;
     }, { timeout: 15_000, intervals: [500, 1_000] })
     .toBe("true:AGREE");
   await ctx.close();
