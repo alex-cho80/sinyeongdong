@@ -103,6 +103,11 @@ docker compose --profile e2e run --rm --build e2e      # E2E
 - API: `test_admin_consents.py`(소유자별 PUT·낙관적 잠금·이력·검증 규칙·역할, 목록의 `population`/`members`/`result`/필터, 이전 PUT 없음, 정책 토지 목표·스위치·짝 검증·토지 목표 없는 승인 허용), `test_joint_counts.py`(공유 파생·기관 기록·`joint_partial` 검증/대시보드/내보내기·공개 칸·이전 스냅샷 미표시·소유자별 가져오기), `test_unit_owner_consent.py`(호 소유자 지정 → 미검증 대지권, 호 2명 = 건물 2·토지 1, 이미 가진 필지 중복 없음), `test_standalone.py`·`test_provisional_owner.py`(임시 소유자 + 대지권, 교체 시 대지권 이동·이전 동의 이력 종료), `test_public.py`(블록별 숨김 독립, 블록별 목표, 토지 목표 없음 사유), `test_legacy_snapshot.py`(0012 이전 스냅샷 → 두 동의율 모두 산정 불가, 레거시 공유 기록 재입력 목록), `test_imports.py`(owner_id/owner_key 가져오기, 0012 이전 배치 되돌리기 409).
 - 마이그레이션 `backend/tests/integration/test_migration_0012.py`: **스크래치 DB**(`consent_migration_test`)에 실제 모양의 0011 행(사용자, 소유자 8, 필지·건물·호·소유권, 레거시 단위 8개와 기록 8·이력 7, 승인 정책, 레거시 스냅샷) → 0012: 기록·단위·소유자·소유권·스냅샷·정책 수 **불변**, 이력 = 7 + 이전된 소유자 6, 단일·기관 단위 값 그대로 복사, 공유 단위 미복사·기록 그대로, 비활성·소유자 없는 단위 미복사, 토지 목표 NULL, 제약(소유자당 1행, 이력 주체, 토지 목표+연산자) → 다운그레이드 후 건수·이력 행이 업그레이드 전과 **동일** → 재업그레이드 동일. 이어서 앱 재구성으로 레거시 단위 비활성·두 모집단 생성·공유 소유자 UNKNOWN 시작 확인.
 
+## 3.5a 동의 입력 화면 — 소유자별 (0012 UI)
+
+- Vitest `tests/units-consent.test.tsx`(공유 호: 공유자마다 선택 상자 '<이름> 동의', 파생 문구 '공유자 3명 중 1명 동의 · 대표 기준 4분의 3 이상 미달 → 미확인', 공유자 수 입력칸 없음, 한 공유자만 PUT, READ_ONLY·CONSENT_REVIEWER 비활성, 409 stale_version 되돌림), `tests/units-all.test.tsx`(마스킹된 이름으로 라벨, 실제 이름은 라벨에 없음, 칩 '건물'·'토지'와 '한 번 입력한 동의가 건물·토지 동의율에 함께 반영됩니다.'), `tests/consent-table.test.tsx`(동의 대상자 관리: 파생 문구 미달/충족, 칩, 읽기 실패 시 모집단 주장 없음, 768px 미만 카드에 같은 소유자별 컨트롤, 토지 탭 빈 상태 → 토지만 탭), `tests/owner-consent.test.tsx`(소유자 관리 동의 패널: 칩·단위별 결과·한 번 PUT·409 OWNER_NOT_IN_ANY_UNIT 되돌림·역할·빈/오류 상태, 목록 칸, 소유 정보의 산정 동의율 칩, 토지만 탭의 건물·토지 소유자), `tests/owners-consent-tabs.test.tsx`(요약 줄: 탭마다 동의, 건물·토지 단위를 더하지 않음).
+- E2E `e2e/owner-populations.spec.ts`: (a) 호·단독·토지만 소유자 지정, 단독 소유자를 토지만 필지에도 지정 → 그 사람의 동의를 **한 번** 입력 → 두 단위 모두 동의, 건물·토지 집계 각 +1, 단독·건물 탭과 동의 대상자 관리 건물/토지 탭에 같은 값; (b) 공유자 3명 호: 1/3·2/3 미달 → 미확인, 3/3 충족 → 동의(서버 결과와 같음). 화면 375/1280 → `docs/design-system/screens/admin-owner-consent-*`, `admin-consents-land-tab-*`. 기존 `units-owner-consent`, `standalone-owner-consent`, `consent-entry`, `owner-dedup`은 라벨('<소유자> 동의')과 문구만 바뀜.
+
 ## 4. 검증하지 않은 것
 
 실제 공공 API 키·응답, HTTPS/TLS 프록시 뒤 배포, 실제 GPU, 운영 DB로의 백업 복구, 다중 워커, 실제 사용자 규모 부하, 자동 접근성 검사(axe), 실제 Safari/모바일 기기.

@@ -192,7 +192,7 @@ test.describe("with an imported boundary", () => {
     await page.mouse.click(p.x, p.y);
     const panel = page.getByRole("complementary", { name: "필지 상세" });
     await expect(panel.getByText(addr(0), { exact: true })).toBeVisible();
-    await expect(panel.getByText("지도소유자 0-0")).toBeVisible();
+    await expect(panel.getByText(/^지도소유자 0-0: 동의서/)).toBeVisible();
     await expect(panel.getByTestId("panel-status")).toContainText("전체 동의");
     await page.getByRole("button", { name: "필지 상세 닫기" }).click();
     await expect(panel).toHaveCount(0);
@@ -337,7 +337,7 @@ test.describe("with an imported boundary", () => {
     await searchBox(page).fill(addr(0));
     await searchBox(page).press("Enter");
     const panel = page.getByRole("complementary", { name: "필지 상세" });
-    await expect(panel.getByText("지도소유자 0-0")).toBeVisible();
+    await expect(panel.getByText(/^지도소유자 0-0: 동의서/)).toBeVisible();
     await expect(panel.getByRole("combobox", { name: "지도소유자 0-0 동의" })).toBeDisabled();
     await expect(panel.getByText(/열람 전용/)).toBeVisible();
     await ctx.close();

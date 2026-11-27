@@ -1,5 +1,7 @@
 # 단독·건물 소유자/동의 (`/admin/standalone`) — page notes (item L)
 
+(0012) Consent is entered per owner — see `admin-owner-consent.md` (chips 건물/토지, 공유 line, labels).
+
 Same system as the 세대 list (F/G): two tabs — **건물 (호 목록 없음)** and **토지만 있는 필지** (지목 '대' by default,
 "도로·공공 필지도 보기" toggle). Filters (소유자 상태, 동의 상태, 용도 / toggle), 지번 search, counts line, table on
 ≥ 768px and cards below, designed empty states. Ownerless rows: the 동의 select opens the provisional-owner
