@@ -171,11 +171,31 @@ Phase 1 범위의 화면·API·엔진·권한·가져오기/내보내기·지도
 | 2 | **공식 정비구역 경계·편입 필지 목록** | 산정 범위의 출발점 | 미적재. 없으면 모든 결과가 `OFFICIAL_LIST_MISSING`으로 잠정 |
 | 3 | **소유자 명부**(적법한 확보 경로 포함) | 동의 대상 단위의 입력 | 미적재. 확보 경로·처리 근거는 위원회 확인 필요 |
 | 4 | **행정기관의 잠정 정책 v0 확인** | 대표 1인·전이적 병합·PUBLIC/PRIVATE 분리·소유권 미확인 규칙·공유자 인원/지분 기준·시행령 제33조 적용 여부 | 미확인(`docs/03`, `docs/09` §7). 목표 비율 미입력 |
-| 5 | **HTTPS/TLS 프록시 배포** | Secure 쿠키(로그인), XFF 신뢰 모델 | 검증 안 함(`docs/15` §4, §9) |
+| 5 | **HTTPS/TLS 프록시 배포** | Secure 쿠키(로그인), XFF 신뢰 모델 | **부분 검증**(item V, §V.3): 자체 서명 Caddy로 TLS·HSTS·Secure 쿠키·XFF 신뢰(음성 대조 포함)·Next 포트 비공개 확인. 공인 인증서·실제 도메인·LAN/인터넷 클라이언트·긴 요청은 미검증(`docs/15-https-reverse-proxy.md`) |
 | 6 | 실제 GPU에서 지도 | 실사용 브라우저 | SwiftShader만 검증 |
-| 7 | **운영 DB로의 백업 복구** | 장애 복구 | 스크래치 DB만 검증. `restore.sh`는 단일 트랜잭션 아님 |
+| 7 | **운영 DB로의 백업 복구** | 장애 복구 | 스크래치 DB만 검증(item V §V.1: 모든 표 행 수·스냅샷·`alembic current`·연락처 복호화 동일, 잘린 덤프 실패 시험). `restore.sh`는 이제 단일 트랜잭션(실패 시 대상 불변). 실데이터 운영 DB 복구·정기 복구 훈련은 아직 없음 |
 | 8 | 공개 범위·공개 주기 위원회 결정 | 개인 추정 위험 | 미결정(D1, `docs/03` §3) |
 | 9 | 기존 동의 데이터가 있는 DB의 recalc 계획 | voter_id 변경으로 동의 기록 초기화 | 운영 데이터 없음. 실행 전 확인 필요(`docs/15` §8) |
+| 10 | **편입 필지 목록 구청 확인** · **법령 적용 확인**(목표 동의율·판정 방식·토지 목표) | 공식 동의율의 전제 | 미확인(pending). 정책은 SUPER_ADMIN이 근거와 함께 직접 입력·승인 |
+| 11 | `PUBLIC_MIN_CELL` 운영 값 결정 | 작은 집단 식별 위험 | 개발은 1(운영자 결정), 코드 기본 5. 운영 배포 전 결정(`docs/15` §14.2) |
+| 12 | 모니터링·알림·로그 보존 | 장애·침해 인지 | 헬스체크만 있음(compose). 외부 감시·알림·로그 수집 미구성. 접근 로그에 검색어(이름 가능) 포함(§V.5 V-D4) |
+| 13 | 접근성 수정 A11Y-1~3 | 키보드·확대 사용자 | 보고만(`docs/20`), 수정 미적용 |
+| 14 | 운영 DB에서 `alembic check` 판독 | 배포 확인 단계 | tiger/topology 표 때문에 항상 차이(§V.2 V-D2) — 판독법만 문서화 |
+
+#### 운영 준비 체크리스트 (item V 기준, 2026-11-28)
+
+| 항목 | 상태 |
+|---|---|
+| 운영 compose: 백엔드 비공개·비루트·읽기 전용 FS·`APP_ENV=production`·docs 꺼짐·CSP/보안 헤더 | ✔ 준비됨(§V.2 실측) |
+| 빈 DB에 마이그레이션 head 적용·한 단계 다운/업 왕복 | ✔(§V.2, 당시 head 0013) |
+| 백업 → 다른 DB 복구 → 동일성 비교, 손상 덤프 시 대상 불변 | ✔(§V.1, 스크래치 DB) |
+| TLS 프록시 예시(Caddy)·XFF 신뢰·Secure 쿠키 | ✔ 자체 서명으로만(§V.3). 공인 인증서·실도메인 ✘ |
+| 첫 배포 절차·키 보관·업그레이드·사고 대응 문서 | ✔ 문서화(`docs/15` §14) — 실제 운영에서 실행된 적 없음 |
+| 실제 공공데이터 인증키·실데이터 | ✘ 미검증 |
+| 구청 확인(편입 필지 목록)·법령 적용 확인 | ✘ pending |
+| 정기 백업 스케줄·서버 밖 암호화 사본·복구 훈련 | ✘ 운영자가 구성해야 함(절차만 있음) |
+| 모니터링·알림 | ✘ 없음 |
+| 접근성 수정 | ✘ 보고만 |
 
 ## 6. 미결 소유자 결정 (D1–D7)
 
@@ -416,3 +436,304 @@ Alembic(스크래치 DB): `upgrade head` → `alembic check` "No new upgrade ope
 ### 12.7 단독·건물·토지만 있는 필지의 소유자/동의 ((L))
 
 새 화면 `/admin/standalone`(건물(호 목록 없음) / 토지만 있는 필지). 건물 임시 소유자는 건물 + 소유자 없는 필지를 함께 가져 동의 대상이 정확히 하나 늘어난다(e2e로 확인). 게이트(`pmf`): `security-checks.sh all` → `GATE_EXIT=0` — 백엔드 `1271 passed, 1 warning in 223.82s`, Vitest `Test Files 32 passed`·`Tests 439 passed (439)`, 빌드 점검 `73 PASS / 0 FAIL`. 전체 e2e `50 passed, 1 failed, 5 skipped` — 실패는 메뉴 개수 단언(12 → 13, 이번 메뉴 추가)이며 고친 뒤 login + (L) spec `5 passed`.
+
+## V. 운영 준비 검증 (item V, 2026-11-28)
+
+코드 기준 `3916ba2`(+ 이 절의 `restore.sh` 수정). 모두 **자체 compose 프로젝트**에서 실행하고 단계마다 `down -v`로 지웠다: `opsv`(백업·복구), `opsvp`(운영 compose·HTTPS), `opsva`(접근성). 서브넷 `10.89.93.0/24`, `FRONTEND_IP=10.89.93.10`, `FRONTEND_E2E_IP=10.89.93.11`, `FRONTEND_PORT=3193`, 프록시 `10.89.93.20`. 개발 스택(`phase1-mvp`, 3100)과 그 DB는 건드리지 않았다(그 백엔드가 호스트 8000을 쓰고 있어 개발 compose의 `backend`는 `up`하지 않고 `run --rm`만 사용). 합성 데이터만, 외부 API 호출 없음. Docker 29.1.3, Compose 2.40.3. 아래 출력은 실제 실행의 원문 발췌다(관계없는 줄은 생략, 접은 곳은 표시). 비밀값·세션 값은 `<redacted>`.
+
+### V.1 백업 → 다른 DB로 복구 → 비교 (✔ 실측)
+
+원본: 스크래치 DB `opsv_e2e` — `seed_e2e.py`(DB 생성·`alembic upgrade head`·e2e 관리자) → `seed_consents.py seed` → `seed-land` → `seed-gis` → `python -m app.cli recalc`, 그리고 소유자 A에 합성 연락처 1건을 `CONNECTION_ENC_KEY`로 암호화해 저장. (`seed_public_mock.py`는 `seed-gis`의 건물을 지우려다 FK 오류로 실패 — 두 시드는 함께 쓰는 용도가 아님, 이번 데이터에서 제외.)
+
+```
+$ COMPOSE_PROJECT=opsv BACKUP_DB=opsv_e2e scripts/backup.sh
+backup written: ./backups/consent-opsv_e2e-20261127T145349Z.dump (72496 bytes)
+exit=0
+$ COMPOSE_PROJECT=opsv TARGET_DB=opsv_restore_e2e CONFIRM=opsv_restore_e2e scripts/restore.sh backups/consent-opsv_e2e-20261127T145349Z.dump
+restored backups/consent-opsv_e2e-20261127T145349Z.dump into opsv_restore_e2e
+exit=0
+```
+
+비교 SQL(모든 `public` 표의 정확한 행 수 `count(*)`, `alembic_version`, 최신 스냅샷의 두 동의율, 모든 스냅샷 `result`의 md5, 소유자별 동의 의사 분포, 암호화 연락처 수, PostGIS 버전)을 두 DB에 실행해 출력 파일을 `diff` → **`diff_exit=0`(완전히 같음)**. 원본 출력(표 행 수는 지면상 세 개씩 접었다; 실제 출력은 한 줄에 한 표):
+
+```
+ alembic_version       |    1   api_connections       |    0   api_sync_logs         |    0
+ audit_logs            |    1   building_parcels      |    5   building_units        |    3
+ buildings             |    4   calculation_snapshots |    4   consent_histories     |    0
+ consent_policies      |    1   consent_records       |    0   district_boundaries   |    0
+ district_parcels      |    0   districts             |    1   import_batches        |    0
+ owner_consents        |   13   owners                |   13   ownership_history     |    0
+ ownerships            |   16   parcels               |   11   sessions              |    0
+ spatial_ref_sys       | 8500   users                 |    5   voter_unit_rows       |   14
+ alembic_version | 0013
+ latest_snapshot | 2026-11-27 14:53:02.337565+00 |              1 | cc7e948fbf07fa360b3f05237ddf82e58401634b13319453adb039b52cf2de53 | true
+ building_rate | 6   | {"den": 6, "num": 1} | {"den": 6, "num": 1}  |          | {"AGREE": 1, "PENDING": 0, "UNKNOWN": 4, "DISAGREE": 1}
+ land_rate     | 8   | {"den": 8, "num": 3} | {"den": 11, "num": 3} |          | {"AGREE": 3, "PENDING": 1, "UNKNOWN": 3, "DISAGREE": 1}
+ snapshots_md5 | 4 | 025e0790212ab755639be691bd743e2e
+ owner_consents_by_intent | AGREE    |     4
+ owner_consents_by_intent | DISAGREE |     2
+ owner_consents_by_intent | PENDING  |     1
+ owner_consents_by_intent | UNKNOWN  |     6
+ owners_with_contact |     1
+ postgis | 3.4.3
+```
+
+(동의율 열: 분모 · `intent_rate` · `rate_all` · `official_rate`(잠정이라 비어 있음) · `counts_by_result`.) 애플리케이션 수준 확인(두 DB 각각, 백엔드 이미지에서 `alembic current; alembic check;` 연락처 복호화):
+
+```
+== opsv_e2e
+0013 (head)
+No new upgrade operations detected.
+decrypted contact: 010-0000-0000 (synthetic)
+== opsv_restore_e2e
+0013 (head)
+No new upgrade operations detected.
+decrypted contact: 010-0000-0000 (synthetic)
+```
+
+복구본에서 `python -m app.cli recalc`를 다시 돌려도 원본과 같다(양쪽 출력 동일):
+
+```
+active voter units: 14 (new: 0, superseded: 0, inactive total: 0)
+building denominator: 6  land denominator: 8  provisional: True
+reasons: UNVERIFIED_ASSETS, OFFICIAL_LIST_MISSING, LAND_TARGET_NOT_SET
+cc7e948fbf07fa360b3f05237ddf82e58401634b13319453adb039b52cf2de53|{"den": 6, "num": 1}|{"den": 8, "num": 3}
+```
+
+**실패 경우 (수정 전 `restore.sh`, `--single-transaction` 없음):**
+
+```
+# TOC 안에서 잘린 덤프(36,000 / 72,496 B)
+pg_restore --list < trunc.dump  -> pg_restore: error: could not read from input file: end of file ; list_exit=1  (backup.sh의 점검이 잡는 경우)
+restore.sh trunc.dump -> 새 DB opsv_trunc_e2e: exit=1, public 표 0개 (빈 DB만 생김)
+# 데이터 구간에서 잘린 덤프(70,000 / 72,496 B) — pg_restore --list 는 통과(list_exit=0)
+restore.sh t70000.dump -> 새 DB opsv_trunc2_e2e: exit=1
+   표는 모두 생김, alembic_version 0013, users 0, voter_unit_rows 0 (다른 표는 원본과 같은 행 수)
+   opsv_e2e:        indexes=54 constraints=c:32,f:26,p:24,u:14
+   opsv_trunc2_e2e: indexes=1 constraints=c:32,p:1
+restore.sh t70000.dump -> 데이터가 있는 기존 DB opsv_restore_e2e (--clean): exit=1
+   indexes=1 constraints=c:32,p:1, users 0, voter_unit_rows 0, alembic_version 0013   -> 기존 내용 파괴
+# 덤프가 아닌 파일(무작위 4 KB) -> 기존 DB
+pg_restore: error: input file does not appear to be a valid archive ; exit=1 ; 원본과 diff 0 (변화 없음)
+```
+
+데이터 구간이 잘린 덤프는 **기존 DB를 지운 뒤 일부만 채우고, PK/FK/인덱스 없이 `alembic_version = head`인 DB**를 남겼다 — 앱은 이를 정상 스키마로 보고 기동할 수 있다. 같은 파일로 `pg_restore … --single-transaction`을 수동 실행하면 `exit=1`이면서 원본과 `diff 0`(롤백), 정상 덤프는 `exit=0`·`diff 0`. 그래서 `restore.sh`에 `--single-transaction`을 추가했다(커밋 `fix(ops): restore.sh runs pg_restore in a single transaction`). 수정 후 스크립트로 재시험:
+
+```
+== (g) patched restore.sh: truncated (70000 B) -> EXISTING DB opsv_restore_e2e
+pg_restore: error: could not read from input file: end of file
+exit=1
+diff_vs_source=0
+== (h) patched: truncated -> NEW DB opsv_trunc3_e2e
+pg_restore: error: could not read from input file: end of file
+exit=1
+public tables: 0
+== (i) patched: good dump -> NEW DB opsv_restore2_e2e
+restored backups/consent-opsv_e2e-20261127T145349Z.dump into opsv_restore2_e2e
+exit=0
+diff_vs_source=0
+== (j) patched: good dump -> EXISTING DB (overwrite)
+restored backups/consent-opsv_e2e-20261127T145349Z.dump into opsv_restore2_e2e
+exit=0
+diff_vs_source=0
+```
+
+남은 한계: 복구 전체가 한 트랜잭션이라 대상 DB 객체에 배타 잠금이 걸린다(백엔드를 멈추고 복구하는 기존 절차 그대로). 큰 DB에서의 시간·WAL 증가는 이 데이터 규모로는 측정할 수 없다. 운영 DB(실데이터)로의 복구는 여전히 시험하지 않았다.
+
+### V.2 운영 compose 기동 점검 (✔ 실측, 프로젝트 `opsvp`, 빈 DB)
+
+`docker compose -p opsvp -f docker-compose.yml -f docker-compose.prod.yml up -d`(빌드 포함):
+
+```
+SERVICE    STATUS                                     PORTS
+backend    Up 5 seconds (healthy)                     8000/tcp
+db         Up 11 seconds (healthy)                    5432/tcp
+frontend   Up Less than a second (health: starting)   0.0.0.0:3193->3000/tcp, [::]:3193->3000/tcp
+== published ports
+opsvp-backend-1:
+opsvp-frontend-1: 3000/tcp -> 0.0.0.0:3193 3000/tcp -> [::]:3193
+opsvp-db-1:
+== user / read-only / APP_ENV
+/opsvp-backend-1 User=app ReadonlyRootfs=true Tmpfs=map[/tmp:] Restart=unless-stopped
+/opsvp-frontend-1 User=node ReadonlyRootfs=true Tmpfs=map[/app/.next/cache:uid=1000,gid=1000 /tmp:] Restart=unless-stopped
+uid=10001(app) gid=999(app) groups=999(app)
+APP_ENV=production FORWARDED_ALLOW_IPS=10.89.93.10
+touch: cannot touch '/app/x': Read-only file system
+tmp-writable
+ModuleNotFoundError: No module named 'pytest'
+/usr/local/bin/python3.12 /usr/local/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips 10.89.93.10
+uid=1000(node) gid=1000(node) groups=1000(node)
+NODE_ENV=production
+touch: /app/x: Read-only file system
+cache-writable
+node server.mjs
+== backend /docs, /openapi.json from inside the network (frontend container)
+/docs 404
+/openapi.json 404
+/redoc 404
+/api/health 200
+```
+
+HTTP(호스트 → `:3193`):
+
+```
+== GET /api/health via :3193
+HTTP/1.1 200 OK
+server: uvicorn
+x-content-type-options: nosniff
+x-frame-options: DENY
+referrer-policy: no-referrer
+content-security-policy: default-src 'none'; frame-ancestors 'none'
+permissions-policy: camera=(), microphone=(), geolocation=()
+{"status":"ok"}
+== GET / headers
+HTTP/1.1 200 OK
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+Referrer-Policy: same-origin
+Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+== /admin/login X-Robots-Tag
+HTTP/1.1 200 OK
+X-Robots-Tag: noindex, nofollow
+== docs off
+/api/docs -> 404
+/docs -> 404
+/openapi.json -> 404
+/api/openapi.json -> 404
+# X-Forwarded-For: 6.6.6.6 위조 → 백엔드 로그
+INFO:     10.89.93.1:0 - "GET /api/health?spoof=1 HTTP/1.1" 200 OK
+```
+
+(운영 CSP에 `'unsafe-eval'`·`ws:` 없음, `X-Powered-By` 없음. 호스트에서 게시 포트로 들어온 연결은 compose 게이트웨이 `10.89.93.1`로 보인다.)
+
+마이그레이션(빈 DB, 운영 백엔드 컨테이너 안):
+
+```
+---upgrade
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001, initial
+INFO  [alembic.runtime.migration] Running upgrade 0001 -> 0002, district boundary version labels and uniqueness
+… (0002 → 0012 순서대로)
+INFO  [alembic.runtime.migration] Running upgrade 0012 -> 0013, 토지 동의율 population: parcels without a building (policy flag land_include_building_lots)
+---current
+0013 (head)
+---heads
+0013 (head)
+INFO  [alembic.runtime.migration] Running downgrade 0013 -> 0012, 토지 동의율 population: parcels without a building (policy flag land_include_building_lots)
+0012
+INFO  [alembic.runtime.migration] Running upgrade 0012 -> 0013, 토지 동의율 population: parcels without a building (policy flag land_include_building_lots)
+0013 (head)
+```
+
+실행 시점의 head는 0013이었다. 리비전이 추가되면(0014…) 같은 절차(`upgrade head` → `check` → `downgrade -1` → `upgrade head`)를 다시 실행한다 — 운영 문서는 번호가 아니라 **head**를 기준으로 한다.
+
+**`alembic check` — 결함 V-D2:** `POSTGRES_DB` 자체(이미지 init 스크립트가 만든 DB, 운영 DB가 바로 이것)에서는 깨끗하지 않다.
+
+```
+---check  (DB opsv = POSTGRES_DB)
+ERROR [alembic.util.messaging] New upgrade operations detected: [('remove_table', Table('geocode_settings', MetaData(), … (tiger/topology 표·인덱스 목록)
+check_exit=255
+remove_table=72 remove_index=56 add_=0 modify_=0 remove_column=0    (출력에 같은 목록이 두 번 찍혀 표는 36개 = tiger 34 + topology 2)
+tiger|34
+topology|2
+# psql -d opsv
+fuzzystrmatch 1.2 / plpgsql 1.0 / postgis 3.4.3 / postgis_tiger_geocoder 3.4.3 / postgis_topology 3.4.3
+search_path: "$user", public, topology, tiger
+# 비교: template1에서 만든 DB + CREATE EXTENSION postgis, 같은 이미지
+Running upgrade 0012 -> 0013 …
+No new upgrade operations detected.
+```
+
+원인: `postgis/postgis` 이미지는 `POSTGRES_DB`에 tiger·topology 확장을 설치하고 `search_path`에 `topology, tiger`를 넣는다. `alembic/env.py`의 비교가 그 표들을 "모델에 없는 표"로 본다. **앱 스키마 차이는 없다**(add/modify 0). 지금까지 문서의 "`alembic check` 깨끗함" 기록은 모두 `CREATE DATABASE`로 만든 스크래치 DB였다. 영향: 운영 DB에서 `alembic check`는 항상 실패처럼 보이고, 그 DB로 `alembic revision --autogenerate`를 하면 tiger/topology 표 삭제가 생성된다. 권장(미적용): `env.py`에 `include_name`으로 `public` 외 스키마 제외(작은 변경, 다른 작업이 0014/0015를 추가 중이라 손대지 않음), 또는 쓰지 않는 확장 `postgis_tiger_geocoder`·`postgis_topology` 제거(관리자 결정). 그때까지 `docs/15`의 판독법: remove_table/remove_index가 tiger·topology 표뿐이고 add_/modify_가 0이면 정상.
+
+### V.3 HTTPS 리버스 프록시 (✔ 자체 서명으로 실측, Caddy 2.8.4)
+
+구성과 파일은 `docs/15-https-reverse-proxy.md` §3. 운영 compose 위에 세 번째 override(`docker-compose.https.yml`, 스크래치 위치 — 내용은 그 문서와 같음)로 Caddy(`10.89.93.20`, 호스트 `127.0.0.1:8443→443`, `tls internal`)를 붙이고 Next의 호스트 포트를 없앴으며 백엔드 `FORWARDED_ALLOW_IPS=10.89.93.10,10.89.93.20`.
+
+```
+SERVICE    STATUS                    PORTS
+backend    Up 11 seconds (healthy)   8000/tcp
+caddy      Up Less than a second     80/tcp, 2019/tcp, 443/udp, 127.0.0.1:8443->443/tcp
+db         Up 3 minutes (healthy)    5432/tcp
+frontend   Up 5 seconds (healthy)    3000/tcp
+== 1. TLS with Caddy's local root (no -k)
+200 0 2
+   issuer=CN=Caddy Local Authority - ECC Intermediate
+== 2. headers of / over https
+HTTP/2 200
+content-security-policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+permissions-policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+referrer-policy: same-origin
+strict-transport-security: max-age=31536000
+x-content-type-options: nosniff
+x-frame-options: DENY
+== 3. plain http to the TLS port
+400
+== 4. Next frontend port no longer published
+(none)
+000
+exit=7
+FORWARDED_ALLOW_IPS=10.89.93.10,10.89.93.20
+== login over https (wrong then right password)
+401
+HTTP/2 200
+set-cookie: sid=<redacted>; HttpOnly; Max-Age=3600; Path=/; SameSite=strict; Secure
+```
+
+클라이언트 IP(백엔드 접근 로그; 컨테이너 클라이언트는 같은 네트워크의 `10.89.93.50/.51`에서 Caddy에 HTTPS로 접속):
+
+```
+INFO:     10.89.93.1:0 - "GET /api/health?from=host HTTP/1.1" 200 OK
+INFO:     10.89.93.1:0 - "GET /api/health?from=host-spoofed HTTP/1.1" 200 OK
+INFO:     10.89.93.50:0 - "GET /api/health?from=container-50 HTTP/1.1" 200 OK
+INFO:     10.89.93.51:0 - "GET /api/health?from=container-51-spoofed HTTP/1.1" 200 OK
+# 음성 대조: 백엔드를 두 파일(prod)만으로 다시 만듦 → FORWARDED_ALLOW_IPS=10.89.93.10
+INFO:     10.89.93.20:0 - "GET /api/health?neg=host HTTP/1.1" 200 OK
+INFO:     10.89.93.20:0 - "GET /api/health?neg=container-50 HTTP/1.1" 200 OK
+```
+
+(`host-spoofed`는 `X-Forwarded-For: 6.6.6.6`, `container-51-spoofed`는 `7.7.7.7`을 보냈다 — 무시됨. 프록시 주소를 빼면 모든 클라이언트가 `10.89.93.20` 하나로 보인다.)
+
+루프백 바인드: `FRONTEND_PORT=127.0.0.1:3193`(운영 두 파일) → `3000/tcp -> 127.0.0.1:3193`, `127.0.0.1:3193 -> 200`, 호스트의 다른 주소 `172.22.194.148:3193 -> 000`(exit 7).
+
+업로드 크기(`/api/admin/imports`, 미인증 — 본문 크기 검사가 인증보다 먼저 동작):
+
+```
+# Next 직접(같은 네트워크의 컨테이너 → frontend:3000)
+5600000 413 b'{"detail":"file too large (max 5 MB)"}'
+7000000 413 b'{"detail":"file too large (max 5 MB)"}'
+20000000 URLError <urlopen error [Errno 104] Connection reset by peer>
+# Caddy 경유(HTTPS)
+big56 -> 413 {"detail":"file too large (max 5 MB)"}
+1 big7 --http1.1 -> 413 {"detail":"file too large (max 5 MB)"}
+1 big7 --http2 -> 413 {"detail":"file too large (max 5 MB)"}
+1 big20 --http1.1 -> 413 {"detail":"file too large (max 5 MB)"}
+1 big20 --http2 -> 500 Internal Server Error
+2 big7 --http1.1 -> 502
+2 big7 --http2 -> 413 {"detail":"file too large (max 5 MB)"}
+2 big20 --http1.1 -> 502
+2 big20 --http2 -> 413
+3 big7 --http1.1 -> 500 Internal Server Error
+3 big7 --http2 -> 413 {"detail":"file too large (max 5 MB)"}
+3 big20 --http1.1 -> 502
+3 big20 --http2 -> 500 Internal Server Error
+# frontend 로그
+Failed to proxy http://backend:8000/api/admin/imports [Error: write EPIPE] { errno: -32, code: 'EPIPE', syscall: 'write' }
+```
+
+결함 V-D3(경미, 미수정): 5 MB를 넘는 업로드는 항상 거절되지만(저장 없음) 프록시를 거치면 상태가 `413`/`500`/`502`로 일정하지 않다 — 백엔드가 5 MB에서 연결을 끊으면 Next rewrite 프록시가 `EPIPE`로 `500`을 낸다. 화면에 "파일이 너무 큼" 대신 일반 오류가 나올 수 있다. Caddy `request_body max_size 6MB`는 이 경우 먼저 동작하지 않았다. 시험 안 함: 공인 인증서, 80→443 리디렉트, 실제 LAN/인터넷 클라이언트, 30분 긴 요청.
+
+### V.4 접근성 점검 (✔ 실측, 보고 전용)
+
+`docs/20-accessibility-audit.md`. axe-core 4.10.2 × 32회(빈 DB·시드 상태 × 16 화면/폭): 자동 위반은 `heading-order` 1건(공공데이터 연계, 두 상태). 보충 스크립트로 serious 1(목표 동의율 대화상자를 닫으면 포커스가 `<body>`), moderate 1(320px 리플로에서 목록 검색 폼 22px 넘침). critical 0. 양성 대조로 하네스 검출 확인. 수정은 적용하지 않음. e2e 프로필의 `next dev`에서 실행(운영 빌드 아님).
+
+### V.5 이번 절에서 찾은 결함
+
+| # | 내용 | 조치 |
+|---|---|---|
+| V-D1 | `restore.sh`가 데이터 구간이 잘린 덤프로 기존 DB를 파괴하고 PK/FK/인덱스 없는 `head` DB를 남김 | **수정**(`--single-transaction`, V.1 재시험) |
+| V-D2 | `POSTGRES_DB`(운영 DB)에서 `alembic check`가 tiger/topology 표 때문에 항상 차이 보고 | 미수정(V.2 권장안), `docs/15`에 판독법 |
+| V-D3 | 5 MB 초과 업로드가 프록시 경유 시 413/500/502로 일정하지 않음 | 미수정(V.3) |
+| V-D4 | 접근 로그(백엔드 uvicorn, 프록시)에 URL 쿼리 문자열이 그대로 남음(✔ `?from=host`가 기록됨) — 관리자 검색 `q=`에 소유자 이름·주소가 들어갈 수 있음 | 미수정, 운영 문서에 로그 보존·접근 제한 지침(`docs/15` §14.6) |
+| V-D5 | 접근성 A11Y-1(serious)·A11Y-2·A11Y-3(moderate) | 미수정(`docs/20`) |
+| V-D6 | `seed_public_mock.py`를 `seed-gis` 뒤에 실행하면 FK 오류(시드 스크립트끼리 충돌, 테스트 도구만) | 미수정(e2e 기본 실행에는 영향 없음) |

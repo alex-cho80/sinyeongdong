@@ -9,7 +9,7 @@
 | `docker-compose.yml` | 개발: `db`, `backend`(uvicorn `--reload`, 코드 바인드 마운트, 8000 호스트 공개), `frontend`(`node server.mjs` + next dev). 프로필 `e2e`: 별도 DB `${POSTGRES_DB}_e2e`, 공개 포트 없음 |
 | `docker-compose.prod.yml` | 운영 override: 프론트 운영 빌드(`target: prod`, 바인드 마운트 없음, **유일한 공개 포트**), 백엔드 `INSTALL_DEV=0`(pytest 없음), `--reload` 없음, 비루트(uid 10001), 8000은 `expose`만, `APP_ENV=production`, 읽기 전용 루트 파일시스템 + tmpfs, 헬스체크, `restart: unless-stopped` |
 
-✔ 운영 override로 스택을 띄워 확인한 내용(Final fix wave, 별도 프로젝트 `ffw-prod`): `/api/health` 200, `/` 200, `/openapi.json` 404, 백엔드 8000 미공개, 백엔드 uid 10001·`APP_ENV=production`·`--reload` 없음·pytest 없음·루트 FS 읽기 전용, 프론트 uid 1000·`NODE_ENV=production`, 세 서비스 healthy. **HTTPS 프록시 뒤 배포는 검증하지 않았다.**
+✔ 운영 override로 스택을 띄워 확인한 내용(Final fix wave, 별도 프로젝트 `ffw-prod`): `/api/health` 200, `/` 200, `/openapi.json` 404, 백엔드 8000 미공개, 백엔드 uid 10001·`APP_ENV=production`·`--reload` 없음·pytest 없음·루트 FS 읽기 전용, 프론트 uid 1000·`NODE_ENV=production`, 세 서비스 healthy. ✔ item V(2026-11-28, 프로젝트 `opsvp`)에서 같은 항목과 CSP·보안 헤더·docs 404·두 컨테이너 읽기 전용 FS를 다시 확인했다(`docs/17` §V.2). HTTPS 프록시 뒤 배포는 자체 서명 Caddy로만 확인했다(`docs/15-https-reverse-proxy.md`).
 
 compose는 서비스를 이름 있는 네트워크 `app`(`APP_SUBNET`, 기본 `10.89.30.0/24`)에 두고 Next 컨테이너에 고정 주소 `FRONTEND_IP`(기본 `10.89.30.10`)를 준다. 같은 호스트에 compose 프로젝트를 하나 더 띄우면 `APP_SUBNET`, `FRONTEND_IP`, `FRONTEND_E2E_IP` 세 값을 모두 다르게 지정한다(`scripts/security-checks.sh`는 기본으로 다른 값을 쓴다).
 
@@ -28,6 +28,8 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend pyt
 
 - 0001, 0002는 **FROZEN**(파일 상단 주석 + `tests/integration/test_migration.py::test_frozen_migrations_are_unchanged`가 SHA-256 고정). 스키마 변경은 새 리비전(0006…)으로만 한다.
 - ✔ 빈 DB에서 0001→0005 업그레이드, 0005→0003 단계별 다운그레이드·재업그레이드, `alembic check` "No new upgrade operations detected."(Final fix wave, 스크래치 DB).
+- ✔ (item V, 2026-11-28) 운영 compose의 빈 `POSTGRES_DB`에서 `alembic upgrade head`(당시 head 0013), `downgrade -1` → `upgrade head` 왕복(`docs/17` §V.2).
+- **`alembic check` 판독 주의(V-D2):** `POSTGRES_DB`(이미지가 만든 운영 DB)에는 `postgis_tiger_geocoder`·`postgis_topology` 확장이 깔려 있고 `search_path`에 `tiger, topology`가 있어, `alembic check`가 그 표 36개의 `remove_table`/`remove_index`를 "차이"로 보고하고 실패한다. **`add_`·`modify_`·`remove_column` 항목이 없고 제거 대상이 tiger/topology 표뿐이면 앱 스키마는 일치**한다. `CREATE DATABASE`로 만든 DB(스크래치·e2e)에서는 깨끗하다. 이 DB에서 `alembic revision --autogenerate`를 하지 않는다.
 
 ### 3.1 0001이 개발 중 제자리 수정되었다 — 이전 0001로 만든 DB
 
@@ -186,7 +188,7 @@ WHERE b.id = r.id;
 
 ✔ 실측(Final fix wave, 한도 3): 서로 다른 클라이언트는 별도 버킷, XFF를 위조해도 같은 클라이언트로 집계, 신뢰되지 않은 주체가 백엔드에 직접 XFF를 보내도 무시. 릴리스 게이트에서도 `proxy appends the real peer to X-Forwarded-For -- 6.6.6.6, 127.0.0.1` PASS(이번 재실행 포함).
 
-**TLS 리버스 프록시를 앞에 둘 때 (⚠ 검증 안 됨)**
+**TLS 리버스 프록시를 앞에 둘 때** — 상세·예시는 `docs/15-https-reverse-proxy.md`. 아래 모델은 item V에서 자체 서명 Caddy(프록시 = compose 네트워크 고정 IP)로 ✔ 확인했다(서로 다른 클라이언트 IP, 위조 무시, 프록시 주소를 빼면 한 IP로 보임 — `docs/17` §V.3). 호스트 nginx(게이트웨이 주소)·실제 도메인은 ⚠ 미검증.
 
 - 경로: 브라우저 → TLS 프록시(XFF에 브라우저 IP) → Next(`server.mjs`가 프록시 주소를 덧붙임) → 백엔드.
 - 이때 XFF 맨 오른쪽은 **Next가 본 프록시 주소**다. 이 주소를 `FORWARDED_ALLOW_IPS`에 **추가하지 않으면** 모든 방문자가 프록시 주소 하나로 보여 공개 한도가 다시 한 버킷이 된다(오류 없이 조용히 발생).
@@ -237,8 +239,9 @@ COMPOSE_FILES="..." TARGET_DB=consent_restore_check scripts/restore.sh backups/<
 
 - 덤프에는 **소유자 이름과 암호화된 연락처**가 들어 있다. 암호화해서 서버 밖에도 보관한다. 연락처를 다시 읽으려면 같은 `CONNECTION_ENC_KEY`가 필요하다 → 키는 덤프와 **따로** 안전하게 보관한다.
 - 운영 DB로 복구: 백엔드를 먼저 멈추고(`stop backend`), 대상 DB 이름을 입력해 확인(또는 `CONFIRM=<db>`), 복구 후 `alembic upgrade head`(덤프가 오래됐으면)와 `python -m app.cli recalc`.
-- ⚠ `restore.sh`는 `pg_restore --clean --if-exists --exit-on-error`이며 **`--single-transaction`이 아니다**(R11). 중간에 실패하면 대상 DB가 일부만 복구된 상태로 남는다 → 운영 DB로 복구하기 전에 반드시 새 백업을 하나 더 떠 둔다.
-- ✔ 검증 범위: **스크래치 DB로의 백업→복구 왕복만** 확인했다(Final fix wave). 운영 DB 덮어쓰기 복구는 시험하지 않았다.
+- `restore.sh`는 `pg_restore --clean --if-exists --exit-on-error --single-transaction`이다(item V에서 `--single-transaction` 추가, R11 해소). 덤프가 잘렸거나 손상되면 **대상 DB는 복구 전 그대로** 남고(새 DB면 빈 DB) 종료 코드 1. ✔ 시험: 데이터 구간에서 잘린 덤프 → 기존 DB 변화 없음, 새 DB 표 0개(`docs/17` §V.1). 수정 전에는 같은 덤프가 기존 DB를 지우고 PK/FK/인덱스 없는 `alembic_version = head` DB를 남겼다. 그래도 운영 DB로 복구하기 전에는 새 백업을 하나 더 떠 둔다.
+- 복구 중에는 대상 DB 객체에 배타 잠금이 걸린다 → 백엔드를 멈추고 복구한다(위 절차).
+- ✔ 검증 범위: 스크래치 DB로의 백업→복구 왕복(item V: 모든 표 행 수·`alembic current`·스냅샷 md5·두 동의율·연락처 복호화 동일, 복구본에서 `recalc` 결과 동일). 운영 DB(실데이터) 덮어쓰기 복구는 시험하지 않았다. 스케줄·서버 밖 사본·복구 훈련은 §14.4.
 
 ## 8. 재산정 CLI (`recalc`)
 
@@ -257,7 +260,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend pyt
 
 ## 9. HTTPS · Secure 쿠키
 
-세션 쿠키는 항상 `Secure`다. 브라우저는 `http://localhost`에서는 예외로 저장하지만(Chromium/Firefox), **LAN IP·도메인으로 http 접속하면 쿠키를 저장하지 않아 로그인할 수 없다**(Safari는 localhost도 다를 수 있음). localhost 밖에서 쓰려면 TLS 리버스 프록시가 필수이며, 그 주소를 §4대로 `FORWARDED_ALLOW_IPS`에 넣는다. ⚠ TLS 프록시 구성은 이 브랜치에서 검증하지 않았다.
+세션 쿠키는 항상 `Secure`다. 브라우저는 `http://localhost`에서는 예외로 저장하지만(Chromium/Firefox), **LAN IP·도메인으로 http 접속하면 쿠키를 저장하지 않아 로그인할 수 없다**(Safari는 localhost도 다를 수 있음). localhost 밖에서 쓰려면 TLS 리버스 프록시가 필수이며, 그 주소를 §4대로 `FORWARDED_ALLOW_IPS`에 넣는다. 구성 가이드: `docs/15-https-reverse-proxy.md` — Caddy 예시를 자체 서명 인증서로 ✔ 시험(HTTPS에서 `Secure` 쿠키 발급, HSTS, CSP 불변), 공인 인증서·실제 도메인은 ⚠ 미검증.
 
 ## 10. 빌드 시점에 고정되는 값
 
@@ -298,7 +301,125 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend pyt
 6. `scripts/security-checks.sh all` 통과(`docs/17`).
 7. 백업 일정 + 스크래치 복구 시험 + 키 별도 보관.
 
+상세 런북(첫 배포·키 보관·정책 승인·백업/복구 훈련·업그레이드·모니터링·개인정보 보존·사고 대응)은 §14.
+
 ## 13. 메뉴 통합 ((P)) 운영 메모
 
 - '세대 및 전유부 관리'와 '단독·건물 소유자/동의'는 한 메뉴 **'세대·건물 소유자/동의'**(`/admin/units`, 탭 `?tab=units|buildings|land`)가 되었다. 예전 주소 `/admin/standalone`(및 `?tab=land`)은 해당 탭으로 이동하므로 북마크를 바꿀 필요가 없다. 마이그레이션 없음.
 - 데이터 검증에 경고 `duplicate_owner_names`가 추가되었다(잠정 사유 아님). 건수가 있으면 같은 사람인지 확인하고, 같은 사람이면 소유 정보를 한쪽 소유자로 옮긴다. 소유자 합치기 기능은 item Q 이후 제공.
+
+## 14. 운영 런북 (item V, 2026-11-28)
+
+표시는 문서 첫머리와 같다(✔ 실행 확인 / ⚠ 미검증). 이 절의 ✔는 모두 **스크래치 compose 프로젝트**에서의 확인이며(`docs/17` §V) 실제 운영 서버에서 실행된 적은 없다. 아래에서 `DC`는 운영 compose 명령이다:
+
+```bash
+DC="docker compose -f docker-compose.yml -f docker-compose.prod.yml"          # HTTPS 프록시를 쓰면 -f docker-compose.https.yml 추가
+```
+
+### 14.1 첫 배포 체크리스트
+
+1. **호스트 준비**: Linux 호스트 권장(WSL2는 `docs/15-https-reverse-proxy.md` §9 참고). 디스크 암호화, 관리자 계정 최소화, 시간 동기화(NTP — TOTP가 시간에 의존).
+2. **비밀값 생성**(서버에서, 화면·채팅·메일에 붙여넣지 않는다):
+   ```bash
+   python3 -c "import secrets; print(secrets.token_urlsafe(48))"                                  # APP_SECRET_KEY (32자 이상)
+   python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"      # CONNECTION_ENC_KEY
+   python3 -c "import secrets; print(secrets.token_hex(24))"                                       # POSTGRES_PASSWORD (DATABASE_URL에도 같은 값)
+   ```
+   `.env`는 `chmod 600`, 저장소에 커밋하지 않는다(`.gitignore`에 있음). `change-me…` 값이면 백엔드가 기동을 거부한다.
+3. **키 보관**(누가·어디에): `CONNECTION_ENC_KEY`와 `APP_SECRET_KEY`는 `.env` 밖에 **한 부 더** 오프라인으로 보관한다(예: 위원회가 지정한 두 사람이 나눠 가진 암호 관리자 항목, 또는 봉인한 인쇄본). **덤프와 같은 곳에 두지 않는다**(덤프 + `CONNECTION_ENC_KEY` = 연락처 평문). 키를 잃으면: `CONNECTION_ENC_KEY` → 소유자 연락처·API 키를 읽을 수 없음(복구 불가, 재입력), `APP_SECRET_KEY` → 모든 사용자 MFA 재등록(§6).
+4. **교체 주기**: 정기 교체는 필수가 아니다. 유출이 의심되거나 키를 아는 사람이 그만두면 교체한다 — `CONNECTION_ENC_KEY`는 `reencrypt-secrets`(§6.1), `APP_SECRET_KEY`는 MFA 초기화 동반(§6). 교체 전후 백업.
+5. `.env`: `PUBLIC_MIN_CELL` 결정(§14.2), `NEXT_PUBLIC_SITE_TITLE`(빌드 인자). `APP_ENV`는 운영 override가 `production`으로 고정한다(✔).
+6. 기동·마이그레이션:
+   ```bash
+   $DC up -d --build
+   $DC exec backend alembic upgrade head
+   $DC exec backend alembic current        # "(head)" 확인. alembic check 판독은 §3 주의 참고
+   ```
+7. **첫 슈퍼관리자**: `$DC exec backend python -m app.cli create-superadmin --email <실제 담당자 이메일>` — 초기 비밀번호와 TOTP URI가 **한 번만** 출력된다. 터미널 기록이 남지 않게 하고(`history -c` 또는 기록 끄기), 곧바로 첫 로그인 → MFA 등록 → **비밀번호 변경 강제**(`must_change_password`, 변경 전에는 다른 기능이 막힘 ✔ 테스트). 슈퍼관리자는 두 명 이상 두되(한 명이 잠기면 다른 사람이 MFA·비밀번호 재설정), 마지막 활성 슈퍼관리자는 서버가 보호한다.
+8. 다른 사용자: 시스템 설정 → 사용자 관리(역할 최소 권한: 입력은 DATA_ENTRY, 서류 검토는 CONSENT_REVIEWER, 조회만은 READ_ONLY). 초기 비밀번호는 한 번만 표시되고 첫 로그인 때 변경 강제.
+9. **TLS 프록시**: `docs/15-https-reverse-proxy.md`(Caddy 예시 ✔ 자체 서명). `FORWARDED_ALLOW_IPS`에 프록시 주소 추가, 프론트 포트 비공개.
+10. **정책**: §14.3. 편입 필지 목록 가져오기 + 구청 확인 표시(근거 필수, §3.4). 그 전까지 공식 동의율은 잠정.
+11. `$DC exec backend python -m app.cli recalc`.
+12. **백업**: §14.4 스케줄 등록 + 첫 백업 + **첫 복구 훈련**(스크래치 DB).
+13. 확인: `curl -sI https://<도메인>/`(HSTS·CSP), 두 기기에서 접속해 백엔드 로그의 클라이언트 IP가 다른지, 로그인 쿠키 `Secure`, `/docs` 404.
+14. 릴리스 게이트 `make security`(`scripts/security-checks.sh all`)가 그 커밋에서 통과했는지 기록(`docs/17`).
+
+### 14.2 `PUBLIC_MIN_CELL` — 운영자 결정 사항
+
+- 코드 기본값 **5**: 공개 화면에서 5 미만 집계 칸은 숨기고, 숨긴 칸이 있으면 비율 대신 "일부 집계 비공개"를 쓴다.
+- 개발 환경은 **1**(숨김 없음, 공개 = 관리자 수치)로 운영자가 결정했다(`docs/12` §3a, 선택지 C). 이 값은 작은 건물·필지 단위에서 특정 소유자의 동의 여부를 추정할 수 있게 한다.
+- 운영 배포 전에 위원회가 **기록으로** 결정한다: 값(1 또는 5 이상), 이유, 결정일. 결정을 `.env`와 회의록에 남기고, 바꾸면 `$DC up -d backend`(재시작)로 반영된다(공개 캐시는 `PUBLIC_CACHE_SECONDS` 안에 갱신).
+- `PUBLIC_RATE_BAND_ENABLED`(기본 false)도 같은 자리에서 결정한다.
+
+### 14.3 산정 정책 워크플로 (초안 → SUPER_ADMIN 승인)
+
+1. 법령·행정기관(구청) 확인 결과를 근거 문서로 준비한다. **시스템은 목표 비율을 제안하지 않는다**(값은 비어 있는 채로 시작).
+2. 시스템 설정 → 목표 동의율 카드 "설정하기"/"목표 동의율 수정"(대화상자) 또는 산정 정책 "새 정책 버전 작성" → 건물 목표(분수, 이상/초과), 토지 목표, 공유자 기준, 근거 법령, **변경 사유**(개인정보 금지) → **초안 저장**. 저장할 때마다 새 버전이 생기며 이전 버전은 바뀌지 않는다.
+3. 다른 SUPER_ADMIN(가능하면 작성자와 다른 사람 — 서버가 강제하지는 않음 ⚠)이 초안을 검토하고 **승인**한다. 승인은 SUPER_ADMIN만, 건물 목표가 없거나 면적 요건을 적용한 초안·더 새 승인 버전이 있으면 거부된다. 승인 = 재구성·재계산.
+4. 감사 로그(`policy.create`, 승인)와 공개 화면의 목표 표시를 확인한다. 승인된 정책이 있어도 차단 사유(소유권 미확인, 목록 미확인 등)가 남아 있으면 계속 잠정이다.
+
+### 14.4 백업 스케줄 · 서버 밖 암호화 사본 · 복구 훈련
+
+- **스케줄**(⚠ 예시, 시험 안 함): 매일 1회 + 큰 작업(가져오기 승인, 정책 승인, 마이그레이션) 직전 수동 1회.
+  ```cron
+  # /etc/cron.d/consent-backup  (운영 서버 사용자 crontab도 가능)
+  30 2 * * *  deploy  cd /srv/consent && COMPOSE_FILES="-f docker-compose.yml -f docker-compose.prod.yml" BACKUP_DIR=/srv/backups scripts/backup.sh >> /var/log/consent-backup.log 2>&1
+  ```
+  `backup.sh`는 `pg_dump -Fc`, 디렉터리 700, 파일 600, `pg_restore --list` 점검(✔). 데이터 구간이 잘린 덤프는 `--list`를 통과할 수 있으므로(✔ `docs/17` §V.1) 복구 훈련이 진짜 확인이다.
+- **서버 밖 사본**: 덤프에는 소유자 이름·암호화 연락처가 있다. 서버 밖으로 보낼 때는 **암호화한 뒤** 보낸다(⚠ 예: `age -r <수신자 공개키> -o x.dump.age x.dump` 또는 `gpg --encrypt --recipient …`). 복호화 키는 `CONNECTION_ENC_KEY`와 **다른 사람·다른 장소**에 둔다. 사본 위치(위원회 보관 매체 등)와 보존 기간(예: 일간 14개, 월간 6개)을 정해 기록한다.
+- **복구 훈련**(분기 1회 권장, 첫 배포 직후 필수): 최신 덤프를 **스크래치 DB**로 복구해 비교한다(✔ 절차, `docs/17` §V.1).
+  ```bash
+  COMPOSE_FILES="-f docker-compose.yml -f docker-compose.prod.yml" TARGET_DB=consent_restore_check CONFIRM=consent_restore_check \
+    scripts/restore.sh /srv/backups/<파일>.dump
+  # 비교: 두 DB에서 표별 행 수, alembic_version, 최신 스냅샷의 건물/토지 분모·동의 수 (docs/17 §V.1의 SQL)
+  $DC exec db dropdb -U "$POSTGRES_USER" consent_restore_check        # 끝나면 지운다(개인정보 사본)
+  ```
+- **운영 DB로 복구**(장애 시): `$DC stop backend frontend` → 현재 DB를 먼저 한 번 더 백업 → `scripts/restore.sh <파일>`(대상 이름 입력 확인) → `$DC up -d backend` → `alembic upgrade head`(덤프가 오래됐으면) → `python -m app.cli recalc` → `$DC up -d frontend`. `restore.sh`는 한 트랜잭션이라 **실패하면 대상 DB가 그대로 남는다**(✔ 스크래치 DB에서 시험). 운영 DB 덮어쓰기 자체는 시험하지 않았다(⚠).
+
+### 14.5 업그레이드 절차 (새 버전 배포)
+
+1. 릴리스 노트(`docs/17` 최신 절)와 새 마이그레이션의 `docs/15` §3.x를 읽는다. "배포 순서 필수"·"백업 후 적용" 표시를 확인.
+2. 릴리스 게이트 통과 확인(`make security`).
+3. 공지(관리자에게 작업 시간), `$DC stop frontend`(관리자 입력 중단) → **백업**(§14.4).
+4. `git pull`(또는 배포본 교체) → `$DC build` → `$DC up -d backend` → `$DC exec backend alembic upgrade head` → `alembic current`가 head인지.
+5. 해당 리비전 절의 "적용 후 확인" SQL·건수 비교.
+6. `$DC exec backend python -m app.cli recalc`(엔진·범위가 바뀐 버전이면 필수, 아니면 해도 무해 — 출력의 분모·잠정 사유를 기록).
+7. `$DC up -d frontend` → 화면 확인(공개 화면, 대시보드, 데이터 검증).
+8. 문제 시 되돌리기: 이전 이미지 + `alembic downgrade <이전 리비전>`(그 리비전 절의 되돌리기 설명 — 일부는 데이터 손실) 또는 §14.4 복구. 되돌리기 전에도 백업.
+
+### 14.6 모니터링 · 로그 보존 (개인정보 없이)
+
+- **헬스**: 백엔드 `/api/health`(프로세스), `/api/health/db`(DB 연결), 프론트 `/robots.txt`. compose 헬스체크가 이미 확인하지만(✔ healthy) **알림은 없다** → 외부에서 `https://<도메인>/api/health/db`를 5분마다 확인하는 감시(예: 기관의 모니터링 도구, 단순 cron + 메일)를 둔다(⚠ 미구성).
+- **디스크**: DB 볼륨·백업 디렉터리 사용량(백업이 디스크를 채우면 DB도 멈춘다).
+- **로그에 남는 것**: 앱 로그·감사에는 비밀번호·TOTP·토큰·API 키·연락처가 남지 않는다(테스트). 그러나 **접근 로그(uvicorn, 프록시)는 URL 전체를 남기고**(✔ `docs/17` §V.3), 관리자 검색 `q=`에는 소유자 이름·지번이 들어갈 수 있다. 클라이언트 IP도 개인정보다. → 접근 로그 보존 **30일 이내**, 서버 관리자만 열람, 외부 로그 서비스로 보낼 때는 쿼리 문자열 제거. Docker 로그 크기 제한 예(⚠): `/etc/docker/daemon.json`에 `{"log-driver":"local","log-opts":{"max-size":"20m","max-file":"5"}}`.
+- **감사 로그**(`audit_logs`, DB 안): 데이터 변경·로그인·연락처 조회·내보내기. 정기적으로(월 1회) 슈퍼관리자가 '변경 이력'에서 이상 조회(대량 연락처 조회, 낯선 시간대 로그인)를 확인한다. 감사 로그 보존 기간은 위원회 결정(개인정보 처리 기록이므로 사업 종료 후 일정 기간 보관 → 삭제).
+- 백엔드는 단일 프로세스이고 레이트리밋·잠금 카운터가 메모리에 있다(§5) — 재시작하면 초기화되므로 재시작 자체를 기록해 둔다.
+
+### 14.7 소유자 개인정보 보관 · 보존 · 삭제
+
+- **무엇이 어디에**: 소유자 이름(`owners.display_name`), 암호화 연락처(`owners.contact_encrypted`), 소재 불명 메모(`whereabouts_note`, 자유 텍스트), 동의 메모·서류 상태(`owner_consents`, 이력 `consent_histories`), 가져오기 미리보기(`import_batches.parsed_rows`, 7일 후 폐기). 덤프·서버 밖 사본에도 같은 내용.
+- **수집 근거·보존 기간은 위원회 결정 사항**이다(`docs/12` §3 "보존 정책 없음(확인 필요)", `docs/03` #4). 결정 전에는 사업(해제 동의 절차) 종료 시점을 기준으로 정하는 것을 권장한다.
+- **삭제 기능은 없다**(소유자 삭제 API 없음, 소유 정보 삭제만 있음). 사업 종료 후 파기는 DB 작업이 필요하다 — ⚠ 아래는 시험하지 않은 예시이며, 반드시 백업 후 **스크래치 복구본에서 먼저** 실행해 결과를 확인한다:
+  ```sql
+  -- 연락처·자유 메모부터 파기(산정에 쓰이지 않음)
+  UPDATE owners SET contact_encrypted = NULL, whereabouts_note = NULL;
+  -- 이름 가명 처리(동의 집계는 owner id로 남음)
+  UPDATE owners SET display_name = '파기된 소유자 ' || left(id::text, 8);
+  ```
+  그다음 보존 기간이 지난 **모든 백업·서버 밖 사본도 파기**하고(덤프에는 원래 이름이 남아 있다) 파기 일시·범위를 기록한다.
+- 정보주체의 열람·정정 요청: 관리자 화면에서 이름·연락처 정정(감사 기록). 삭제 요청은 위 파기 절차를 개인 단위로 적용(⚠).
+
+### 14.8 사고 대응 (한 장 요약)
+
+| 단계 | 할 일 |
+|---|---|
+| 0. 감지 | 감시 알림, 사용자 신고("내가 하지 않은 변경"), 감사 로그 이상, 대량 `429`/로그인 실패 |
+| 1. 격리 (분 단위) | 의심 계정 비활성(시스템 설정 → 사용자 관리) 또는 MFA·비밀번호 재설정(해당 사용자의 모든 세션 종료). 확산 의심이면 `$DC stop frontend`(외부 접근 차단, DB·백엔드는 보존) |
+| 2. 증거 보존 | 즉시 백업(§14.4), `$DC logs --no-color backend frontend > incident-<시각>.log`(이 파일도 개인정보), 감사 로그 기간 조회. 서버를 재시작하기 전에(메모리 카운터 사라짐) |
+| 3. 범위 판단 | 감사 로그로 어떤 소유자의 이름·연락처가 조회/내보내기 되었는지, 어떤 동의 기록이 바뀌었는지(변경 이력) |
+| 4. 키·비밀 교체 | DB 덤프·`.env` 유출 의심 → `CONNECTION_ENC_KEY` 교체(§6.1), `APP_SECRET_KEY` 교체(MFA 재등록, §6), DB 비밀번호 변경, 공공데이터 인증키 재발급 |
+| 5. 복구 | 잘못된 데이터 변경은 변경 이력·가져오기 되돌리기로 복원하거나, 마지막 정상 백업을 스크래치 DB로 복구해 비교 후 필요한 행만 되돌린다. 전체 복구는 §14.4 |
+| 6. 통지 | 개인정보 유출이면 위원회(개인정보 처리 책임자)에 즉시 보고. 법정 신고·정보주체 통지 의무와 기한은 개인정보 보호법에 따라 위원회가 판단(⚠ 이 문서는 법률 판단을 하지 않음) |
+| 7. 사후 | 원인·조치·재발 방지 기록, 이 런북 갱신 |
+
+연락처(역할·이름·전화)는 운영 시작 전에 이 표 아래에 적어 둔다: 서버 관리자 / 슈퍼관리자 2인 / 위원회 개인정보 담당.

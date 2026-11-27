@@ -6,6 +6,7 @@
 #
 # Restoring into the live database REPLACES its contents (--clean --if-exists): stop the backend
 # first (docker compose stop backend) and type the database name to confirm (or CONFIRM=<db>).
+# The restore runs in ONE transaction: on any error nothing is changed (a new target DB stays empty).
 # After a restore run `docker compose exec backend alembic upgrade head` (if the dump is older)
 # and `docker compose exec backend python -m app.cli recalc`.
 set -euo pipefail
@@ -26,6 +27,9 @@ fi
 "${DC[@]}" exec -T db psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -tAc \
   "SELECT 1 FROM pg_database WHERE datname = '$TARGET'" | grep -q 1 \
   || "${DC[@]}" exec -T db createdb -U "$POSTGRES_USER" "$TARGET"
+# --single-transaction: a truncated/corrupt archive (or any error) rolls the whole restore back, so the
+# target keeps its previous contents. Without it a dump cut off in its data section left the target
+# with --clean's drops applied, half the rows, no PK/FK/indexes and alembic_version = head (docs/17 §V.1).
 "${DC[@]}" exec -T db pg_restore -U "$POSTGRES_USER" -d "$TARGET" --clean --if-exists --no-owner \
-  --exit-on-error < "$FILE"
+  --exit-on-error --single-transaction < "$FILE"
 echo "restored $FILE into $TARGET"

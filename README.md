@@ -1,7 +1,7 @@
 # 신영동 너와나우리마을 주거환경개선지구 해제 동의현황 관리 시스템
 
 Backend: FastAPI + PostgreSQL/PostGIS (`backend/`). Frontend: Next.js 15 + TypeScript + Tailwind (`frontend/`).
-문서: `docs/01-overview.md`(문서 목록) · 배포/운영 `docs/15-deployment-operations.md` · 검증 결과 `docs/17-verification-report.md` · 요구사항 추적 `docs/18-rtm.md`.
+문서: `docs/01-overview.md`(문서 목록) · 배포/운영 `docs/15-deployment-operations.md`(운영 런북 §14) · HTTPS 프록시 `docs/15-https-reverse-proxy.md` · 검증 결과 `docs/17-verification-report.md` · 요구사항 추적 `docs/18-rtm.md` · 접근성 점검 `docs/20-accessibility-audit.md`.
 
 > **상태: 개발 완료, 운영 준비 미완료.** 실제 공공데이터 인증키·공식 경계/편입 필지 자료·소유자 명부·행정기관의 산정 기준 확인이 아직 없고, 모든 동의율 규칙은 "잠정 정책 v0"이다(`docs/09`, `docs/17` §5).
 
@@ -21,6 +21,7 @@ docker compose exec backend python -m app.cli create-superadmin --email you@exam
 - 주민 조회 화면(로그인 없음, 조회 전용): <http://localhost:3000/> — 표시명은 `NEXT_PUBLIC_SITE_TITLE`(비밀 아님)로 바꿀 수 있습니다.
 - 브라우저는 3000번 포트만 사용합니다. `/api/*`는 Next가 `BACKEND_URL`(기본 `http://backend:8000`)로 프록시합니다.
 - 호스트의 3000번 포트가 사용 중이면 `FRONTEND_PORT=3100 docker compose up -d frontend`.
+- 개발 compose의 백엔드는 호스트 8000번을 고정으로 씁니다(변수 없음). 같은 호스트에 두 번째 compose 프로젝트를 띄울 때는 `backend`를 `up`하지 말고 `docker compose -p <이름> run --rm backend …`(포트 공개 안 함)나 운영 override(백엔드 미공개)를 쓰세요.
 - 세션 쿠키는 `Secure`입니다. `http://localhost` 밖(LAN IP, 도메인)에서는 HTTPS 없이는 로그인되지 않습니다(`docs/15` §9).
 - API 문서(`/docs`)는 `APP_ENV=dev`일 때만 열립니다(compose 개발 스택 기본값).
 
@@ -56,6 +57,8 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend pyt
 - 클라이언트 IP: Next 서버(`frontend/server.mjs`)가 실제 접속 주소를 `X-Forwarded-For`에 덧붙이고, 백엔드 uvicorn은 `--proxy-headers --forwarded-allow-ips=$FORWARDED_ALLOW_IPS`(compose가 Next 컨테이너 고정 주소 `FRONTEND_IP`로 설정, `*` 금지)로 그 값만 믿습니다. 같은 호스트에서 compose 프로젝트를 하나 더 띄우면 `APP_SUBNET`/`FRONTEND_IP`/`FRONTEND_E2E_IP`를 다르게 지정하세요.
 - HTTPS 리버스 프록시를 앞에 두면 Next가 보는 그 프록시 주소도 `FORWARDED_ALLOW_IPS`에 추가합니다(빠뜨리면 모든 방문자가 한 IP로 보임, `docs/15` §4). `/api/*` 프록시 시간 제한은 `NEXT_PROXY_TIMEOUT_MS`(기본 1,800,000ms = 30분, 구역 동기화 최대 시간).
 - 백엔드는 단일 워커이며 공개 캐시·레이트리밋·로그인 잠금은 프로세스 메모리에 있습니다(재시작하면 초기화).
+- HTTPS: `docs/15-https-reverse-proxy.md`(Caddy 예시 — 자체 서명 인증서로 시험함, 공인 인증서·실제 도메인은 미검증). 첫 배포 체크리스트·키 보관·백업 스케줄·복구 훈련·업그레이드·사고 대응은 `docs/15` §14.
+- 운영 DB(`POSTGRES_DB`)에서 `alembic check`는 PostGIS tiger/topology 확장 표 때문에 항상 차이를 보고합니다. 제거 대상이 그 표들뿐이고 `add_`/`modify_` 항목이 없으면 정상입니다(`docs/15` §3).
 
 ### 마이그레이션 0006~0008 이후
 
@@ -79,7 +82,7 @@ COMPOSE_FILES="-f docker-compose.yml -f docker-compose.prod.yml" scripts/backup.
 TARGET_DB=consent_restore_check scripts/restore.sh backups/<파일>.dump   # 다른 DB로 복구 시험
 ```
 
-백업 파일에는 개인정보(소유자 이름, 암호화된 연락처)가 들어 있습니다. 암호화해서 서버 밖에도 보관하고, 연락처를 읽는 데 필요한 `CONNECTION_ENC_KEY`는 덤프와 따로 보관하세요. 운영 DB로 복구할 때는 백엔드를 먼저 멈추고(대상 DB 이름 확인 입력), 복구 후 `alembic upgrade head`와 `app.cli recalc`를 실행합니다. `restore.sh`는 단일 트랜잭션이 아니어서 실패하면 일부만 복구된 상태가 남을 수 있습니다. 검증된 것은 다른(스크래치) DB로의 복구뿐입니다.
+백업 파일에는 개인정보(소유자 이름, 암호화된 연락처)가 들어 있습니다. 암호화해서 서버 밖에도 보관하고, 연락처를 읽는 데 필요한 `CONNECTION_ENC_KEY`는 덤프와 따로 보관하세요. 운영 DB로 복구할 때는 백엔드를 먼저 멈추고(대상 DB 이름 확인 입력), 복구 후 `alembic upgrade head`와 `app.cli recalc`를 실행합니다. `restore.sh`는 한 트랜잭션으로 복구하므로 덤프가 잘렸거나 손상되면 대상 DB가 그대로 남습니다(종료 코드 1). 검증된 것은 다른(스크래치) DB로의 백업→복구 왕복과 손상 덤프 시험뿐입니다(`docs/17` §V.1). 스케줄·서버 밖 암호화 사본·복구 훈련은 `docs/15` §14.4.
 
 ## 환경변수
 
