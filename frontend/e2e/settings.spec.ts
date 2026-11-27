@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import * as OTPAuth from "otpauth";
 import { ADMIN_ROLE, SUPER, csrf, sessions, useSeededDatabase } from "./helpers";
 
@@ -24,6 +24,14 @@ async function publicSummary(ctx: BrowserContext): Promise<Pub | null> {
   if (res.status() === 429) return null;
   expect(res.status()).toBe(200);
   return (await res.json()) as Pub;
+}
+
+/** SCREENSHOTS=1: saves a screen for docs/design-system/screens (item N). */
+async function shoot(page: Page, name: string) {
+  if (!process.env.SCREENSHOTS) return;
+  await page.evaluate(() => document.querySelectorAll("nextjs-portal").forEach((e) => e.remove()));
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `test-results/screens/${name}.png`, fullPage: true });
 }
 
 /** Admin view of the latest snapshot (not rate limited, not cached). */
@@ -69,6 +77,8 @@ test("policy: typed draft, explicit approval, public summary stays 잠정 until 
   const page = await ctx.newPage();
   await page.goto("/admin/settings");
   await expect(page.getByText("기본(잠정) 정책 — 승인된 정책 없음")).toBeVisible();
+  await expect(page.getByTestId("target-empty")).toContainText("목표 동의율이 아직 설정되지 않았습니다");
+  await shoot(page, "settings-target-empty-1280");
 
   await page.getByRole("button", { name: "새 정책 버전 작성" }).click();
   const form = page.getByRole("form", { name: "새 정책 버전" });
@@ -154,6 +164,71 @@ test("policy: typed draft, explicit approval, public summary stays 잠정 until 
 
   await page.goto("/admin/validation");
   await expect(page.getByTestId("count-parcels_without_ownership")).toHaveText("0");
+  await ctx.close();
+});
+
+test("목표 동의율 (N): edit through the guided dialog = a new version, approve, the target reaches the public summary", async ({ browser }) => {
+  // continues from the previous test: version 1 (1/2 초과, typed by that test) is approved and the
+  // result is OFFICIAL. 3/4 below is a TEST value typed through the % shortcut, never a product default.
+  const ctx = await contextFor(browser, SUPER);
+  const page = await ctx.newPage();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/admin/settings");
+  const card = page.getByTestId("target-card");
+  await expect(card.getByTestId("target-value")).toHaveText("50% 초과 (1/2)");
+  await card.getByRole("button", { name: "목표 동의율 수정" }).click();
+  const dlg = page.getByRole("dialog", { name: "목표 동의율 수정" });
+  // prefilled only from the user's own approved version, explicitly labelled; the reason is empty
+  await expect(dlg.getByLabel("시작 값")).toHaveValue("1");
+  await expect(dlg.getByText("이전 버전 값", { exact: true })).toBeVisible();
+  await expect(dlg.getByLabel("목표 동의율 분자", { exact: true })).toHaveValue("1");
+  await expect(dlg.getByLabel("변경 사유 (필수, 500자 이하)")).toHaveValue("");
+  await dlg.getByLabel("퍼센트로 입력 (정수만)").fill("33.3");
+  await dlg.getByRole("button", { name: "분수로 바꾸기" }).click();
+  await expect(dlg.getByText(/퍼센트는 1~100 사이의 정수/)).toBeVisible();
+  await dlg.getByLabel("퍼센트로 입력 (정수만)").fill("75");
+  await dlg.getByRole("button", { name: "분수로 바꾸기" }).click();
+  await expect(dlg.getByLabel("목표 동의율 분모", { exact: true })).toHaveValue("4");
+  await expect(dlg.getByText("= 75%").first()).toBeVisible(); // the joint threshold 3/4 typed earlier echoes too
+  await dlg.getByRole("radio", { name: /^이상/ }).check();
+  await expect(dlg.getByTestId("rule-example")).toContainText("80명 중 60명이면 달성");
+  await expect(dlg.getByTestId("target-diff")).toContainText("1개 항목 변경");
+  await dlg.getByLabel("변경 사유 (필수, 500자 이하)").fill("e2e: 목표 변경 시험");
+  await dlg.evaluate((el) => el.scrollTo(0, 0));
+  await shoot(page, "settings-target-dialog-top-1280");
+  await dlg.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await shoot(page, "settings-target-dialog-diff-1280");
+  await dlg.getByRole("button", { name: "저장 후 승인" }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText("승인하면 사용자 대시보드의 목표 동의율이 바뀝니다. 계산 결과의 정책 버전이 바뀌며 과거 기록은 이전 버전으로 남습니다.");
+  await confirm.getByRole("button", { name: "승인 확인" }).click();
+  await expect(page.getByTestId("target-notice")).toContainText("목표 동의율이 50% 초과 (1/2) → 75% 이상 (3/4)(으)로 바뀌었습니다");
+  await expect(card.getByTestId("target-value")).toHaveText("75% 이상 (3/4)");
+  await expect(card).toContainText("승인됨 · 정책 버전 2");
+  await expect(card).toContainText("e2e: 목표 변경 시험");
+  // version 1 is still listed unchanged (immutable history)
+  const rows = page.getByRole("table", { name: "정책 버전 목록" });
+  await expect(rows.getByRole("row").filter({ hasText: "1/2 (50.00%)" })).toHaveCount(1);
+  await shoot(page, "settings-target-approved-1280");
+
+  expect((await snapshot(ctx)).policy_version).toBe(2);
+  let pub: Pub | null = null;
+  await expect
+    .poll(async () => (pub = await publicSummary(ctx))?.target_ratio ?? null, { timeout: 15_000, intervals: [500, 1_000] })
+    .toBe(0.75);
+  expect(pub!.official_status).toBe("OFFICIAL");
+
+  // the admin 종합 대시보드 summary (and no horizontal scroll at 375)
+  await page.goto("/admin");
+  const summary = page.getByTestId("target-summary");
+  await expect(summary).toContainText("75% 이상 (3/4)");
+  await expect(summary).toContainText("정책 버전 2");
+  await expect(summary.getByRole("link", { name: "목표 동의율 보기·수정" })).toHaveAttribute("href", "/admin/settings#target-rate");
+  await page.setViewportSize({ width: 375, height: 800 });
+  await expect(summary).toBeVisible();
+  await expect(page.getByTestId("work-queue")).toBeVisible();
+  // the summary itself never overflows a 375px screen
+  await expect.poll(() => summary.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
   await ctx.close();
 });
 

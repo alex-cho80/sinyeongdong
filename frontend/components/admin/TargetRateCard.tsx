@@ -170,7 +170,7 @@ export function TargetRateCard({ data }: { data: PoliciesResponse }) {
                 setApproveError(null);
                 setApproving(true);
               }}>
-                {`초안 버전 ${pending.version} 승인`}
+                {`초안 승인 (버전 ${pending.version})`}
               </Button>
               <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={() => setDialog({ source: pending.version })}>
                 이 초안에서 고쳐 새 버전 만들기

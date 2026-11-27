@@ -233,7 +233,7 @@ describe("목표 동의율 card + dialog (settings)", () => {
     expect(pending).toHaveTextContent("승인 대기 중인 초안 — 정책 버전 2");
     expect(pending).toHaveTextContent("75% 이상 (3/4)");
     expect(pending).toHaveTextContent("사유: 검토용 초안");
-    await user.click(within(pending).getByRole("button", { name: "초안 버전 2 승인" }));
+    await user.click(within(pending).getByRole("button", { name: "초안 승인 (버전 2)" }));
     const confirm = await screen.findByRole("alertdialog");
     expect(confirm).toHaveTextContent(TARGET_APPROVE_CONSEQUENCE);
     await user.click(within(confirm).getByRole("button", { name: "승인 확인" }));

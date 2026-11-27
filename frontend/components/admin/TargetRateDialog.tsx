@@ -363,7 +363,7 @@ export function TargetRateDialog({
           <form aria-label={title} noValidate onSubmit={(e) => e.preventDefault()} className="space-y-4">
             <div className="flex flex-wrap items-end gap-3 rounded-md border border-border bg-pub-bg p-3">
               <div className="space-y-1">
-                <label htmlFor={`${id}-src`} className="text-sm font-medium">
+                <label htmlFor={`${id}-src`} className="block text-sm font-medium">
                   시작 값
                 </label>
                 <select id={`${id}-src`} value={source ?? ""} onChange={(e) => chooseSource(e.target.value)}
