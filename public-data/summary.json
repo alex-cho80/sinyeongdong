@@ -1,0 +1,99 @@
+{
+  "generated_at": "2026-11-27T23:05:00+00:00",
+  "mock_data": false,
+  "policy": {
+    "approved": true,
+    "provisional": true
+  },
+  "schema_version": 1,
+  "summary": {
+    "as_of": "2026-11-28",
+    "basis_note": "건물 동의율(건물·호 소유자)과 토지 동의율(토지 소유자 수)을 따로 산정합니다. 한 사람의 동의는 한 번 입력되어 그 사람이 속한 두 동의율에 모두 반영됩니다. 의사 확인 기준 동의율 = 동의 의사가 확인된 대상 ÷ 전체 산정 대상(미확인·보류·비동의 포함). 공식(잠정) 동의율 = 승인된 정책과 검증된 동의서 기준으로 산정하며, 정책 미승인·소유권 미확인 상태이면 산정 불가 또는 잠정 값입니다. 일부 집계는 개인 식별 방지를 위해 표시하지 않습니다.",
+    "building": {
+      "additional_needed": null,
+      "counts": {
+        "agree": 116,
+        "disagree": {
+          "lt": 5,
+          "suppressed": true
+        },
+        "pending": {
+          "lt": 5,
+          "suppressed": true
+        },
+        "unknown": 0
+      },
+      "intent_rate": null,
+      "intent_rate_band": null,
+      "land_basis": null,
+      "official_rate": null,
+      "population": "BUILDING",
+      "provisional_reasons": [
+        "편입 필지 목록 미확인 (잠정)"
+      ],
+      "rate_all": null,
+      "status": "PROVISIONAL",
+      "suppressed": true,
+      "target": {
+        "den": 4,
+        "num": 3,
+        "op": "GTE"
+      },
+      "target_ratio": null,
+      "trend": [],
+      "unassigned_assets": 108,
+      "voter_units": null
+    },
+    "buildings": 117,
+    "by_housing_type": [
+      {
+        "count": 117,
+        "type": "미분류"
+      }
+    ],
+    "data_source": "REAL",
+    "dwellings": 128,
+    "dwellings_unknown_buildings": 0,
+    "exclusive_units": 148,
+    "exclusive_units_buildings": 19,
+    "households": 125,
+    "households_unknown_buildings": 0,
+    "households_zero_buildings": 95,
+    "land": {
+      "additional_needed": null,
+      "counts": {
+        "agree": {
+          "lt": 5,
+          "suppressed": true
+        },
+        "disagree": 0,
+        "pending": 0,
+        "unknown": 0
+      },
+      "intent_rate": null,
+      "intent_rate_band": null,
+      "land_basis": "BUILDINGLESS",
+      "official_rate": null,
+      "population": "LAND",
+      "provisional_reasons": [
+        "편입 필지 목록 미확인 (잠정)"
+      ],
+      "rate_all": null,
+      "status": "PROVISIONAL",
+      "suppressed": true,
+      "target": {
+        "den": 10,
+        "num": 3,
+        "op": "GTE"
+      },
+      "target_ratio": null,
+      "trend": [],
+      "unassigned_assets": 8,
+      "voter_units": null
+    },
+    "min_cell": 5,
+    "parcels": 156,
+    "public_agency_excluded": true,
+    "updated_at": "2026-11-27T22:59:00Z"
+  }
+}
