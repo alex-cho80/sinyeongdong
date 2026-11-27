@@ -561,9 +561,11 @@ def test_existing_kinds_still_work(sclient, login_as, world):
 
 
 def test_sample_file_previews_cleanly(sclient, login_as, up, world):
+    import os
     from pathlib import Path
 
-    p = Path(__file__).resolve().parents[3] / "docs" / "samples" / "owner-roster-sample.csv"
+    root = Path(os.environ.get("REPO_ROOT") or Path(__file__).resolve().parents[3])
+    p = root / "docs" / "samples" / "owner-roster-sample.csv"
     if not p.exists():
         pytest.skip("repository not mounted")
     r = up(login_as(), p.read_bytes())
