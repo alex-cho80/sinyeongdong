@@ -153,6 +153,50 @@ export function useUnitList(buildingId: string | null, params: ListParams) {
   });
 }
 
+// ---- (F) every 호 across buildings ------------------------------------------------
+export interface UnitAcross extends Unit {
+  building_name: string | null;
+  building_register_id: string;
+  building_parcel_address: string | null;
+}
+
+export type OwnerState = "all" | "none" | "assigned";
+/** "" = any; "NONE" = no consent target yet (no owner / not in the calculation) */
+export type IntentFilter = "" | "AGREE" | "DISAGREE" | "PENDING" | "UNKNOWN" | "NONE";
+
+export interface UnitFilters {
+  owner: OwnerState;
+  intent: IntentFilter;
+}
+
+export interface UnitsAcrossPage {
+  items: UnitAcross[];
+  total: number;
+  summary: { units: number; owner_missing: number; agree: number };
+}
+
+export function useAllUnits(params: ListParams, filters: UnitFilters, enabled = true) {
+  return useQuery({
+    queryKey: [...ASSET_KEYS.units, "all", params, filters] as const,
+    queryFn: () => {
+      const q = new URLSearchParams(listQuery(params));
+      if (filters.owner !== "all") q.set("owner", filters.owner);
+      if (filters.intent) q.set("intent", filters.intent);
+      return apiFetch<UnitsAcrossPage>(`/api/admin/assets/units?${q}`, { cache: "no-store" });
+    },
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** "김소유" -> "김*유", "김철" -> "김*": names in the cross-building list are shown masked. */
+export function maskName(name: string): string {
+  const c = Array.from(name.trim());
+  if (c.length <= 1) return c.join("");
+  if (c.length === 2) return `${c[0]}*`;
+  return `${c[0]}${"*".repeat(c.length - 2)}${c[c.length - 1]}`;
+}
+
 export function useBuilding(id: string | null) {
   return useQuery({
     queryKey: [...ASSET_KEYS.buildings, "one", id] as const,

@@ -2,7 +2,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import delete, select
+from sqlalchemy import String, cast, delete, exists, func, literal, select
 from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -33,6 +33,7 @@ from app.schemas.admin import (
     ParcelOut,
     ParcelUpdate,
     UnitCreate,
+    UnitAcrossPage,
     UnitListOut,
     UnitOut,
     UnitUpdate,
@@ -342,6 +343,93 @@ def list_units(
         default_sort=BuildingUnit.created_at.asc(), page=page, page_size=page_size,
     )
     return {"items": _unit_owner_consent(db, list(rows)), "total": total}
+
+
+# ---- (F) every 호 across buildings ---------------------------------------------
+UNITS_ALL_SORT = {
+    "building": (Building.register_id,),
+    "dong": (BuildingUnit.dong,),
+    "ho": (BuildingUnit.ho,),
+    "created_at": (BuildingUnit.created_at,),
+}
+_INTENTS = ("AGREE", "DISAGREE", "PENDING", "UNKNOWN")
+
+
+def _unit_has_owner():
+    return exists().where(Ownership.asset_type == AssetType.UNIT, Ownership.asset_id == BuildingUnit.id)
+
+
+def _unit_intent(intent: str):
+    key = func.concat(literal("UNIT:"), cast(BuildingUnit.id, String))
+    return (exists().where(VoterUnitRow.active.is_(True), VoterUnitRow.asset_ids.has_key(key),
+                           ConsentRecord.voter_id == VoterUnitRow.voter_id,
+                           ConsentRecord.intent == intent))
+
+
+def _unit_any_consent():
+    key = func.concat(literal("UNIT:"), cast(BuildingUnit.id, String))
+    return exists().where(VoterUnitRow.active.is_(True), VoterUnitRow.asset_ids.has_key(key),
+                          ConsentRecord.voter_id == VoterUnitRow.voter_id)
+
+
+@router.get("/units", response_model=UnitAcrossPage)
+def list_all_units(
+    building_id: uuid.UUID | None = None,
+    owner: str | None = Query(default=None, pattern="^(all|none|assigned)$"),
+    intent: str | None = Query(default=None, pattern="^(AGREE|DISAGREE|PENDING|UNKNOWN|NONE)$"),
+    q: str | None = Query(default=None, max_length=200),
+    sort: str | None = Query(default=None, max_length=40),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    _: User = Depends(READ),
+    db: Session = Depends(get_session),
+):
+    """Every 호 across buildings with its owners (names, never contact) and consent row — the same
+    row shape as ``/buildings/{id}/units`` — plus its building's name / register id / lot address.
+    Filters: building, owner state (none / assigned), consent intent (NONE = no consent target yet).
+    ``summary`` counts the building filter's units: all, without an owner, with 동의."""
+    base = select(BuildingUnit).join(Building, Building.id == BuildingUnit.building_id)
+    if building_id is not None:
+        base = base.where(BuildingUnit.building_id == building_id)
+    summary = {
+        "units": db.scalar(select(func.count()).select_from(base.subquery())) or 0,
+        "owner_missing": db.scalar(select(func.count()).select_from(
+            base.where(~_unit_has_owner()).subquery())) or 0,
+        "agree": db.scalar(select(func.count()).select_from(
+            base.where(_unit_intent("AGREE")).subquery())) or 0,
+    }
+    stmt = base
+    if owner == "none":
+        stmt = stmt.where(~_unit_has_owner())
+    elif owner == "assigned":
+        stmt = stmt.where(_unit_has_owner())
+    if intent == "NONE":
+        stmt = stmt.where(~_unit_any_consent())
+    elif intent is not None:
+        stmt = stmt.where(_unit_intent(intent))
+    cond = search_clause(q, [BuildingUnit.dong, BuildingUnit.ho, Building.name, Building.register_id])
+    if cond is not None:
+        stmt = stmt.where(cond)
+    if sort:
+        cols = UNITS_ALL_SORT.get(sort.lstrip("-"))
+        if cols is None:
+            raise HTTPException(status_code=422, detail="invalid sort")
+        order = [c.desc() if sort.startswith("-") else c.asc() for c in cols]
+    else:
+        order = [Building.register_id.asc(), BuildingUnit.dong.asc(), BuildingUnit.ho.asc()]
+    total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+    rows = list(db.scalars(stmt.order_by(*order, BuildingUnit.id)
+                           .limit(page_size).offset((page - 1) * page_size)))
+    bids = list({u.building_id for u in rows})
+    buildings = {b.id: b for b in db.scalars(select(Building).where(Building.id.in_(bids)))} if bids else {}
+    pids = _parcel_ids(db, bids)
+    addrs = _addresses(db, [p for ps in pids.values() for p in ps])
+    items = []
+    for row in _unit_owner_consent(db, rows):
+        b = buildings[row["building_id"]]
+        items.append({**row, "building_name": b.name, "building_register_id": b.register_id,
+                      "building_parcel_address": _first_address(pids[b.id], addrs)})
+    return {"items": items, "total": total, "summary": summary}
 
 
 @router.post("/buildings/{building_id}/units", response_model=UnitOut, status_code=201)

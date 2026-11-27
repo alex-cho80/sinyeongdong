@@ -533,12 +533,16 @@ export function ConsentTable({ caps, editor }: { caps: Capabilities; editor: Edi
                   {filters.buildingId || filters.parcelId || filters.intent ? (
                     "조건에 맞는 동의 대상이 없습니다."
                   ) : (
-                    <span data-testid="consents-empty-hint">
-                      동의 대상은 소유자에서 만들어집니다. 소유자를 먼저 지정하세요 →{" "}
-                      <a href="/admin/units" className="font-medium text-primary underline-offset-4 hover:underline">
-                        세대 및 전유부 관리
+                    <span data-testid="consents-empty-hint" className="flex flex-col items-center gap-3">
+                      <span className="text-base font-medium text-foreground">동의 대상은 소유자에서 만들어집니다. 소유자를 먼저 지정하세요.</span>
+                      <a
+                        href="/admin/units"
+                        data-testid="consents-empty-cta"
+                        className="inline-flex h-11 items-center rounded-md bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        세대 및 전유부 관리로 가기 →
                       </a>
-                      에서 호마다 소유자를 지정하면 여기와 세대 목록에서 동의를 입력할 수 있습니다.
+                      <span>호마다 소유자를 지정하면 여기와 세대 목록에서 동의를 입력할 수 있습니다.</span>
                     </span>
                   )}
                 </td>

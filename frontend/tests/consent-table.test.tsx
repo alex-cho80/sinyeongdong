@@ -782,5 +782,6 @@ describe("(C) empty state points to the 세대 list", () => {
     const hint = await screen.findByTestId("consents-empty-hint");
     expect(hint).toHaveTextContent("소유자를 먼저 지정하세요");
     expect(within(hint).getByRole("link", { name: /세대 및 전유부 관리/ })).toHaveAttribute("href", "/admin/units");
+    expect(within(hint).getByTestId("consents-empty-cta")).toHaveClass("bg-primary"); // (F) a prominent button-like link
   });
 });

@@ -374,3 +374,9 @@ Alembic(스크래치 DB): `upgrade head` → `alembic check` "No new upgrade ope
 | 공유지연명 참고값(0010) | 필지별 공유인 수·소유구분 등급만 저장, 소유자 미생성, 산정 입력 아님(동의율 불변 테스트). 경고 `co_owner_count_mismatch`·`public_land_private_owner`, 토지 목록 열, 소유 정보 대화상자 힌트, 동의 표 참고 문구. 성공 봉투는 **실데이터 미검증** |
 
 게이트(자체 프로젝트 `pmf`, 개발 스택·DB 손대지 않음): `scripts/security-checks.sh all` → `GATE_EXIT=0` — 백엔드(저장소 스캔 강제) `1182 passed, 1 warning in 170.09s`, Vitest `Test Files 28 passed (28)`·`Tests 389 passed (389)`, tsc 통과, 빌드 점검 `73 PASS / 0 FAIL`. 마이그레이션 왕복(head 0010, 단계별 downgrade/upgrade) 후 `alembic check` "No new upgrade operations detected." Playwright e2e는 이번 라운드에서 실행하지 않음(백엔드·단위 테스트로 검증).
+
+### 12.1 세대 화면 기본 목록 ((F), 전체 호)
+
+건축물을 고르지 않아도 `/admin/units`가 모든 호를 보여 준다(`GET /api/admin/assets/units`: 건물·동·호·소유자 상태·동의 상태, 필터·정렬·페이지, 요약 "호 N · 소유자 미지정 N · 동의 N", 이름 가림, 768px 미만 카드). 건축물을 고르면 예전 건축물별 화면. 동의 대상자 관리의 빈 상태는 눈에 띄는 이동 버튼. 전유면적 칸은 모델에 저장값이 없어 넣지 않았다.
+
+게이트(`pmf`): `scripts/security-checks.sh all` → `GATE_EXIT=0` — 백엔드 `1189 passed, 1 warning in 170.56s`, Vitest `Test Files 29 passed (29)`·`Tests 394 passed (394)`, tsc 통과, 빌드 점검 `73 PASS / 0 FAIL`. Playwright: `Running 46 tests` → `39 passed, 1 failed, 1 skipped, 5 did not run`. 실패는 `map.spec.ts` "one unit differing makes the parcel MIXED" 의 캔버스 픽셀(빗금) 검사로, **이번 변경 전 커밋 `ff88458`에서도 같은 단계에서 실패**한다(별도 프로젝트 `pmf2`, 같은 결과) — 이번 라운드의 회귀가 아니다(원인 미조사). 그 테스트 때문에 돌지 않은 지도 테스트 5개는 이 테스트를 뺀 실행에서 `9 passed`. 새 e2e "(F) without picking a building …" 통과.

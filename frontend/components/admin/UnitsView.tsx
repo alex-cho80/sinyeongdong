@@ -9,7 +9,19 @@ import { ListToolbar } from "@/components/admin/list-controls";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { apiFetch } from "@/lib/api";
-import { adminErrorMessage, canWriteAssets, fieldErrors, invalidateAssets, useBuilding, useListParams, useUnitList, type AssetOption, type Unit } from "@/lib/assets";
+import {
+  adminErrorMessage,
+  canWriteAssets,
+  fieldErrors,
+  invalidateAssets,
+  useBuilding,
+  useListParams,
+  useUnitList,
+  type AssetOption,
+  type IntentFilter,
+  type OwnerState,
+  type Unit,
+} from "@/lib/assets";
 import { useSession } from "@/lib/session";
 import { UnitsTable } from "@/components/admin/UnitsTable";
 
@@ -79,7 +91,24 @@ function UnitDialog({ buildingId, unit, onClose, onSaved }: { buildingId: string
   );
 }
 
-/** 세대 및 전유부 관리: pick a building, then its units. 대장 세대·가구 수 and registered units are shown apart. */
+const OWNER_OPTIONS: [OwnerState, string][] = [
+  ["all", "전체"],
+  ["none", "소유자 미지정"],
+  ["assigned", "소유자 지정됨"],
+];
+const INTENT_OPTIONS: [IntentFilter, string][] = [
+  ["", "전체"],
+  ["AGREE", "동의"],
+  ["DISAGREE", "비동의"],
+  ["PENDING", "보류"],
+  ["UNKNOWN", "미회신"],
+  ["NONE", "입력 불가(소유자 없음)"],
+];
+
+/**
+ * 세대 및 전유부 관리. By default every 호 across buildings (owner state, consent, filters, counts);
+ * picking a building narrows to that building's units with 대장 세대·가구 수 shown apart.
+ */
 export function UnitsView() {
   const { user } = useSession();
   const canWrite = canWriteAssets(user);
@@ -89,10 +118,15 @@ export function UnitsView() {
   const units = useUnitList(building?.id ?? null, list.params);
   const [editor, setEditor] = useState<{ unit: Unit | null } | null>(null);
   const [status, setStatus] = useState("");
+  const [owner, setOwner] = useState<OwnerState>("all");
+  const [intent, setIntent] = useState<IntentFilter>("");
 
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-semibold">세대 및 전유부 관리</h1>
+      <p className="text-sm text-muted-foreground">
+        호마다 소유자를 지정하면 그 자리에서 동의 상태를 입력할 수 있습니다. 소유자는 직접 지정해야 하며 자동으로 만들지 않습니다. 미회신은 비동의가 아닙니다.
+      </p>
       <div className="max-w-xl">
         <AssetPicker
           kind="buildings"
@@ -103,10 +137,52 @@ export function UnitsView() {
             list.setQ("");
           }}
         />
+        <p className="mt-1 text-xs text-muted-foreground">건축물을 고르지 않으면 모든 건축물의 호를 보여 줍니다. 고르면 그 건축물만 봅니다.</p>
       </div>
 
       {!building ? (
-        <p className="rounded-md border border-border bg-surface p-6 text-center text-sm text-muted-foreground">건축물을 검색해 선택하면 전유부 목록이 나타납니다.</p>
+        <section aria-label="전체 호" className="space-y-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="space-y-1 text-sm">
+              <span className="block font-medium">소유자 상태</span>
+              <select
+                aria-label="소유자 상태"
+                value={owner}
+                onChange={(e) => {
+                  setOwner(e.target.value as OwnerState);
+                  list.setPage(1);
+                }}
+                className="h-10 rounded-md border border-input bg-surface px-3"
+              >
+                {OWNER_OPTIONS.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1 text-sm">
+              <span className="block font-medium">동의 상태</span>
+              <select
+                aria-label="동의 상태 필터"
+                value={intent}
+                onChange={(e) => {
+                  setIntent(e.target.value as IntentFilter);
+                  list.setPage(1);
+                }}
+                className="h-10 rounded-md border border-input bg-surface px-3"
+              >
+                {INTENT_OPTIONS.map(([v, l]) => (
+                  <option key={v || "all"} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <ListToolbar label="호 검색" placeholder="동·호 또는 건물명" onSearch={list.setQ} pageSize={list.params.pageSize} onPageSize={list.setPageSize} />
+          </div>
+          <UnitsTable buildingId={null} params={list.params} filters={{ owner, intent }} onSort={list.toggleSort} onPage={list.setPage} />
+        </section>
       ) : (
         <>
           <section aria-label="세대·가구 수와 전유부 수" className="grid gap-3 sm:grid-cols-3">
@@ -140,9 +216,6 @@ export function UnitsView() {
           </div>
           {user && !canWrite && <p className="text-sm text-muted-foreground">현재 권한으로는 열람만 할 수 있습니다.</p>}
 
-          <p className="text-sm text-muted-foreground">
-            호마다 소유자를 지정하면 그 자리에서 동의 상태를 입력할 수 있습니다. 소유자는 직접 지정해야 하며 자동으로 만들지 않습니다. 미회신은 비동의가 아닙니다.
-          </p>
           <UnitsTable buildingId={building.id} params={list.params} onSort={list.toggleSort} onPage={list.setPage} onEdit={(u) => setEditor({ unit: u })} />
         </>
       )}

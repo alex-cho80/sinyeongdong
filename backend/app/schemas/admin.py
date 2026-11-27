@@ -146,6 +146,25 @@ class UnitListOut(UnitOut):
     consent: dict | None = None
 
 
+class UnitAcrossOut(UnitListOut):
+    """(F) A 호 in the cross-building list: the per-building row plus its building's label fields."""
+    building_name: str | None = None
+    building_register_id: str
+    building_parcel_address: str | None = None
+
+
+class UnitsSummary(BaseModel):
+    units: int
+    owner_missing: int
+    agree: int
+
+
+class UnitAcrossPage(BaseModel):
+    items: list[UnitAcrossOut]
+    total: int
+    summary: UnitsSummary
+
+
 # ---- owners -----------------------------------------------------------------
 WHEREABOUTS_NOTE_REQUIRED = "whereabouts_note is required when whereabouts_unknown is true"
 WHEREABOUTS_ROLES = frozenset({"ADMIN", "SUPER_ADMIN"})

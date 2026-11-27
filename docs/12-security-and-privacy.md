@@ -31,7 +31,7 @@
 |---|---|
 | 주민등록번호 미수집 | 컬럼·스키마 없음, 요청에 RRN 형태 필드가 오면 거부, 저장값 패턴 스캔 테스트 |
 | 소유자 연락처 | `CONNECTION_ENC_KEY` Fernet 암호화 저장. ADMIN/SUPER_ADMIN만 소유자 목록·상세에서 볼 수 있고(화면은 마스킹 후 행별 보기), 그 조회는 `owner.view_pii`로 감사(페이지당 1행). 현재 키로 복호화할 수 없는 연락처는 값 없이 `contact_unreadable: true`("연락처를 복호화할 수 없음 — 암호키 확인")로 내려가고 `owner.contact_unreadable`(건수만)로 감사. 화면 마스킹은 지역·통신사 번호 + 끝 4자리(`02-****-5678`, `010-****-5678`). 검색·정렬 불가, 내보내기 제외 |
-| 소유자 이름 | 관리자 화면·이름 포함 보고서(ADMIN/SUPER만)에만. 세대 목록(`GET /api/admin/assets/buildings/{id}/units`)도 호마다 소유자 이름을 보여 준다(모든 관리 역할, 연락처 없음 — `test_pii_exposure`의 허용 목록에 `assets.units` 추가) |
+| 소유자 이름 | 관리자 화면·이름 포함 보고서(ADMIN/SUPER만)에만. 세대 목록(`GET /api/admin/assets/buildings/{id}/units`)도 호마다 소유자 이름을 보여 준다(모든 관리 역할, 연락처 없음 — `test_pii_exposure`의 허용 목록에 `assets.units` 추가). 건축물을 고르지 않은 전체 호 목록(`GET /api/admin/assets/units`, (F))도 같은 권한·같은 행 모양(이름만, 연락처 없음 — 허용 목록 `assets.units.all`)이며 화면은 이름을 가려 보여 준다(`김*유`). 목록 조회는 소유자를 만들지 않는다 |
 | 연속지적도(2D 데이터 API) 응답 | 도형과 PNU만 사용. 주소·공시지가 등 속성은 저장·감사·보고에 넣지 않음(테스트 `test_apply_stores_validated_geometry_with_its_source_and_is_idempotent`) |
 | 공유지연명정보(V-World cnrdlnList) | **건수만** 사용(사용자 승인 D′). 공식 명세에도 성명·주소·지분이 없다(`docs/04` §3a). 필지별 공유인 수와 소유구분 등급만 저장(0010), 공유인일련번호·법정동·지번·기준일은 읽지도 저장하지도 않음, 소유자 행을 만들지 않음. 실행은 ADMIN/SUPER만(CSRF, 기본 미리 확인), 감사 `connections.co_owner_ref.fetch`는 건수만(PNU·코드 없음). 테스트 `test_apply_stores_only_counts_and_class_and_is_idempotent`, `test_no_extra_fields_are_stored_anywhere` |
 | 세대 화면의 소유자 지정 | 이름은 사람이 입력(주민등록번호 칸 없음), 연락처는 ADMIN/SUPER만 선택 입력(암호화), 검증 여부는 명시적으로 선택. 자동·익명 소유자 생성 없음 |

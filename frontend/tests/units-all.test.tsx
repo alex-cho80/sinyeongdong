@@ -1,0 +1,112 @@
+/** (F) 세대 및 전유부 관리 is useful by default: every 호 across buildings, counts, filters, masked owner
+ * names, consent inline once an owner exists, a prominent 소유자 지정; cards on narrow screens. */
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UnitsView } from "@/components/admin/UnitsView";
+import { setCsrfToken } from "@/lib/api";
+import { maskName } from "@/lib/assets";
+import { json, stubFetch, type Call } from "./admin-mock";
+import { renderWithClient } from "./render";
+
+const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), message: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }));
+
+beforeEach(() => setCsrfToken(null));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const consent = (over: Record<string, unknown> = {}) => ({
+  voter_id: "V-1", jibun: "신영동 214-39", building_name: "가빌라", housing_type: "MULTI_UNIT", dong: "가", ho: "101",
+  owner_display_name: "김소유", excluded: false, unit_reasons: [], active: true, intent: "UNKNOWN",
+  document_submitted: false, document_verified: false, confirmed_on: null, agreed_on: null, method: null, note: null,
+  joint_agree_count: null, joint_total_count: null, owner_count: 1, updated_by: null, updated_at: null, version: 1, ...over,
+});
+const unit = (over: Record<string, unknown> = {}) => ({
+  id: "u1", building_id: "b1", dong: "가", ho: "101", register_unit_id: null, source: "API",
+  created_at: "2026-11-27T00:00:00Z", updated_at: "2026-11-27T00:00:00Z", owners: [], consent: null,
+  building_name: "가빌라", building_register_id: "R-A", building_parcel_address: "서울특별시 종로구 신영동 214-39", ...over,
+});
+const ITEMS = [
+  unit({ owners: [{ owner_id: "o1", display_name: "김소유" }], consent: consent() }),
+  unit({ id: "u2", building_id: "b2", dong: null, ho: "201", building_name: null, building_register_id: "R-B", building_parcel_address: "서울특별시 종로구 신영동 214-40" }),
+];
+
+function setup(handler: (c: Call) => Response | undefined = () => undefined) {
+  return stubFetch("ADMIN", (c) => {
+    const r = handler(c);
+    if (r) return r;
+    if (c.path === "/api/admin/assets/units") return json({ items: ITEMS, total: 2, summary: { units: 140, owner_missing: 139, agree: 0 } });
+    return undefined;
+  });
+}
+
+describe("(F) all 호 by default", () => {
+  it("lists rows without picking a building: building label, masked names, counts, consent state", async () => {
+    setup();
+    renderWithClient(<UnitsView />);
+    expect(await screen.findByTestId("units-summary")).toHaveTextContent("호 140 · 소유자 미지정 139 · 동의 0");
+    const owned = await screen.findByRole("row", { name: /가빌라/ });
+    expect(within(owned).getByText("김*유")).toBeInTheDocument(); // masked
+    expect(within(owned).queryByText("김소유")).toBeNull();
+    expect(within(owned).getByRole("combobox", { name: "가 101 동의 상태" })).toBeEnabled();
+    const nameless = screen.getByRole("row", { name: /이름 없음 · .*214-40/ });
+    expect(within(nameless).getByRole("combobox", { name: "201 동의 상태" })).toBeDisabled();
+    expect(within(nameless).getByRole("button", { name: "201 소유자 지정" })).toBeInTheDocument();
+  });
+
+  it("filters and sorting go to the server", async () => {
+    const user = userEvent.setup();
+    const api = setup();
+    renderWithClient(<UnitsView />);
+    await screen.findByTestId("units-summary");
+    await user.selectOptions(screen.getByLabelText("소유자 상태"), "none");
+    await user.selectOptions(screen.getByLabelText("동의 상태 필터"), "AGREE");
+    await user.click(screen.getByRole("button", { name: /^건물/ }));
+    await waitFor(() => {
+      const last = api.calls.filter((c) => c.path === "/api/admin/assets/units").at(-1)!;
+      const p = new URL(last.url, "http://x").searchParams;
+      expect(p.get("owner")).toBe("none");
+      expect(p.get("intent")).toBe("AGREE");
+      expect(p.get("sort")).toBe("building");
+    });
+  });
+
+  it("assigning an owner from the cross-building list posts a UNIT ownership", async () => {
+    const user = userEvent.setup();
+    const api = setup((c) => {
+      if (c.path === "/api/admin/people/owners" && c.method === "POST") return json({ id: "o9", kind: "PRIVATE", display_name: "새소유" }, 201);
+      if (c.path === "/api/admin/people/ownerships" && c.method === "POST") return json({ id: "w9" }, 201);
+      return undefined;
+    });
+    renderWithClient(<UnitsView />);
+    await user.click(await screen.findByRole("button", { name: "201 소유자 지정" }));
+    const dialog = await screen.findByRole("dialog", { name: "소유자 지정 — 201" });
+    await user.click(within(dialog).getByRole("radio", { name: "새 소유자 등록" }));
+    await user.type(within(dialog).getByLabelText(/소유자 이름/), "새소유");
+    await user.click(within(dialog).getByRole("radio", { name: /미검증/ }));
+    await user.click(within(dialog).getByRole("button", { name: "지정" }));
+    await waitFor(() => expect(api.of("POST", /\/ownerships$/)).toHaveLength(1));
+    expect(api.of("POST", /\/ownerships$/)[0]!.body).toEqual({ owner_id: "o9", asset_type: "UNIT", asset_id: "u2", verified: false });
+  });
+
+  it("below 768px rows are cards with the same controls", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("max-width: 767px"), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+    setup();
+    renderWithClient(<UnitsView />);
+    const cards = await screen.findAllByTestId("unit-card");
+    expect(cards).toHaveLength(2);
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(within(cards[1]!).getByRole("button", { name: "201 소유자 지정" })).toBeInTheDocument();
+    expect(within(cards[0]!).getByRole("combobox", { name: "가 101 동의 상태" })).toBeEnabled();
+  });
+
+  it("maskName", () => {
+    expect(maskName("김소유")).toBe("김*유");
+    expect(maskName("김철")).toBe("김*");
+    expect(maskName("남궁민수")).toBe("남**수");
+    expect(maskName("A")).toBe("A");
+  });
+});
