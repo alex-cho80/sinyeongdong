@@ -8,7 +8,7 @@
  * With SCREENSHOTS=1 it saves 375 / 1280 shots for docs/design-system/screens. Synthetic data only.
  */
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { ADMIN_ROLE, csrf, seeder, sessions } from "./helpers";
+import { ADMIN_ROLE, SUPER, csrf, seeder, sessions } from "./helpers";
 
 const contextFor = sessions();
 test.describe.configure({ mode: "serial" });
@@ -181,5 +181,47 @@ test("(b) a 3-owner 공유 호: own select per co-owner, the joint threshold dec
   expect(res.items[0]!.consent).toMatchObject({ result: "AGREE", owner_count: 3 });
   const gap = await ownerUnits(ctx, "공유갑");
   expect(gap.units.map((u) => `${u.population}:${u.result}`).sort().join(",")).toBe("BUILDING:AGREE");
+  await ctx.close();
+});
+
+test("(0014) a PUBLIC owner (재산관리청) on a building-less 대: counted by default, excluded with the policy option, counted again when it is turned off", async ({ browser }) => {
+  const ctx = await contextFor(browser, SUPER);
+  const lot = await post(ctx, "/api/admin/assets/parcels", { pnu: "1111018600102130014", address: "서울특별시 종로구 신영동 213-14", jimok: "대" });
+  const seoul = await post(ctx, "/api/admin/people/owners", { kind: "PUBLIC", agency_id: "E2E-SEOUL", display_name: "e2e 서울특별시" });
+  await post(ctx, "/api/admin/people/ownerships", { owner_id: seoul.id, asset_type: "LAND", asset_id: lot.id, verified: true });
+  const landOwners = async () => {
+    const r = (await (await ctx.request.get("/api/admin/consents?population=LAND&page_size=200")).json()) as { items: { members: { owner_id: string }[] }[] };
+    return r.items.flatMap((u) => u.members.map((m) => m.owner_id));
+  };
+  const policy = async (exclude: boolean) => {
+    // synthetic TEST values; approving (SUPER_ADMIN) rebuilds and recalculates
+    const r = await ctx.request.put("/api/admin/policies", {
+      headers: await csrf(ctx),
+      data: { target_ratio: "3/4", target_op: "GTE", joint_rep_threshold: "3/4", area_requirement_applies: false,
+        law_refs: ["e2e 시험용"], approved: true, change_reason: "e2e", exclude_public_owners: exclude },
+    });
+    expect(r.status(), await r.text()).toBe(201);
+  };
+
+  // default (statute): the 재산관리청 is one 토지 unit
+  expect(await landOwners()).toContain(seoul.id);
+  await policy(true);
+  expect(await landOwners()).not.toContain(seoul.id);
+  const snap = (await (await ctx.request.get("/api/admin/dashboard")).json()) as { latest_snapshot: { land_rate: { excluded_public_units: number } } };
+  expect(snap.latest_snapshot.land_rate.excluded_public_units).toBe(1);
+  const page = await ctx.newPage();
+  await page.goto("/admin/units?tab=land");
+  await search(page, "필지 검색", "213-14");
+  const row = page.getByRole("row", { name: /신영동 213-14/ });
+  await expect(row.getByTestId("public-excluded-badge")).toHaveText("산정 제외(공공)");
+  await page.goto("/admin");
+  await expect(page.getByTestId("rate-public-excluded-LAND")).toContainText("1");
+  await shoot(page, "admin-dashboard-public-excluded");
+  // turning the option off restores the statute reading
+  await policy(false);
+  expect(await landOwners()).toContain(seoul.id);
+  await page.goto("/admin/units?tab=land");
+  await search(page, "필지 검색", "213-14");
+  await expect(page.getByRole("row", { name: /신영동 213-14/ }).getByTestId("public-excluded-badge")).toHaveCount(0);
   await ctx.close();
 });

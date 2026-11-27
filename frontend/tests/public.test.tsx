@@ -788,6 +788,18 @@ describe("(0012) two rate cards: 건물 동의율 and 토지 동의율", () => {
     expect(within(screen.getByTestId("hero-BUILDING")).getByTestId("target-marker")).toBeInTheDocument();
   });
 
+  it("(0014) the reading guide notes the PUBLIC-owner exclusion only when the policy applies it", async () => {
+    mockSummary({ ...base, public_agency_excluded: true });
+    const first = renderPage();
+    await screen.findByTestId("hero-BUILDING");
+    expect(document.body).toHaveTextContent("국·공유지 소유자는 정책에 따라 산정에서 제외될 수 있습니다.");
+    first.unmount();
+    mockSummary(base);
+    renderPage();
+    await screen.findByTestId("hero-BUILDING");
+    expect(document.body).not.toHaveTextContent("국·공유지 소유자는 정책에 따라");
+  });
+
   it("(0013) the land card says which parcels it covers: building-less by default, all lots when the policy says so", async () => {
     mockSummary({ ...base, __land: { land_basis: "BUILDINGLESS" } });
     const first = renderPage();

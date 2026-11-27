@@ -114,6 +114,13 @@ docker compose --profile e2e run --rm --build e2e      # E2E
 - Vitest `public.test.tsx`(최소 수치 머리 숫자·캡션·둘째 줄, 소유자 미지정만 있으면 '산정 불가'+수, 공개 화면에 사유 상자·"잠정 수치라" 문장 없음), `dashboard.test.tsx`(막대=최소 수치, '소유자 미지정' 행).
 - e2e `public.spec.ts`(MOCK 시드의 최소 수치 캡션, 사유 상자 없음), `admin-dashboard.spec.ts`(합성 응답: 47.3% 막대, "소유자가 확인된 137곳 기준 84.7%"), `public-screens.spec.ts` 'unassigned-lower-bound' 스크린숏.
 
+## 3.5c 국·공유지 소유자 산정 제외 옵션 (0014)
+
+- `tests/api/test_public_owner_exclusion.py`: 옵션 꺼짐 = 법령 기본(재산관리청 기관마다 1단위, 미검증 행은 잠정 사유) + 스냅숏에 새 키 없음(바이트 동일); 옵션 켜짐 = 두 모집단에서 PUBLIC 단위 없음, `excluded_public_units`(건물 1·토지 2), PRIVATE 공유 단위·사유 그대로, 제외된 소유자의 미검증 행은 잠정 사유 아님, 미지정 0; 다시 끄면 법령 결과; 정책 API(ADMIN 초안, SUPER_ADMIN만 승인, DATA_ENTRY 403, 잘못된 값 422), 공개 `public_agency_excluded`; 소유자 종류 PRIVATE→PUBLIC(기관 ID 필수 422, 감사, 재계산, READ_ONLY 403).
+- `tests/integration/test_migration_0014.py`: 0013→0014→0013→0014(스크래치 DB, 모든 버전 false, 행 수 동일).
+- Vitest: 대화상자 체크박스(기본 해제, 문구, 확인 창, 전송, 수정 시 비교표), 카드 표시, 대시보드 '산정 제외(국·공유지 소유자)' 행(옵션 꺼지면 없음), 소유자 목록 '산정 제외(공공)'(옵션 켜졌을 때만), 종류 변경 시 기관 ID 함께 전송, 공개 현황 읽는 법 문장(옵션 켜졌을 때만).
+- e2e `owner-populations.spec.ts` (0014): 건물 없는 대지의 PUBLIC 소유자 — 기본 산정, 옵션 켜면 제외(토지만 목록 배지, 대시보드 행), 끄면 다시 산정.
+
 ## 4. 검증하지 않은 것
 
 실제 공공 API 키·응답, HTTPS/TLS 프록시 뒤 배포, 실제 GPU, 운영 DB로의 백업 복구, 다중 워커, 실제 사용자 규모 부하, 자동 접근성 검사(axe), 실제 Safari/모바일 기기.

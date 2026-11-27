@@ -42,6 +42,8 @@ import {
   type LandOnlyParcel,
   type StandaloneBuilding,
 } from "@/lib/standalone";
+import { PublicExcludedBadge } from "@/components/admin/PublicExcludedBadge";
+import { usePublicOwnersExcluded } from "@/lib/settings";
 
 export type Kind = "buildings" | "parcels";
 
@@ -108,6 +110,7 @@ const INTENT_OPTIONS: [IntentFilter, string][] = [
 
 export function AssetConsentTable({ kind }: { kind: Kind }) {
   const qc = useQueryClient();
+  const publicExcluded = usePublicOwnersExcluded(); // (0014) '산정 제외(공공)' badge (before any early return)
   const { user } = useSession();
   const canWrite = canWriteAssets(user);
   const caps = capabilitiesFor(user?.role);
@@ -237,6 +240,7 @@ export function AssetConsentTable({ kind }: { kind: Kind }) {
               {o.is_provisional && (
                 <span className="rounded-full bg-consent-pending-soft px-2 py-0.5 text-xs font-semibold text-consent-pending-text">임시 소유자</span>
               )}
+              {o.kind === "PUBLIC" && publicExcluded && <PublicExcludedBadge />}
             </li>
           ))}
         </ul>

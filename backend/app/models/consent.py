@@ -99,6 +99,11 @@ class ConsentPolicy(IdTimestampMixin, Base):
     land_include_building_lots: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false", nullable=False
     )
+    # (0014) True = 국·공유지 소유자 (kind PUBLIC, 재산관리청) are excluded from both rates (user
+    # decision against the default statute reading); False (default) = counted per agency
+    exclude_public_owners: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
 
 
 class VoterUnitRow(IdTimestampMixin, Base):

@@ -87,6 +87,10 @@ class Policy:
     # True: owners of the lots under buildings count too (choose only after a legal reading).
     # The selection itself is done by the service (it needs the building-parcel links).
     land_include_building_lots: bool = False
+    # (0014) USER DECISION against the default reading of 시행령 제33조 제1항 제5호 (재산관리청 each one
+    # 토지등소유자): True = owners of kind PUBLIC create no unit in either population (neither
+    # denominator nor numerator). Default False = the statute. Needs 구청 확인; the flag reverts it.
+    exclude_public_owners: bool = False
 
 
 @dataclass(frozen=True)

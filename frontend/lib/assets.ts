@@ -82,6 +82,8 @@ export interface Building {
 }
 
 export interface UnitOwner {
+  /** (0014) PRIVATE | PUBLIC (older responses omit it) */
+  kind?: "PRIVATE" | "PUBLIC";
   owner_id: string;
   display_name: string;
   /** (G) 임시 소유자 ("… 소유자(미확인)") */

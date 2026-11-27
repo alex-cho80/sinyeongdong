@@ -111,6 +111,14 @@ export const LAND_LOTS_WORD = {
 
 export const LAND_LOTS_CHECKBOX = "건물이 서 있는 필지의 토지 소유자도 토지 동의율에 포함 (법적 해석 확인 후 선택)";
 
+/** (0014) the policy option exclude_public_owners, in words */
+export const PUBLIC_OWNERS_WORD = {
+  false: "국·공유지 소유자 포함 (재산관리청 각각 1인, 법령 기본)",
+  true: "국·공유지 소유자 제외",
+} as const;
+export const PUBLIC_OWNERS_CHECKBOX =
+  "국·공유지 소유자(재산관리청, 종류가 공공인 소유자)를 동의율 산정에서 제외 — 시행령 제33조는 재산관리청을 각각 1인으로 산정하므로 구청 확인 필요";
+
 export const COOWNER_WORD = {
   false: "토지 공유자는 1인으로 (대표 1인)",
   true: "토지 공유자를 각각 1인으로",

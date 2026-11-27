@@ -231,6 +231,16 @@ implements this (`frontend/components/admin/TargetRateDialog.tsx`).
   (`intent_rate`). UNAVAILABLE (no owner-known unit) → 산정 불가 + "소유자 미지정 n곳". OFFICIAL is unchanged.
 - The public page no longer renders `provisional_reasons` (still sent; the admin dashboard shows the reasons).
 
+## 6b. (0014) Policy option exclude_public_owners
+
+- Policy field `exclude_public_owners` (bool, default **false** = statute). PolicyIn/Out; `GET /policies` `active`
+  and the snapshot `policy` block carry `exclude_public_owners: true` **only when it is on** (absent = false).
+- On: owners of kind PUBLIC create no unit in either population. Snapshot / dashboard rates gain
+  `excluded_public_units` (int, per population) — absent while the option is off.
+- Owner rows in `GET /assets/units`, `/buildings/{id}/units`, `/standalone-buildings`, `/land-only-parcels` carry
+  `kind` (PRIVATE | PUBLIC): show '산정 제외(공공)' when `active.exclude_public_owners` is true and kind is PUBLIC.
+- Public summary: `public_agency_excluded` (bool) — only for the reading-guide note.
+
 ## 7. (0013) Which parcels the 토지 동의율 covers
 
 - Policy field `land_include_building_lots` (bool; PolicyIn/Out, default **false**). false = the 토지 population is

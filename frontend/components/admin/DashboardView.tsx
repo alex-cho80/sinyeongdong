@@ -178,6 +178,15 @@ function RateTable({ rate, title }: { rate: DashRate; title: string }) {
             <td className="py-1.5 text-right text-pub-muted">{share(r.v)}</td>
           </tr>
         ))}
+        {rate.excluded_public_units !== null && rate.excluded_public_units !== undefined && (
+          <tr data-testid={`rate-public-excluded-${rate.population}`} className="border-b border-pub-border">
+            <th scope="row" className="py-1.5 pr-2 font-medium">
+              산정 제외(국·공유지 소유자) <span className="font-normal text-pub-muted">(정책)</span>
+            </th>
+            <td className="py-1.5 pr-2 text-right">{cell(rate.excluded_public_units)}</td>
+            <td className="py-1.5 text-right text-pub-muted" />
+          </tr>
+        )}
         {rate.unassigned_assets !== null && rate.unassigned_assets !== undefined && (
           <tr data-testid={`rate-unassigned-${rate.population}`} className="border-b border-pub-border">
             <th scope="row" className="py-1.5 pr-2 font-medium">

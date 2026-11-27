@@ -35,6 +35,8 @@ export interface DashRate {
   denominator_all?: number | null;
   /** (S) lower bound agree / denominator_all; null when there is nothing at all */
   rate_all?: number | null;
+  /** (0014) 재산관리청 units left out by the policy (absent/null while the option is off) */
+  excluded_public_units?: number | null;
 }
 
 export interface DashSnapshot {

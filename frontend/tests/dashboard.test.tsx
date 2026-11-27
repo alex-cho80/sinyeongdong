@@ -182,6 +182,20 @@ describe("DashboardView", () => {
     expect(within(b).queryByTestId("rate-unassigned-BUILDING")).toBeNull();
   });
 
+  it("(0014) a policy excluding PUBLIC owners shows '산정 제외(국·공유지 소유자) n' per population; absent otherwise", async () => {
+    setup({ ...DASH, latest_snapshot: { ...SNAP, building_rate: RATE("BUILDING", { excluded_public_units: 1 }), land_rate: RATE("LAND", { excluded_public_units: 2 }) } });
+    const b = await screen.findByTestId("rate-public-excluded-BUILDING");
+    expect(b).toHaveTextContent("산정 제외(국·공유지 소유자)");
+    expect(b).toHaveTextContent("1");
+    expect(screen.getByTestId("rate-public-excluded-LAND")).toHaveTextContent("2");
+  });
+
+  it("(0014) with the option off nothing about PUBLIC owners is shown", async () => {
+    setup(DASH);
+    await screen.findByTestId("dash-rate-BUILDING");
+    expect(screen.queryByTestId("rate-public-excluded-BUILDING")).toBeNull();
+  });
+
   it("(0013) the land card names its parcels: building-less by default, all lots when the snapshot says so", async () => {
     setup({ ...DASH, latest_snapshot: { ...SNAP, land_rate: RATE("LAND", { land_basis: "BUILDINGLESS" }) } });
     const l = await screen.findByTestId("dash-rate-LAND");

@@ -104,3 +104,5 @@ class PublicSummary(BaseModel):
     basis_note: str
     # the small-cell threshold in force (PUBLIC_MIN_CELL; 1 = no hiding, an operator decision)
     min_cell: int = 5
+    # (0014) True when the latest result left the 국·공유지 소유자 (kind PUBLIC) out by policy
+    public_agency_excluded: bool = False

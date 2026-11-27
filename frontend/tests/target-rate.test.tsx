@@ -200,6 +200,46 @@ describe("목표 동의율 card + dialog (settings)", () => {
     expect(put!.body).toMatchObject({ land_include_building_lots: true, approved: true });
   });
 
+  it("(0014) 동의율 산정 대상: the PUBLIC-owner checkbox is off by default, worded, confirmed, sent and diffed", async () => {
+    const user = userEvent.setup();
+    const calls = stubFetch("SUPER_ADMIN", api([], PROVISIONAL, (c) => (c.method === "PUT" ? json(row({ target_ratio: "3/4", exclude_public_owners: true }), 201) : undefined)));
+    renderWithClient(<SettingsView />);
+    await user.click(await screen.findByRole("button", { name: "설정하기" }));
+    const dlg = await screen.findByRole("dialog", { name: "목표 동의율 설정" });
+    expect(within(dlg).getByRole("heading", { name: /동의율 산정 대상/ })).toBeInTheDocument();
+    const box = within(dlg).getByRole("checkbox", { name: "국·공유지 소유자(재산관리청, 종류가 공공인 소유자)를 동의율 산정에서 제외 — 시행령 제33조는 재산관리청을 각각 1인으로 산정하므로 구청 확인 필요" });
+    expect(box).not.toBeChecked();
+    expect(within(dlg).getByTestId("public-owners-help")).toHaveTextContent("기본: 재산관리청은 기관마다 1인으로");
+    await fillAll(user, dlg);
+    await user.click(box);
+    expect(within(dlg).getByTestId("public-owners-help")).toHaveTextContent("분모와 분자 모두에서 빠집니다");
+    await user.click(within(dlg).getByRole("button", { name: "저장 후 승인" }));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm).toHaveTextContent("국·공유지 소유자: 국·공유지 소유자 제외");
+    await user.click(within(confirm).getByRole("button", { name: "승인 확인" }));
+    const [put] = calls.of("PUT", /policies/);
+    expect(put!.body).toMatchObject({ exclude_public_owners: true, approved: true });
+  });
+
+  it("(0014) the card shows the PUBLIC-owner rule; editing prefills it and a change is a diff row", async () => {
+    const user = userEvent.setup();
+    const v1 = row({ exclude_public_owners: true });
+    stubFetch("SUPER_ADMIN", api([v1], activeOf(v1)));
+    renderWithClient(<SettingsView />);
+    const card = await screen.findByTestId("target-card");
+    expect(within(card).getByTestId("public-owners-value")).toHaveTextContent("국·공유지 소유자 제외");
+    await user.click(within(card).getByRole("button", { name: "목표 동의율 수정" }));
+    const dlg = await screen.findByRole("dialog", { name: "목표 동의율 수정" });
+    const box = within(dlg).getByRole("checkbox", { name: /국·공유지 소유자\(재산관리청/ });
+    expect(box).toBeChecked(); // the approved version's own choice
+    const diff = within(dlg).getByTestId("target-diff");
+    expect(diff).toHaveTextContent("바뀐 항목 없음");
+    await user.click(box);
+    const changed = within(diff).getByRole("row", { name: /국·공유지 소유자/ });
+    expect(changed).toHaveAttribute("data-changed", "true");
+    expect(changed).toHaveTextContent("국·공유지 소유자 포함 (재산관리청 각각 1인, 법령 기본)");
+  });
+
   it("(0013) edit: the approved choice is prefilled, shown on the card, and a change is a diff row", async () => {
     const user = userEvent.setup();
     const v1 = row({ land_include_building_lots: false });
@@ -256,6 +296,8 @@ describe("목표 동의율 card + dialog (settings)", () => {
       land_target_ratio: null, land_target_op: null, land_count_each_coowner: false,
       // (0013) the 토지 population: parcels without a building unless explicitly ticked
       land_include_building_lots: false,
+      // (0014) PUBLIC owners counted (statute) unless explicitly ticked
+      exclude_public_owners: false,
       law_refs: [{ law: "시험용 법령", article: null, note: null, url: null }],
       approved: true, change_reason: "최초 설정", expected_latest_version: 0, based_on_version: null,
     });

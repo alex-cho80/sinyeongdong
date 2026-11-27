@@ -309,13 +309,14 @@ def _unit_owner_consent(db: Session, units: list[BuildingUnit]) -> list[dict]:
     ids = [u.id for u in units]
     owners: dict[uuid.UUID, list[dict]] = {i: [] for i in ids}
     if ids:
-        for uid, oid, name, prov in db.execute(
-            select(Ownership.asset_id, Owner.id, Owner.display_name, Owner.is_provisional)
+        for uid, oid, name, prov, kind in db.execute(
+            select(Ownership.asset_id, Owner.id, Owner.display_name, Owner.is_provisional, Owner.kind)
             .join(Owner, Owner.id == Ownership.owner_id)
             .where(Ownership.asset_type == AssetType.UNIT, Ownership.asset_id.in_(ids))
             .order_by(Owner.display_name, Owner.id)
         ):
-            owners[uid].append({"owner_id": oid, "display_name": name, "is_provisional": prov})
+            owners[uid].append({"owner_id": oid, "display_name": name, "is_provisional": prov,
+                                "kind": getattr(kind, "value", kind)})
     keys = {asset_key(AssetType.UNIT, i): i for i in ids}
     rows = list(db.scalars(
         select(VoterUnitRow)

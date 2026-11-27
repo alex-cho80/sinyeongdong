@@ -45,6 +45,8 @@ export interface PolicyRow {
   /** (0013) false (default) = 토지 동의율 over parcels WITHOUT a building only; true = the owners
    *  of the lots under buildings are counted too */
   land_include_building_lots?: boolean;
+  /** (0014) true = 국·공유지 소유자 (kind PUBLIC) excluded from both rates (user decision, needs 구청 확인) */
+  exclude_public_owners?: boolean;
   law_refs: LawRef[] | null;
   created_at: string;
   /** from the policy.create audit row (absent in older responses) */
@@ -64,6 +66,8 @@ export interface ActivePolicy {
   land_target_ratio?: Frac | null;
   land_target_op?: "GTE" | "GT" | null;
   land_count_each_coowner?: boolean;
+  /** (0014) present (true) only when the approved policy excludes PUBLIC owners */
+  exclude_public_owners?: boolean;
 }
 
 export interface PoliciesResponse {
@@ -199,4 +203,10 @@ const DETAIL: Record<string, string> = {
 export function settingsErrorMessage(e: unknown): string {
   if (e instanceof ApiError && DETAIL[e.code]) return DETAIL[e.code]!;
   return errorMessage(e);
+}
+
+/** (0014) The approved policy leaves 국·공유지 소유자 (kind PUBLIC) out of both rates. */
+export function usePublicOwnersExcluded(): boolean {
+  const q = usePolicies();
+  return q.data?.active?.exclude_public_owners === true;
 }
