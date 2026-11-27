@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/public";
 import { hasRole, useSession } from "@/lib/session";
 import { usePolicies } from "@/lib/settings";
-import { lawRefText, rowTarget, targetState } from "@/lib/targetRate";
+import { lawRefText, rowLandTarget, rowTarget, targetState } from "@/lib/targetRate";
 
 const LINK = "inline-flex min-h-11 items-center rounded-md border border-input bg-surface px-4 text-sm font-semibold hover:bg-muted";
 
@@ -37,11 +37,20 @@ export function TargetRateSummary() {
         <Target aria-hidden="true" className="mt-1 h-5 w-5 shrink-0 text-pub-accent" />
         <div className="min-w-0">
           <h2 id="dash-target" className="text-sm font-semibold text-pub-muted">
-            목표 동의율
+            목표 동의율 (건물 · 토지)
           </h2>
           {approved ? (
             <>
-              <p className="text-xl font-bold tabular-nums text-pub-ink">{rowTarget(approved)}</p>
+              <dl className="mt-0.5 grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-0.5">
+                <dt className="text-sm font-semibold text-pub-muted">건물</dt>
+                <dd data-testid="summary-building-target" className="text-xl font-bold tabular-nums text-pub-ink">
+                  {rowTarget(approved)}
+                </dd>
+                <dt className="text-sm font-semibold text-pub-muted">토지</dt>
+                <dd data-testid="summary-land-target" className={rowLandTarget(approved) === "미설정" ? "text-base font-semibold text-consent-pending-text" : "text-xl font-bold tabular-nums text-pub-ink"}>
+                  {rowLandTarget(approved) === "미설정" ? "미설정 — 토지 동의율은 잠정입니다" : `${rowLandTarget(approved)} · 소유자 수 기준`}
+                </dd>
+              </dl>
               <p className="text-xs text-pub-muted">
                 정책 버전 {approved.version} · 승인 {formatDate(approved.approved_at)}
                 {refs.length > 0 && ` · 근거 ${lawRefText(refs[0]!)}${refs.length > 1 ? ` 외 ${refs.length - 1}건` : ""}`}
@@ -52,7 +61,7 @@ export function TargetRateSummary() {
           )}
           {pending && (
             <p className="mt-0.5 text-xs font-medium text-consent-pending-text">
-              승인 대기 중인 초안: 정책 버전 {pending.version} ({rowTarget(pending)})
+              승인 대기 중인 초안: 정책 버전 {pending.version} (건물 {rowTarget(pending)} · 토지 {rowLandTarget(pending)})
             </p>
           )}
         </div>

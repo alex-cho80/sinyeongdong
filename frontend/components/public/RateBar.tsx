@@ -20,6 +20,8 @@ interface Props {
   footer?: ReactNode;
   /** policy target (0..1) drawn as a marker on the bar — only pass it when one exists */
   target?: number | null;
+  /** label under the target marker (default "동의 기준 n%") */
+  targetLabel?: string;
   /** hero = the large headline figure */
   variant?: "hero" | "card";
   children?: ReactNode;
@@ -40,6 +42,7 @@ export function RateBar({
   reason,
   footer,
   target,
+  targetLabel,
   variant = "card",
   children,
   className,
@@ -105,7 +108,7 @@ export function RateBar({
                     targetPct > 80 ? "right-0" : targetPct < 20 ? "left-0" : "-translate-x-1/2",
                   )}
                 >
-                  동의 기준 {formatPercent(target!)}
+                  {targetLabel ?? `동의 기준 ${formatPercent(target!)}`}
                 </p>
               </div>
             )}

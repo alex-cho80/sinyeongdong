@@ -88,3 +88,39 @@ Colours: MASTER `pub-*` tokens; the admin shell keeps the system font (Pretendar
 - Navigation: Preserve navigation history properly
 
 </details>
+
+## (0012) Two rate cards — 건물 / 토지 (supersedes item 2 above)
+
+Contract: `two-rates-api.md` §4 (`latest_snapshot.building_rate` / `land_rate`, no combined rate).
+Source: `components/admin/DashboardView.tsx` (`RateCard`, `RateTable`, `Reasons`), `TargetRateSummary.tsx`.
+
+- **목표 동의율 summary** lists both approved targets: `건물 75% 이상 (3/4)` and `토지 30% 이상 (3/10) · 소유자 수
+  기준`, or `미설정 — 토지 동의율은 잠정입니다`; a pending draft shows both.
+- **Two cards** (lg: side by side; one RateBar each): chip 잠정 / 공식 / 미확정, the 의사 확인 기준 figure and bar with
+  the **target marker whenever that population has an approved target** (`목표 75%`; the target is policy, not a
+  verdict — aligned with the public page), and a verdict line only for an OFFICIAL result (`공식 동의율 61.2% · 목표까지
+  37단위 더 필요` / `… 목표 30% 이상 (10분의 3) 도달`); provisional → `잠정 — 목표 75% 이상 (4분의 3), 잠정이라 도달
+  여부는 판정하지 않습니다` or `잠정 — (토지) 목표가 정해지지 않았습니다`. The admin keeps the fraction.
+- **Blockers per rate** (`rate-blockers-{BUILDING|LAND}`): that rate's `reasons`, each in plain Korean with the fixing
+  screen (편입 필지 목록 → 공공데이터 연계, 시험 데이터 / 소유권 미확인 → 데이터 검증, 정책 승인 → 시스템 설정,
+  `LAND_TARGET_NOT_SET` → `시스템 설정#target-rate` "토지 목표 입력", `ZERO_DENOMINATOR` → 소유자 관리). The
+  snapshot list below the cards keeps only codes no card carries (e.g. `SNAPSHOT_OUTDATED` with both rates null) and
+  `임시 소유자 n명`.
+- **Composition bar** (admin raw counts, pattern + colour; hidden when the rate is 산정 불가) and a **small table** per
+  population (`rate-table-*`, caption "… 단위 집계"): 동의 대상 (제외 n), 동의 / 비동의 / 보류 / 미확인 with the share of
+  the denominator (no share when the rate is undetermined), `공유 기준 미달 (위 칸에 포함)` linking to 데이터 검증, and
+  `공유 단위 n`.
+- Note under the cards: "두 동의율은 따로 계산하며 합치지 않습니다. 건물과 토지를 함께 가진 소유자의 동의는 두
+  동의율에 모두 반영됩니다."
+
+### Screens (0012; `SCREENSHOTS=1 npx playwright test e2e/admin-dashboard.spec.ts`)
+
+| State | 375 | 768 | 1280 |
+|---|---|---|---|
+| Empty DB | ![](../screens/admin-dashboard-empty-375.png) | ![](../screens/admin-dashboard-empty-768.png) | ![](../screens/admin-dashboard-empty-1280.png) |
+| Working (e2e seeder; no approved policy → 잠정/미확정) | ![](../screens/admin-dashboard-working-375.png) | ![](../screens/admin-dashboard-working-768.png) | ![](../screens/admin-dashboard-working-1280.png) |
+| Official both (synthetic snapshot, page.route) | ![](../screens/admin-dashboard-official-both-375.png) | ![](../screens/admin-dashboard-official-both-768.png) | ![](../screens/admin-dashboard-official-both-1280.png) |
+| 토지 목표 미설정 (synthetic snapshot) | ![](../screens/admin-dashboard-land-target-missing-375.png) | ![](../screens/admin-dashboard-land-target-missing-768.png) | ![](../screens/admin-dashboard-land-target-missing-1280.png) |
+
+The synthetic shots replace only `latest_snapshot`; the 목표 동의율 summary above them still reads the (empty) e2e
+policy table, so it says "아직 설정되지 않았습니다" there.

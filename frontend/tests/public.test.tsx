@@ -608,14 +608,14 @@ describe("(M) one hero: 달성 동의율 and 목표 동의율", () => {
   it("OFFICIAL at the target says 도달 (공식); a provisional number never gets a verdict", async () => {
     mockSummary({ ...OFFICIAL, official_rate: 0.8, additional_needed: 0 });
     const first = renderPage();
-    expect(await screen.findByTestId("target-gap")).toHaveTextContent("목표 동의율에 도달했습니다 (공식)");
+    expect(await screen.findByTestId("target-gap")).toHaveTextContent(/^목표 도달 \(공식\)$/);
     first.unmount();
     mockSummary({ ...base, intent_rate: 0.9 }); // PROVISIONAL above the target
     renderPage();
     const hero = await screen.findByTestId("hero-BUILDING");
     expect(within(hero).queryByTestId("target-gap")).toBeNull();
-    expect(within(hero).getByTestId("provisional-no-verdict")).toHaveTextContent("목표 도달 여부는 판단하지 않습니다");
-    expect(hero).not.toHaveTextContent(/목표까지|도달했습니다|미달/);
+    expect(within(hero).getByTestId("no-verdict")).toHaveTextContent("잠정 수치라 목표 도달 여부는 판단하지 않습니다");
+    expect(hero).not.toHaveTextContent(/목표까지|도달 \(공식\)|미달/);
   });
 
   it("GT target: 초과 wording and equality is not reached", async () => {
@@ -717,15 +717,15 @@ describe("(0012) two rate cards: 건물 동의율 and 토지 동의율", () => {
     renderPage();
     const b = await screen.findByTestId("hero-BUILDING");
     const l = screen.getByTestId("hero-LAND");
-    expect(within(b).getByRole("heading", { level: 2 })).toHaveTextContent("건물 동의율");
-    expect(within(l).getByRole("heading", { level: 2 })).toHaveTextContent("토지 동의율");
+    expect(within(b).getByRole("heading", { level: 3 })).toHaveTextContent("건물 동의율");
+    expect(within(l).getByRole("heading", { level: 3 })).toHaveTextContent("토지 동의율");
     expect(within(b).getByTestId("achieved-basis")).toHaveTextContent("의사 확인 기준 · 잠정");
     expect(within(l).getByTestId("achieved-basis")).toHaveTextContent("공식 동의율");
     expect(within(b).getByTestId("target-percent-BUILDING")).toHaveTextContent(/^75%$/);
     expect(within(l).getByTestId("target-percent-LAND")).toHaveTextContent(/^30%$/);
     // the marker per card: the building's 75% (provisional still shows its approved target), the land's 30%
     expect(within(l).getByTestId("target-marker")).toHaveTextContent("목표 30%");
-    expect(within(l).getByTestId("target-gap")).toHaveTextContent("목표 동의율에 도달했습니다 (공식)");
+    expect(within(l).getByTestId("target-gap")).toHaveTextContent("목표 도달 (공식)");
     expect(within(b).queryByTestId("target-gap")).toBeNull(); // provisional: no verdict
     expect(within(b).getByRole("progressbar")).toHaveAccessibleName("건물 동의율");
     expect(within(l).getByRole("progressbar")).toHaveAccessibleName("토지 동의율");
@@ -767,5 +767,75 @@ describe("(0012) two rate cards: 건물 동의율 and 토지 동의율", () => {
     const l = await screen.findByTestId("hero-LAND");
     expect(within(l).getByTestId("hero-headline")).toHaveTextContent("일부 집계 비공개");
     expect(within(screen.getByTestId("hero-BUILDING")).getByTestId("hero-figure-BUILDING")).toHaveTextContent("44.4%");
+  });
+});
+
+describe("(0012) one hero holding both rates", () => {
+  const LAND_OK = {
+    voter_units: 20, counts: { agree: 8, disagree: 4, pending: 4, unknown: 4 }, intent_rate: 0.4, official_rate: 0.4,
+    status: "OFFICIAL", target: { num: 3, den: 10, op: "GTE" }, target_ratio: 0.3, additional_needed: 0, provisional_reasons: [],
+  };
+
+  it("one hero section contains the two rate columns (건물 first), each with its own chip; nothing is added together", async () => {
+    mockSummary({ ...base, __land: LAND_OK });
+    renderPage();
+    const hero = await screen.findByTestId("hero");
+    expect(within(hero).getByRole("heading", { level: 2, name: "동의율 현황" })).toBeInTheDocument();
+    const b = within(hero).getByTestId("hero-BUILDING");
+    const l = within(hero).getByTestId("hero-LAND");
+    expect(b.compareDocumentPosition(l) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(b).getByTestId("status-chip-BUILDING")).toHaveTextContent(/^잠정$/);
+    expect(within(l).getByTestId("status-chip-LAND")).toHaveTextContent(/^공식$/);
+    expect(hero).toHaveTextContent("건물과 토지는 따로 계산합니다 (합치지 않음)");
+    // 44.4% and 40.0% only — no combined figure such as (40+8)/(90+20)
+    expect(new Set(hero.textContent!.match(/\d+\.\d%/g))).toEqual(new Set(["44.4%", "40.0%"])); // 40.0% = land 공식 and 의사 확인 기준
+  });
+
+  it("공식 chip only with a numeric official rate; UNAVAILABLE gets 미확정", async () => {
+    mockSummary({ ...base, official_status: "OFFICIAL", official_rate: null, target_ratio: 0.75, __land: { status: "UNAVAILABLE" } });
+    renderPage();
+    const b = await screen.findByTestId("hero-BUILDING");
+    expect(within(b).queryByTestId("status-chip-BUILDING")).toBeNull();
+    expect(b).not.toHaveTextContent(/공식 동의율 ·|^공식$/);
+    expect(within(b).getByTestId("no-verdict")).toHaveTextContent("공식 동의율이 비공개라");
+    expect(within(screen.getByTestId("hero-LAND")).getByTestId("status-chip-LAND")).toHaveTextContent("미확정");
+  });
+
+  it("the explicit no-verdict line: no target / no figure; the empty state has its own panel instead", async () => {
+    mockSummary({ ...base, target: null, __land: { voter_units: 20, counts: { agree: 0, disagree: 0, pending: 0, unknown: 20 }, status: "PROVISIONAL", intent_rate: null } });
+    renderPage();
+    const b = await screen.findByTestId("hero-BUILDING");
+    expect(within(b).getByTestId("no-verdict")).toHaveTextContent("목표가 정해지지 않아 도달 여부는 판단하지 않습니다");
+    const l = screen.getByTestId("hero-LAND");
+    expect(within(l).getByTestId("no-verdict")).toHaveTextContent("동의율이 없어 목표 도달 여부는 판단하지 않습니다");
+    expect(within(l).queryByTestId("target-gap")).toBeNull();
+  });
+
+  it("OFFICIAL gap per rate: each column computes its own 목표까지 n%p", async () => {
+    mockSummary({ ...base, official_status: "OFFICIAL", official_rate: 0.7, target_ratio: 0.75, additional_needed: 5,
+      __land: { ...LAND_OK, official_rate: 0.25, intent_rate: 0.25, additional_needed: 1 } });
+    renderPage();
+    expect(within(await screen.findByTestId("hero-BUILDING")).getByTestId("target-gap")).toHaveTextContent("목표까지 5.0%p");
+    expect(within(screen.getByTestId("hero-LAND")).getByTestId("target-gap")).toHaveTextContent("목표까지 5.0%p추가 동의 1건 필요");
+    expect(within(screen.getByTestId("hero-LAND")).getByTestId("target-percent-LAND")).toHaveTextContent(/^30%$/);
+  });
+
+  it("현황 읽는 법 explains both rates, one consent counting in both, and 토지 = 소유자 수", async () => {
+    mockSummary(base);
+    renderPage();
+    await screen.findByTestId("hero");
+    expect(screen.getByText("한 사람의 동의는 두 동의율에 모두")).toBeInTheDocument();
+    expect(screen.getByText(/건물과 토지를 함께 가진 사람의 동의는 한 번 확인되면 건물 동의율과 토지 동의율에 모두 반영됩니다/)).toBeInTheDocument();
+    expect(screen.getByText("토지는 소유자 수 기준")).toBeInTheDocument();
+    expect(screen.getByText(/면적이 아니라 토지 소유자 수로 계산합니다/)).toBeInTheDocument();
+  });
+
+  it("details: each population's composition says its basis and target count", async () => {
+    mockSummary({ ...base, __land: LAND_OK });
+    renderPage();
+    await screen.findByTestId("hero");
+    const land = screen.getByRole("heading", { name: "토지 동의율 동의 현황", hidden: true }).closest("section")!;
+    expect(land).toHaveTextContent("토지 소유자 수 기준 · 동의 대상 20명(단위)");
+    expect(within(land).getByRole("list", { name: "토지 동의율 동의 현황", hidden: true })).toBeInTheDocument();
   });
 });

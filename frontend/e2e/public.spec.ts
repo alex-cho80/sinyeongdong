@@ -99,6 +99,23 @@ test("mobile 375px: no horizontal scroll, hero first, details collapsed and open
   expect(w.scrollWidth).toBeLessThanOrEqual(w.innerWidth);
 });
 
+test("one hero: the two rates side by side from 768px, stacked (건물 first) at 375px", async ({ page }) => {
+  for (const [w, side] of [[375, false], [768, true], [1280, true]] as const) {
+    await page.setViewportSize({ width: w, height: 900 });
+    await openWithSummary(page);
+    const hero = page.getByTestId("hero");
+    await expect(hero.getByRole("heading", { name: "동의율 현황", level: 2 })).toBeVisible();
+    const b = (await hero.getByTestId("hero-BUILDING").boundingBox())!;
+    const l = (await hero.getByTestId("hero-LAND").boundingBox())!;
+    if (side) {
+      expect(Math.abs(b.y - l.y), `${w}px: same row`).toBeLessThan(2);
+      expect(l.x).toBeGreaterThan(b.x);
+    } else {
+      expect(l.y, `${w}px: stacked`).toBeGreaterThanOrEqual(b.y + b.height - 1);
+    }
+  }
+});
+
 test("desktop 1280px: the details start open", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await openWithSummary(page);
@@ -137,7 +154,8 @@ test("shows the 시험 데이터 banner, the 잠정 rate and the approved target
   await expect(hero.getByTestId("target-block-BUILDING")).not.toContainText("분의");
   await expect(hero.getByTestId("target-marker")).toContainText("목표 75%");
   await expect(hero.getByTestId("target-gap")).toHaveCount(0); // never 달성/미달 for a provisional number
-  await expect(hero.getByTestId("provisional-no-verdict")).toBeVisible();
+  await expect(hero.getByTestId("no-verdict")).toContainText("잠정 수치라 목표 도달 여부는 판단하지 않습니다");
+  await expect(hero.getByTestId("status-chip-BUILDING")).toHaveText("잠정");
   // one target missing: the 토지 card shows its 잠정 figure, no target, no marker, and why
   const land = page.getByTestId("hero-LAND");
   await expect(land.getByTestId("hero-figure-LAND")).toBeVisible();
@@ -145,6 +163,8 @@ test("shows the 시험 데이터 banner, the 잠정 rate and the approved target
   await expect(land.getByTestId("target-marker")).toHaveCount(0);
   await expect(land.getByTestId("target-pending-LAND")).toBeVisible();
   await expect(land.getByTestId("provisional-reasons")).toContainText("토지 목표 동의율 미설정");
+  await expect(land.getByTestId("status-chip-LAND")).toHaveText("잠정");
+  await expect(land.getByTestId("no-verdict")).toContainText("목표가 정해지지 않아");
 });
 
 test("numbers shown come from the API response", async ({ page }) => {

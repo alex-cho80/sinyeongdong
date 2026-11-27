@@ -57,9 +57,15 @@ export function ConsentComposition({
   counts,
   shares = true,
   wide = false,
+  name = "동의 현황",
+  legend = true,
 }: {
   counts: PopulationSummary["counts"];
   shares?: boolean;
+  /** accessible name of the legend list and the bar (e.g. "건물 동의 현황") */
+  name?: string;
+  /** false: the bar only (the admin card shows the counts in its own table) */
+  legend?: boolean;
   /** full-width placement: one row on large screens */
   wide?: boolean;
 }) {
@@ -77,7 +83,7 @@ export function ConsentComposition({
       {numeric && total > 0 && (
         <div
           role="img"
-          aria-label={`동의 현황 구성: ${summary}`}
+          aria-label={`${name} 구성: ${summary}`}
           data-testid="composition-bar"
           className="flex h-5 w-full overflow-hidden rounded-full bg-pub-border ring-1 ring-inset ring-pub-border"
         >
@@ -88,25 +94,27 @@ export function ConsentComposition({
             ))}
         </div>
       )}
-      <ul aria-label="동의 현황" className={`grid grid-cols-2 gap-2 sm:grid-cols-3 ${wide ? (list.length > 4 ? "lg:grid-cols-5" : "lg:grid-cols-4") : ""}`}>
-        {list.map(({ key, label, value, Icon, note }) => {
-          const s = share(value);
-          return (
-            <li key={key} className="rounded-xl border border-pub-border bg-pub-surface p-3">
-              <p className="flex items-center gap-2 text-sm font-semibold text-pub-ink">
-                <span aria-hidden="true" className="h-3.5 w-3.5 shrink-0 rounded-sm" style={patternStyle(key)} />
-                <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-pub-muted" />
-                {label}
-              </p>
-              <p className="mt-1 text-2xl font-bold tabular-nums text-pub-ink">
-                <CountValue value={value} />
-                {s !== null && <span className="ml-1.5 text-sm font-semibold text-pub-muted">{formatPercent(s)}</span>}
-              </p>
-              {note && <p className="mt-1 text-xs text-pub-muted">{note}</p>}
-            </li>
-          );
-        })}
-      </ul>
+      {legend && (
+        <ul aria-label={name} className={`grid grid-cols-2 gap-2 sm:grid-cols-3 ${wide ? (list.length > 4 ? "lg:grid-cols-5" : "lg:grid-cols-4") : ""}`}>
+          {list.map(({ key, label, value, Icon, note }) => {
+            const s = share(value);
+            return (
+              <li key={key} className="rounded-xl border border-pub-border bg-pub-surface p-3">
+                <p className="flex items-center gap-2 text-sm font-semibold text-pub-ink">
+                  <span aria-hidden="true" className="h-3.5 w-3.5 shrink-0 rounded-sm" style={patternStyle(key)} />
+                  <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-pub-muted" />
+                  {label}
+                </p>
+                <p className="mt-1 text-2xl font-bold tabular-nums text-pub-ink">
+                  <CountValue value={value} />
+                  {s !== null && <span className="ml-1.5 text-sm font-semibold text-pub-muted">{formatPercent(s)}</span>}
+                </p>
+                {note && <p className="mt-1 text-xs text-pub-muted">{note}</p>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }
