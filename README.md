@@ -58,6 +58,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml exec backend pyt
 - HTTPS 리버스 프록시를 앞에 두면 Next가 보는 그 프록시 주소도 `FORWARDED_ALLOW_IPS`에 추가합니다(빠뜨리면 모든 방문자가 한 IP로 보임, `docs/15` §4). `/api/*` 프록시 시간 제한은 `NEXT_PROXY_TIMEOUT_MS`(기본 1,800,000ms = 30분, 구역 동기화 최대 시간).
 - 백엔드는 단일 워커이며 공개 캐시·레이트리밋·로그인 잠금은 프로세스 메모리에 있습니다(재시작하면 초기화).
 - HTTPS: `docs/15-https-reverse-proxy.md`(Caddy 예시 — 자체 서명 인증서로 시험함, 공인 인증서·실제 도메인은 미검증). 첫 배포 체크리스트·키 보관·백업 스케줄·복구 훈련·업그레이드·사고 대응은 `docs/15` §14.
+- GitHub Pages 공개 화면: `docs/21-github-pages-publish.md`(관리자가 "공개 화면 갱신"을 누를 때만 집계 JSON을 `gh-pages`에 올림, 게시본은 항상 5 미만 가림·시험 데이터 거부, 정적 빌드 `cd frontend && npm run build:pages`, 워크플로 `.github/workflows/pages.yml`, 마이그레이션 0015).
 - 운영 DB(`POSTGRES_DB`)에서 `alembic check`는 PostGIS tiger/topology 확장 표 때문에 항상 차이를 보고합니다. 제거 대상이 그 표들뿐이고 `add_`/`modify_` 항목이 없으면 정상입니다(`docs/15` §3).
 
 ### 마이그레이션 0006~0008 이후
