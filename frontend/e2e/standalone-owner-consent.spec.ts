@@ -74,7 +74,7 @@ test("a 단독주택: choose 동의 -> confirm -> saved; 건물 +1 and 토지 +1
   await row.getByRole("combobox", { name: /동의 상태/ }).click();
   await page.getByRole("option", { name: "동의", exact: true }).click();
   const dialog = page.getByRole("alertdialog", { name: "임시 소유자를 만들고 동의를 기록할까요?" });
-  await expect(dialog).toContainText("이 건물의 필지도 같은 임시 소유자로 묶어");
+  await expect(dialog).toContainText("한 번 입력한 동의가 건물 동의율과 토지 동의율에 함께 반영됩니다");
   await dialog.getByRole("button", { name: "확인" }).click();
   await expect(dialog).toBeHidden();
   await expect(row.getByText("임시 소유자", { exact: true })).toBeVisible();

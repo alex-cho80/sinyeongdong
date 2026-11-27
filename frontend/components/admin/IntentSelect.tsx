@@ -40,7 +40,7 @@ export function IntentSelect({ value, onChange, disabled, busy, className, "aria
         aria-label={ariaLabel}
         aria-busy={busy || undefined}
         className={cn(
-          "inline-flex h-9 w-full min-w-[7.5rem] items-center justify-between gap-2 rounded-md border border-input bg-surface px-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60 aria-[busy=true]:opacity-70",
+          "inline-flex h-9 w-full min-w-[7.5rem] max-md:h-11 items-center justify-between gap-2 rounded-md border border-input bg-surface px-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60 aria-[busy=true]:opacity-70",
           className,
         )}
       >

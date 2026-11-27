@@ -39,7 +39,7 @@ test("assign an owner to a 호, then record 동의 for it", async ({ browser }) 
   await expect(dialog).toBeHidden();
 
   await expect(row.getByText("세대시험 소유자")).toBeVisible();
-  const select = row.getByRole("combobox", { name: "가 104 동의 상태" });
+  const select = row.getByRole("combobox", { name: "세대시험 소유자 동의" }); // (0012) labelled by the owner
   await expect(select).toBeEnabled();
   await select.click();
   await page.getByRole("option", { name: "동의", exact: true }).click();
@@ -82,7 +82,7 @@ test("(F) without picking a building: see the 호, assign an owner, record 동�
   await expect(dialog).toBeHidden();
 
   await expect(row.getByText("전*****자")).toBeVisible(); // masked in the cross-building list
-  const select = row.getByRole("combobox", { name: "가 905 동의 상태" });
+  const select = row.getByRole("combobox", { name: "전*****자 동의" }); // (0012) the masked owner name
   await expect(select).toBeEnabled();
   await select.click();
   await page.getByRole("option", { name: "동의", exact: true }).click();

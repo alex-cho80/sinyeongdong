@@ -72,7 +72,7 @@ async function resetAll(ctx: BrowserContext) {
   }
 }
 
-const intentBox = (page: Page, owner: string) => page.getByRole("combobox", { name: `${owner} 동의 상태` });
+const intentBox = (page: Page, owner: string) => page.getByRole("combobox", { name: `${owner} 동의` }); // (0012) labelled by the owner
 
 async function openConsents(ctx: BrowserContext): Promise<Page> {
   const page = await ctx.newPage();
@@ -300,7 +300,9 @@ test("(0012) one consent per owner counts in BOTH rates; the 공유 대지 needs
   // the 토지 tab shows the same three owners in one unit with the derived result
   await page.getByRole("tab", { name: /토지 동의 대상/ }).click();
   const land = page.getByTestId("consent-table-LAND");
-  await expect(land.getByText("공유 3/3명 동의 · 기준 4분의 3 이상")).toBeVisible();
+  await expect(land.getByText("공유자 3명 중 3명 동의 · 대표 기준 4분의 3 이상 충족 → 동의")).toBeVisible();
+  // one entry, both rates: the owner chips say 건물 and 토지
+  await expect(land.getByTestId("population-chips").first()).toHaveText(/건물.*토지/);
   for (const o of ["소유자 A", "소유자 B", "소유자 C"]) await expect(intentBox(page, o)).toHaveText("동의");
   await shoot(page, "land");
   await page.getByRole("tab", { name: /건물 동의 대상/ }).click();
