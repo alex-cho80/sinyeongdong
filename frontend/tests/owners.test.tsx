@@ -118,6 +118,53 @@ describe("owners", () => {
     expect(maskContact("")).toBe("****");
   });
 
+  // pre-merge fix 2: the area code decides how many leading digits stay visible
+  it.each([
+    ["02-1234-5678", "02-****-5678"], // Seoul: 2-digit area code (was "021-****-5678")
+    ["02-123-4567", "02-****-4567"],
+    ["0212345678", "02-****-5678"],
+    ["021234567", "02-****-4567"],
+    ["010-1234-5678", "010-****-5678"],
+    ["01012345678", "010-****-5678"],
+    ["011-123-4567", "011-****-4567"],
+    ["031-123-4567", "031-****-4567"],
+    ["031-1234-5678", "031-****-5678"],
+    ["0311234567", "031-****-4567"],
+    ["051 123 4567", "051-****-4567"],
+    ["070-1234-5678", "070-****-5678"],
+  ])("maskContact(%s) -> %s", (input, masked) => {
+    expect(maskContact(input)).toBe(masked);
+  });
+
+  it("maskContact never shows more digits than area code + last 4", () => {
+    // a 9-11 digit number that does not start with 0 is not a domestic number: all but the last 4 masked
+    expect(maskContact("123456789")).toBe("*****6789");
+    expect(maskContact("1588-1234")).toBe("****-1234");
+    for (const v of ["02-1234-5678", "010-1234-5678", "031-123-4567", "0212345678"]) {
+      const shown = maskContact(v).replace(/\D/g, "");
+      const area = v.startsWith("02") ? 2 : 3;
+      expect(shown.length).toBeLessThanOrEqual(area + 4);
+    }
+  });
+
+  it("pre-merge fix 1: an undecryptable contact says so and never shows a value", async () => {
+    const user = userEvent.setup();
+    const api = stubFetch("ADMIN", (c) =>
+      c.method === "PUT" ? json(owner()) : base([owner({ contact: null, contact_unreadable: true })])(c),
+    );
+    renderWithClient(<OwnersView />);
+    expect(await screen.findByText("연락처를 복호화할 수 없음 — 암호키 확인")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /연락처 보기/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "소유자 가 수정" }));
+    const dialog = await screen.findByRole("dialog", { name: "소유자 수정" });
+    expect(within(dialog).getByText(/복호화할 수 없습니다/)).toBeInTheDocument();
+    // clearing the unreadable value is possible
+    await user.click(within(dialog).getByLabelText("등록된 연락처 지우기"));
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(api.of("PUT", /owners\/o1$/)).toHaveLength(1));
+    expect(api.of("PUT", /owners\/o1$/)[0]!.body).toMatchObject({ contact: null });
+  });
+
   it("I3: 소재불명 needs a written basis; the flag is disabled for DATA_ENTRY", async () => {
     const user = userEvent.setup();
     const api = stubFetch("ADMIN", (c) => (c.method === "POST" ? json(owner({ whereabouts_unknown: true, whereabouts_note: "반송 2회" }), 201) : base([])(c)));

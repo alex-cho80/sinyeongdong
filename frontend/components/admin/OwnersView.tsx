@@ -13,7 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api";
 import { adminErrorMessage, canSeeContact, canWriteAssets, fieldErrors, useListParams } from "@/lib/assets";
-import { OWNER_KIND_LABEL, OWNER_PATH, WHEREABOUTS_NOTE_MAX, invalidateAfterPeopleChange, maskContact, useOwner, useOwnerList, type Owner, type OwnerKind } from "@/lib/people";
+import { CONTACT_UNREADABLE, OWNER_KIND_LABEL, OWNER_PATH, WHEREABOUTS_NOTE_MAX, invalidateAfterPeopleChange, maskContact, useOwner, useOwnerList, type Owner, type OwnerKind } from "@/lib/people";
 import { useSession } from "@/lib/session";
 
 function Flags({ o }: { o: Owner }) {
@@ -38,8 +38,10 @@ function Flags({ o }: { o: Owner }) {
 }
 
 /** Masked by default; 보기 reveals this one row until it unmounts (navigation). Nothing is stored. */
-function ContactCell({ name, contact }: { name: string; contact: string | null | undefined }) {
+function ContactCell({ name, contact, unreadable }: { name: string; contact: string | null | undefined; unreadable?: boolean }) {
   const [shown, setShown] = useState(false);
+  // stored but not decryptable with the current CONNECTION_ENC_KEY (the server sends no value)
+  if (unreadable) return <span className="text-xs text-danger">{CONTACT_UNREADABLE}</span>;
   if (!contact) return <span className="text-muted-foreground">—</span>;
   return (
     <div className="flex items-center gap-2">
@@ -183,9 +185,15 @@ function OwnerDialog({ owner, onClose, onSaved }: { owner: Owner | null; onClose
                 data-lpignore="true"
                 data-bwignore
                 data-form-type="other"
-                hint={editing && owner.contact ? "등록된 연락처가 있습니다. 바꿀 때만 새 값을 입력하세요." : "관리자만 입력·열람할 수 있습니다."}
+                hint={
+                  editing && owner.contact_unreadable
+                    ? "등록된 연락처를 복호화할 수 없습니다(암호키 확인). 새 값을 입력하면 교체되고, 지우기를 선택하면 삭제됩니다."
+                    : editing && owner.contact
+                      ? "등록된 연락처가 있습니다. 바꿀 때만 새 값을 입력하세요."
+                      : "관리자만 입력·열람할 수 있습니다."
+                }
               />
-              {editing && owner.contact && <CheckField label="등록된 연락처 지우기" checked={clearContact} onChange={setClearContact} />}
+              {editing && (owner.contact || owner.contact_unreadable) && <CheckField label="등록된 연락처 지우기" checked={clearContact} onChange={setClearContact} />}
             </div>
           )}
           {formError && <FormError>{formError}</FormError>}
@@ -316,7 +324,7 @@ export function OwnersView() {
                     </td>
                     {showContact && (
                       <td className="px-3 py-2">
-                        <ContactCell key={`${o.id}:${q.dataUpdatedAt}`} name={o.display_name} contact={o.contact} />
+                        <ContactCell key={`${o.id}:${q.dataUpdatedAt}`} name={o.display_name} contact={o.contact} unreadable={o.contact_unreadable} />
                       </td>
                     )}
                     <td className="space-x-1 px-3 py-2">

@@ -34,8 +34,12 @@ export interface Owner {
   source: string;
   /** present ONLY in responses to ADMIN / SUPER_ADMIN */
   contact?: string | null;
+  /** ADMIN / SUPER_ADMIN only: a contact is stored but cannot be decrypted with the current key (contact is null) */
+  contact_unreadable?: boolean;
   ownerships?: Ownership[] | null;
 }
+
+export const CONTACT_UNREADABLE = "연락처를 복호화할 수 없음 — 암호키 확인";
 
 export const OWNER_PATH = "/api/admin/people";
 /** 소재불명 basis (backend: required when whereabouts_unknown, max 500). */
@@ -72,7 +76,9 @@ export function invalidateAfterPeopleChange(qc: QueryClient) {
 
 /**
  * Contact masking (display only; the real value is not in the DOM until revealed).
- * - plain domestic number (digits, spaces, hyphens; 9-11 digits): 010-****-1234
+ * - domestic number (digits, spaces, hyphens; 9-11 digits starting with 0): area/carrier code +
+ *   "****" + last 4. The code is "02" for Seoul, otherwise 3 digits (010, 031, 051, 070 …):
+ *   02-1234-5678 -> 02-****-5678, 031-123-4567 -> 031-****-4567, 01012345678 -> 010-****-5678
  * - other numeric forms (8+ digits, may contain + ( ) ): every digit but the last 4 is masked
  * - anything with text (extension notes etc.) or too short to judge: all but the last 2 characters
  *   (values of 4 characters or fewer are masked entirely)
@@ -80,8 +86,8 @@ export function invalidateAfterPeopleChange(qc: QueryClient) {
 export function maskContact(value: string): string {
   const v = value.trim();
   const digits = v.replace(/\D/g, "");
-  if (/^[\d\s-]+$/.test(v) && digits.length >= 9 && digits.length <= 11) {
-    const head = digits.length >= 10 ? digits.slice(0, 3) : digits.slice(0, 2);
+  if (/^[\d\s-]+$/.test(v) && digits.length >= 9 && digits.length <= 11 && digits.startsWith("0")) {
+    const head = digits.startsWith("02") ? "02" : digits.slice(0, 3);
     return `${head}-****-${digits.slice(-4)}`;
   }
   if (/^[\d\s+()-]+$/.test(v) && digits.length >= 8) {
