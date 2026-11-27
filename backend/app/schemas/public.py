@@ -48,6 +48,12 @@ class PublicSummary(BaseModel):
     dwellings: int | None
     households_unknown_buildings: int
     dwellings_unknown_buildings: int
+    # (I) register figures are NOT the actual number of households: many 단독주택 carry 0 (blank) in
+    # the 표제부. How many in-scope buildings say 0, for the page's note.
+    households_zero_buildings: int = 0
+    # imported 전유 호 (BuildingUnit) in scope — may include non-residential 호; None = none imported
+    exclusive_units: int | None = None
+    exclusive_units_buildings: int = 0
     voter_units: int | None
     counts: Counts
     intent_rate: float | None

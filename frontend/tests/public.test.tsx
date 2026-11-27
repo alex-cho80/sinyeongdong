@@ -161,8 +161,8 @@ describe("KpiCards / ConsentComposition", () => {
     render(<KpiCards data={base} />);
     expect(screen.getByText("전체 필지").parentElement).toHaveTextContent("120");
     expect(screen.getByText("전체 건축물").parentElement).toHaveTextContent("80");
-    expect(screen.getByText("세대수").parentElement).toHaveTextContent("150");
-    expect(screen.getByText("가구수").parentElement).toHaveTextContent("140");
+    expect(screen.getByText("건축물대장 기준 세대수").parentElement).toHaveTextContent("150");
+    expect(screen.getByText("건축물대장 기준 가구수").parentElement).toHaveTextContent("140");
     expect(screen.queryByText("전체 세대(가구)")).toBeNull();
   });
 
@@ -172,19 +172,19 @@ describe("KpiCards / ConsentComposition", () => {
         data={{ ...base, households: null, households_unknown_buildings: 3, dwellings: null, dwellings_unknown_buildings: 0 }}
       />,
     );
-    const hh = screen.getByText("세대수").parentElement!;
-    expect(hh).toHaveTextContent("—");
+    // the value line itself (the ⓘ note below mentions "0 또는 빈 값" in words)
+    const value = (label: string) => screen.getByText(label).parentElement!.querySelector("p:nth-of-type(2)")!;
+    const hh = screen.getByText("건축물대장 기준 세대수").parentElement!;
+    expect(value("건축물대장 기준 세대수")).toHaveTextContent(/^—$/);
     expect(hh).toHaveTextContent("3건 미확인");
-    expect(hh).not.toHaveTextContent(/\b0\b/);
-    const dw = screen.getByText("가구수").parentElement!;
-    expect(dw).toHaveTextContent("—");
-    expect(dw).not.toHaveTextContent("미확인"); // no buildings at all: just unknown
-    expect(dw).not.toHaveTextContent(/\b0\b/);
+    const dw = screen.getByText("건축물대장 기준 가구수").parentElement!;
+    expect(value("건축물대장 기준 가구수")).toHaveTextContent(/^—$/);
+    expect(dw).not.toHaveTextContent("건 미확인"); // no buildings at all: just unknown
   });
 
   it("a real 0 가구수 is shown as 0", () => {
     render(<KpiCards data={{ ...base, dwellings: 0 }} />);
-    expect(screen.getByText("가구수").parentElement).toHaveTextContent("0");
+    expect(screen.getByText("건축물대장 기준 가구수").parentElement!.querySelector("p:nth-of-type(2)")).toHaveTextContent(/^0$/);
   });
 });
 
@@ -419,7 +419,7 @@ describe("(H) public redesign", () => {
     expect(screen.queryByText(/(^|\s)0(\.0)?%/)).toBeNull();
     expect(screen.queryByTestId("composition-bar")).toBeNull();
     expect(screen.getByText("전체 필지").parentElement).toHaveTextContent("151");
-    expect(screen.getByText("세대수").parentElement).toHaveTextContent("113건 미확인");
+    expect(screen.getByText("건축물대장 기준 세대수").parentElement).toHaveTextContent("113건 미확인");
   });
 
   it("the 동의 기준 marker appears only with a policy target on a result that can become official", async () => {
@@ -461,5 +461,30 @@ describe("(H) public redesign", () => {
     expect(screen.getByText(/링크로만 공개되는 현황/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "현황 읽는 법" })).toBeInTheDocument();
     expect(screen.getByText(/미확인은 아직 의사를 확인하지 못한 경우로 비동의가 아닙니다/)).toBeInTheDocument();
+  });
+});
+
+describe("(I) honest household metrics", () => {
+  it("register cards carry the ⓘ note (with the 0-valued building count) and never claim actual 세대수", () => {
+    render(<KpiCards data={{ ...base, households: 125, households_zero_buildings: 83, dwellings: 124 }} />);
+    const hh = screen.getByText("건축물대장 기준 세대수").parentElement!;
+    expect(hh).toHaveTextContent("125");
+    expect(hh).toHaveTextContent("대장에 0 또는 빈 값인 단독주택이 있어 실제 세대수와 다를 수 있습니다");
+    expect(hh).toHaveTextContent("0으로 적힌 건축물 83개");
+    expect(screen.getByText("건축물대장 기준 가구수").parentElement).toHaveTextContent("실제 세대수와 다를 수 있습니다");
+    expect(screen.queryByText(/^세대수$/)).toBeNull();
+    expect(screen.queryByText(/실제 세대수 \d/)).toBeNull();
+  });
+
+  it("전유부(호) 수: total imported 호 with the buildings it covers; — when none imported", () => {
+    const { unmount } = render(<KpiCards data={{ ...base, exclusive_units: 148, exclusive_units_buildings: 19 }} />);
+    const li = screen.getByText("전유부(호) 수").parentElement!;
+    expect(li.querySelector("p:nth-of-type(2)")).toHaveTextContent(/^148$/);
+    expect(li).toHaveTextContent("호 목록을 가져온 건축물 19개 기준 · 주거용이 아닌 호가 포함될 수 있음");
+    unmount();
+    render(<KpiCards data={{ ...base, exclusive_units: null, exclusive_units_buildings: 0 }} />);
+    const none = screen.getByText("전유부(호) 수").parentElement!;
+    expect(none.querySelector("p:nth-of-type(2)")).toHaveTextContent(/^—$/);
+    expect(none).toHaveTextContent("호 목록을 아직 가져오지 않았습니다");
   });
 });

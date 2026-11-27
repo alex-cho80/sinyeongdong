@@ -27,6 +27,7 @@ from app.services.consent_service import (
     effective_result,
     latest_snapshot,
 )
+from app.services.data_checks import household_units
 from app.services.scope import scope_sql
 
 router = APIRouter(prefix="/api/public")
@@ -231,6 +232,9 @@ def build_summary(db: Session) -> dict:
     households = int(hh_sum) if buildings and not hh_missing and hh_sum is not None else None
     dwellings = int(dw_sum) if buildings and not dw_missing and dw_sum is not None else None
     parcels = db.scalar(select(func.count()).select_from(Parcel).where(scope.parcel())) or 0
+    hh_zero = db.scalar(select(func.count()).select_from(Building)
+                        .where(scope.building(), Building.household_count == 0)) or 0
+    units, unit_buildings = household_units(db, scope)
 
     # Floored to the minute: second precision makes a single change easier to
     # attribute (D1, together with the 60 s cache).
@@ -245,6 +249,9 @@ def build_summary(db: Session) -> dict:
         dwellings=dwellings,
         households_unknown_buildings=int(hh_missing or 0),
         dwellings_unknown_buildings=int(dw_missing or 0),
+        households_zero_buildings=int(hh_zero),
+        exclusive_units=units,
+        exclusive_units_buildings=unit_buildings,
         voter_units=voter_units,
         counts=counts,
         intent_rate=intent_rate,

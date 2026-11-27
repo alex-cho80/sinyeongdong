@@ -15,7 +15,7 @@ data-source banner, 30 s polling, no new data).
    cell is a number and there is a target; a suppressed cell makes shares unknowable) and the legend
    cards (count + share). Next to it the *공식(잠정) 동의율* card with a 잠정 / 공식 / 미확정 chip, the
    reason in plain Korean, the provisional reasons list and the target ratio.
-3. **KPI row** — 전체 동의 대상, 추가 필요 동의, 전체 필지, 전체 건축물, 세대수, 가구수 (2 / 3 / 6 columns).
+3. **KPI row** — 전체 동의 대상, 추가 필요 동의, 전체 필지, 전체 건축물, **건축물대장 기준 세대수 / 가구수** (ⓘ "대장에 0 또는 빈 값인 단독주택이 있어 실제 세대수와 다를 수 있습니다", 0으로 적힌 건축물 수), **전유부(호) 수** ("호 목록을 가져온 건축물 n개 기준 · 주거용이 아닌 호가 포함될 수 있음"; 없으면 —) — (I), never shown as the actual 세대수 (2 / 3 / 4 columns).
 4. **Trend** (ECharts line, sr-only table) and **건축물 유형별** (bars, suppressed buckets labelled, sr-only table).
 5. **현황 읽는 법** — four plain-language points + "산정 기준 보기" (basis note).
 6. Footer — 조회 전용 · 개인정보 비공개.

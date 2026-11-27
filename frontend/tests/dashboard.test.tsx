@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DashboardView } from "@/components/admin/DashboardView";
+import { DashboardView, HouseholdStats } from "@/components/admin/DashboardView";
 import { json, stubFetch } from "./admin-mock";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), message: vi.fn() }, Toaster: () => null }));
@@ -177,5 +177,20 @@ describe("DashboardView", () => {
     setup(DASH);
     expect(await screen.findByRole("link", { name: "동의 입력" })).toHaveAttribute("href", "/admin/consents");
     expect(screen.getByRole("link", { name: "공공데이터 연계" })).toHaveAttribute("href", "/admin/public-data");
+  });
+});
+
+describe("(I) household metrics on the admin dashboard", () => {
+  it("register figures with the note, and imported 호 with its coverage; never 'actual'", () => {
+    render(
+      <HouseholdStats
+        h={{ households: 125, households_unknown_buildings: 0, households_zero_buildings: 83, dwellings: null, dwellings_unknown_buildings: 2, exclusive_units: 148, exclusive_units_buildings: 19 }}
+      />,
+    );
+    expect(screen.getByTestId("stat-households")).toHaveTextContent("건축물대장 기준 세대수125");
+    expect(screen.getByTestId("stat-households")).toHaveTextContent("0으로 적힌 건축물 83개");
+    expect(screen.getByTestId("stat-dwellings")).toHaveTextContent("— (2건 미확인)");
+    expect(screen.getByTestId("stat-units")).toHaveTextContent("148");
+    expect(screen.getByTestId("stat-units")).toHaveTextContent("호 목록을 가져온 건축물 19개 기준");
   });
 });

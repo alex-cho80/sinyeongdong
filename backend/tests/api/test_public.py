@@ -6,6 +6,7 @@ from sqlalchemy import delete
 from app.engine.types import OwnerKind
 from app.models import (
     Building,
+    BuildingUnit,
     CalculationSnapshot,
     HousingType,
     Owner,
@@ -361,3 +362,30 @@ def test_older_small_trend_days_dropped(pc, db_session):
     d = get(pc)
     rates = [t["intent_rate"] for t in d["trend"]]
     assert rates == [0.25, 0.3]
+
+
+# ---- (I) honest household metrics --------------------------------------------------------------
+def test_register_households_report_zero_valued_buildings_and_imported_units(pc, db_session):
+    """세대수/가구수 are the register's (표제부) figures — many 단독주택 carry 0 there — and the imported
+    전유 호 count is reported separately with the number of buildings it covers; neither is the
+    actual number of households."""
+    a = Building(register_id="A", household_count=0, dwelling_count=0)       # 단독: blank -> 0 in the register
+    b = Building(register_id="B", household_count=6, dwelling_count=6)
+    c = Building(register_id="C", household_count=0, dwelling_count=1)
+    db_session.add_all([a, b, c])
+    db_session.flush()
+    for ho in ("101", "102", "103", "B01"):  # B01: a non-residential 전유 호 is still a 호
+        db_session.add(BuildingUnit(building_id=b.id, ho=ho))
+    db_session.flush()
+    d = get(pc)
+    assert (d["households"], d["dwellings"]) == (6, 7)
+    assert d["households_zero_buildings"] == 2
+    assert (d["exclusive_units"], d["exclusive_units_buildings"]) == (4, 1)
+
+
+def test_no_imported_units_is_unknown_not_zero(pc, db_session):
+    db_session.add(Building(register_id="A", household_count=2, dwelling_count=2))
+    db_session.flush()
+    d = get(pc)
+    assert d["exclusive_units"] is None and d["exclusive_units_buildings"] == 0
+    assert d["households_zero_buildings"] == 0

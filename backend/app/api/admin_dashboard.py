@@ -162,4 +162,6 @@ def dashboard(_: User = Depends(READ), db: Session = Depends(get_session)) -> di
         "latest_snapshot": _latest_snapshot(db),
         # spec 7 items 2-3; null = unknown (some value missing), never 0
         "area": data_checks.area_metrics(db),
+        # (I) register 세대수/가구수 (NOT actual households) + imported 전유 호, same rules as public
+        "households": data_checks.household_metrics(db),
     }

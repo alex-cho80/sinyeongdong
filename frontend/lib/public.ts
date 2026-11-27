@@ -20,6 +20,11 @@ export interface PublicSummary {
   households_unknown_buildings: number;
   dwellings: number | null;
   dwellings_unknown_buildings: number;
+  /** (I) in-scope buildings whose register says 세대수 0 (often a blank 단독주택) */
+  households_zero_buildings?: number;
+  /** (I) imported 전유 호 in scope (may include non-residential 호); null = none imported */
+  exclusive_units?: number | null;
+  exclusive_units_buildings?: number;
   voter_units: number | null;
   /**
    * `agree` is the rate numerator. `agree_incomplete_joint` = units marked 동의 whose co-owner consent is

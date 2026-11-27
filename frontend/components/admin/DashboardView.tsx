@@ -4,9 +4,10 @@ import Link from "next/link";
 import { TriangleAlert } from "lucide-react";
 import { StatusBadge, type BadgeKind } from "@/components/admin/StatusBadge";
 import { RateBar } from "@/components/public/RateBar";
+import { REGISTER_NOTE } from "@/components/public/KpiCards";
 import { Skeleton } from "@/components/ui/skeleton";
 import { KIND_LABELS, describeProviderError, scrubText } from "@/lib/connections";
-import { BLOCKER_LABELS, SOURCE_LABELS, useDashboard, type AreaMetrics, type DashConnection, type DashSnapshot } from "@/lib/dashboard";
+import { BLOCKER_LABELS, SOURCE_LABELS, useDashboard, type AreaMetrics, type DashConnection, type DashSnapshot, type HouseholdMetrics } from "@/lib/dashboard";
 import { errorMessage } from "@/lib/errors";
 import { formatDate, formatDateTime, formatNumber, usePublicSummary, type OfficialStatus } from "@/lib/public";
 
@@ -19,6 +20,31 @@ function Stat({ id, label, value, children }: { id: string; label: string; value
       <p className="mt-1 text-2xl font-bold tabular-nums">{value}</p>
       {children && <div className="mt-2 text-sm">{children}</div>}
     </div>
+  );
+}
+
+/** (I) register figures are not actual households; imported 호 may include non-residential 호. */
+export function HouseholdStats({ h }: { h: HouseholdMetrics }) {
+  const fig = (v: number | null, unknown: number) => (v === null ? (unknown > 0 ? `— (${formatNumber(unknown)}건 미확인)` : "—") : formatNumber(v));
+  return (
+    <>
+      <Stat id="stat-households" label="건축물대장 기준 세대수" value={fig(h.households, h.households_unknown_buildings)}>
+        <span className="text-muted-foreground">
+          {REGISTER_NOTE}
+          {h.households_zero_buildings > 0 && ` (0으로 적힌 건축물 ${formatNumber(h.households_zero_buildings)}개)`}
+        </span>
+      </Stat>
+      <Stat id="stat-dwellings" label="건축물대장 기준 가구수" value={fig(h.dwellings, h.dwellings_unknown_buildings)}>
+        <span className="text-muted-foreground">{REGISTER_NOTE}</span>
+      </Stat>
+      <Stat id="stat-units" label="전유부(호) 수" value={h.exclusive_units === null ? "—" : formatNumber(h.exclusive_units)}>
+        <span className="text-muted-foreground">
+          {h.exclusive_units === null
+            ? "호 목록을 아직 가져오지 않았습니다"
+            : `호 목록을 가져온 건축물 ${formatNumber(h.exclusive_units_buildings)}개 기준 · 주거용이 아닌 호가 포함될 수 있음`}
+        </span>
+      </Stat>
+    </>
   );
 }
 
@@ -228,6 +254,7 @@ export function DashboardView() {
               데이터 현황
             </h2>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {d.households && <HouseholdStats h={d.households} />}
               <Stat id="stat-unclassified" label="유형 미분류 건축물" value={`${formatNumber(d.unclassified_buildings)}건`}>
                 <Link href="/admin/buildings/housing" className="font-medium text-primary underline-offset-4 hover:underline">
                   건물 유형 확정 목록으로 이동

@@ -52,7 +52,8 @@ test("official-capable (synthetic summary)", async ({ page }) => {
       contentType: "application/json",
       body: JSON.stringify({
         as_of: "2026-11-27", updated_at: "2026-11-27T05:40:00Z", parcels: 151, buildings: 113,
-        households: 412, households_unknown_buildings: 0, dwellings: 437, dwellings_unknown_buildings: 0, voter_units: 268,
+        households: 125, households_unknown_buildings: 0, households_zero_buildings: 83, dwellings: 124, dwellings_unknown_buildings: 0,
+        exclusive_units: 148, exclusive_units_buildings: 19, voter_units: 268,
         counts: { agree: 172, agree_incomplete_joint: 6, disagree: 31, pending: 22, unknown: 37 },
         intent_rate: 172 / 268, official_rate: 0.612, official_status: "OFFICIAL", target_ratio: 0.5, additional_needed: 0,
         trend: Array.from({ length: 14 }, (_, i) => ({ date: `2026-11-${String(14 + i).padStart(2, "0")}`, intent_rate: 0.42 + i * 0.016 })),

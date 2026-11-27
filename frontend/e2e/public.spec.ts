@@ -9,6 +9,7 @@ interface Summary {
   households: number | null;
   dwellings: number | null;
   voter_units: number | null;
+  exclusive_units?: number | null;
   intent_rate: number | null;
   counts: Record<string, number | { suppressed: true; lt: number }>;
   by_housing_type: { type: string; count: number | { suppressed: true; lt: number } }[];
@@ -87,9 +88,12 @@ test("numbers shown come from the API response", async ({ page }) => {
   await expect(page.getByText("전체 필지").locator("xpath=..")).toContainText(fmt(data.parcels));
   await expect(page.getByText("전체 건축물").locator("xpath=..")).toContainText(fmt(data.buildings));
   // I1: unknown 세대수/가구수 render "—" (never a partial sum or 0)
-  for (const [label, v] of [["세대수", data.households], ["가구수", data.dwellings]] as const) {
+  for (const [label, v] of [["건축물대장 기준 세대수", data.households], ["건축물대장 기준 가구수", data.dwellings]] as const) {
     await expect(page.getByText(label, { exact: true }).locator("xpath=..")).toContainText(v === null ? "—" : fmt(v));
   }
+  // (I) imported 전유 호: — when none, else the total with the buildings it covers
+  const units = page.getByText("전유부(호) 수", { exact: true }).locator("xpath=..");
+  await expect(units).toContainText(data.exclusive_units == null ? "—" : fmt(data.exclusive_units));
   const intentCard = page.locator("section", { has: page.getByRole("heading", { name: "의사 확인 기준 동의율", exact: true }) });
   if (data.intent_rate === null) {
     await expect(intentCard).toContainText("산정 불가");

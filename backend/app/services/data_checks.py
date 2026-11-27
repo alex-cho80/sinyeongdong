@@ -239,6 +239,38 @@ def ownerships_outside_scope_count(db: Session, s: ScopeSql | None = None) -> in
     return _count(db, Ownership, s.ownership_outside())
 
 
+def household_units(db: Session, s: ScopeSql | None = None) -> tuple[int | None, int]:
+    """(I) imported 전유 호 in scope and the number of buildings they cover. None when no 호 was
+    imported (unknown, never 0). A 호 may be non-residential: this is NOT a household count."""
+    s = s or scope_sql(db)
+    n, b = db.execute(select(func.count(BuildingUnit.id), func.count(func.distinct(BuildingUnit.building_id)))
+                      .where(s.unit())).one()
+    return (int(n) if n else None), int(b or 0)
+
+
+def household_metrics(db: Session, s: ScopeSql | None = None) -> dict:
+    """(I) in-scope register 세대수/가구수 (None when any building lacks it — never a partial sum),
+    how many say 0, and the imported 전유 호 with the buildings they cover. Not actual households."""
+    s = s or scope_sql(db)
+    hh, hh_missing, hh_zero, dw, dw_missing, n = db.execute(
+        select(func.sum(Building.household_count),
+               func.count().filter(Building.household_count.is_(None)),
+               func.count().filter(Building.household_count == 0),
+               func.sum(Building.dwelling_count),
+               func.count().filter(Building.dwelling_count.is_(None)),
+               func.count()).where(s.building())).one()
+    units, unit_buildings = household_units(db, s)
+    return {
+        "households": int(hh) if n and not hh_missing and hh is not None else None,
+        "households_unknown_buildings": int(hh_missing or 0),
+        "households_zero_buildings": int(hh_zero or 0),
+        "dwellings": int(dw) if n and not dw_missing and dw is not None else None,
+        "dwellings_unknown_buildings": int(dw_missing or 0),
+        "exclusive_units": units,
+        "exclusive_units_buildings": unit_buildings,
+    }
+
+
 # ---- labels -------------------------------------------------------------------------
 def building_label(name: str | None, register_id: str) -> str:
     return f"{name} ({register_id})" if name else register_id

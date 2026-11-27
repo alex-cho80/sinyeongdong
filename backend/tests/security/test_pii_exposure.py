@@ -201,7 +201,8 @@ def test_import_preview_and_errors_never_echo_contact(sclient, make_user, full_l
 # ----------------------------------------------------------------- (b) public surface
 FORBIDDEN_TOKENS = {"owner", "name", "phone", "contact", "document", "voter_id", "unit", "ho",
                     "dong", "email", "address", "voter"}
-ALLOWED_PUBLIC_FIELDS = {"voter_units", "households", "dwellings"}
+# aggregate counts only: (I) the number of imported 전유 호 and of the buildings they cover
+ALLOWED_PUBLIC_FIELDS = {"voter_units", "households", "dwellings", "exclusive_units", "exclusive_units_buildings"}
 
 
 def _tokens(field: str) -> set[str]:

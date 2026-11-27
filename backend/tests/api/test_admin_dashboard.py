@@ -257,3 +257,20 @@ def test_fill_building_names_endpoint_roles_scope_and_report(sclient, login_as, 
     r = sclient.post("/api/admin/connections/fill-building-names/00000000-0000-0000-0000-000000000000",
                      headers={H: csrf})
     assert r.status_code == 404
+
+
+# ---- (I) honest household metrics on the admin dashboard -----------------------------------------
+def test_dashboard_household_metrics_are_register_figures_plus_imported_units(sclient, login_as, db_session):
+    from app.models import Building, BuildingUnit
+
+    a = Building(register_id="H-A", household_count=0, dwelling_count=0)
+    b = Building(register_id="H-B", household_count=6, dwelling_count=None)
+    db_session.add_all([a, b])
+    db_session.flush()
+    db_session.add_all([BuildingUnit(building_id=b.id, ho=h) for h in ("101", "102")])
+    db_session.commit()
+    login_as("READ_ONLY")
+    h = sclient.get("/api/admin/dashboard").json()["households"]
+    assert h == {"households": 6, "households_unknown_buildings": 0, "households_zero_buildings": 1,
+                 "dwellings": None, "dwellings_unknown_buildings": 1,
+                 "exclusive_units": 2, "exclusive_units_buildings": 1}

@@ -59,6 +59,18 @@ export interface Dashboard {
   boundary: "AVAILABLE" | "UNAVAILABLE";
   latest_snapshot: DashSnapshot | null;
   area?: AreaMetrics;
+  /** (I) register 세대수/가구수 (not actual households) + imported 전유 호 (older backends omit it) */
+  households?: HouseholdMetrics;
+}
+
+export interface HouseholdMetrics {
+  households: number | null;
+  households_unknown_buildings: number;
+  households_zero_buildings: number;
+  dwellings: number | null;
+  dwellings_unknown_buildings: number;
+  exclusive_units: number | null;
+  exclusive_units_buildings: number;
 }
 
 export const DASHBOARD_KEY = ["admin", "dashboard"] as const;
