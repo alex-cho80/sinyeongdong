@@ -173,8 +173,13 @@ export function PublishPagesCard() {
           <dt className="text-muted-foreground">마지막 공개</dt>
           <dd data-testid="pages-last-published">{st.last_published ? formatDateTime(st.last_published.at) : "아직 없음"}</dd>
           <dt className="text-muted-foreground">가림 기준</dt>
-          <dd>{st.min_cell} 미만</dd>
+          <dd>{st.min_cell <= 1 ? "가리지 않음 (모든 숫자 공개)" : `${st.min_cell} 미만`}</dd>
         </dl>
+      )}
+      {st && st.min_cell < 5 && (
+        <p role="note" data-testid="pages-small-cells-note" className="text-sm font-medium text-foreground">
+          작은 숫자도 그대로 공개됩니다(운영자 설정 PAGES_MIN_CELL). 미리보기에서 공개될 숫자를 확인한 뒤 공개하세요.
+        </p>
       )}
       {st?.breaker.open && (
         <p role="alert" className="text-sm text-danger">

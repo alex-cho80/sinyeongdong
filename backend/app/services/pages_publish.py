@@ -45,6 +45,9 @@ ENVELOPE_KEYS = frozenset({"schema_version", "generated_at", "policy", "mock_dat
 
 
 def pages_min_cell() -> int:
+    explicit = int(get_settings().pages_min_cell)
+    if explicit >= 1:  # operator decision (PAGES_MIN_CELL): may go below the 5 floor, e.g. 1 = show every count
+        return explicit
     return max(int(get_settings().public_min_cell), PAGES_MIN_CELL_FLOOR)
 
 

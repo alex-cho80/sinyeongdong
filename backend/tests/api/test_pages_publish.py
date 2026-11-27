@@ -63,9 +63,13 @@ class FakeGithub:
 
 
 @pytest.fixture(autouse=True)
-def _clean():
+def _clean(monkeypatch):
     from app.api.public import reset_public_cache
+    from app.config import get_settings
     from app.security.ratelimit import public_limiter
+
+    monkeypatch.setenv("PAGES_MIN_CELL", "0")  # the dev .env may set it; tests start from the default
+    get_settings.cache_clear()
 
     github_pages.breaker.reset()
     reset_public_cache()
@@ -109,7 +113,7 @@ def settings_env(monkeypatch):
         get_settings.cache_clear()
 
     yield _set
-    for k in ("PUBLIC_MIN_CELL", "GITHUB_PAGES_TOKEN"):
+    for k in ("PUBLIC_MIN_CELL", "PAGES_MIN_CELL", "GITHUB_PAGES_TOKEN"):
         monkeypatch.delenv(k, raising=False)
     os.environ["PUBLIC_MIN_CELL"] = "5"
     get_settings.cache_clear()
@@ -389,3 +393,24 @@ def test_target_validation(repo, branch, path):
 def test_only_api_github_com_is_contacted():
     t = github_pages.Target("alex-cho80/sinyeongdong", "gh-pages", "public-data/summary.json")
     assert github_pages._url(t).startswith("https://api.github.com/repos/alex-cho80/sinyeongdong/")
+
+
+def test_explicit_pages_min_cell_lets_the_operator_publish_every_count(sclient, login_as, db_session, settings_env):
+    """PAGES_MIN_CELL is an explicit operator decision (default 0 = the floor rule above)."""
+    settings_env(PUBLIC_MIN_CELL="5", PAGES_MIN_CELL="1")
+    _real_data(db_session)
+    snap(db_session, agree=4, disagree=10, pending=10, unknown=16)
+    p = _preview(sclient, login_as("ADMIN"))
+    s = json.loads(p["content"])["summary"]
+    assert s["min_cell"] == 1 and p["min_cell"] == 1
+    assert s["building"]["counts"]["agree"] == 4
+    assert s["building"]["voter_units"] == 40 and s["building"]["intent_rate"] is not None
+    # still no personal data and no owner-level fields
+    assert "display_name" not in p["content"] and "contact" not in p["content"]
+
+
+def test_pages_min_cell_zero_keeps_the_floor(sclient, login_as, db_session, settings_env):
+    settings_env(PUBLIC_MIN_CELL="1", PAGES_MIN_CELL="0")
+    _real_data(db_session)
+    snap(db_session, agree=4, disagree=10, pending=10, unknown=16)
+    assert _preview(sclient, login_as("ADMIN"))["min_cell"] == 5

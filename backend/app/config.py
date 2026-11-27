@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     app_secret_key: str | None = None
     connection_enc_key: str | None = None
     public_min_cell: int = 5
+    # GitHub Pages snapshot only: 0 = safe default max(PUBLIC_MIN_CELL, 5); >= 1 = an explicit operator
+    # decision (1 = publish every count, no small-cell hiding). Never set by default.
+    pages_min_cell: int = 0
     # Public summary: process cache TTL (also bounds how precisely a single change can be
     # timed, see D1), and the per-client limit counted on cache MISSES only.
     public_cache_seconds: int = 60
