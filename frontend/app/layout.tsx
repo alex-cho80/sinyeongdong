@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Providers } from "@/components/Providers";
 import "./globals.css";
+// absolute /fonts/ URLs: the GitHub Pages export (app/layout.export.tsx) declares its own, under its basePath
+import "./fonts.css";
 
 export const metadata: Metadata = {
   title: { default: "신영동 동의현황 관리", template: "%s | 신영동 동의현황 관리" },

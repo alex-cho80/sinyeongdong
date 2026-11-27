@@ -66,7 +66,8 @@ def _err(status: int, code: str) -> HTTPException:
 
 def _get(db: Session, connection_id: uuid.UUID) -> ApiConnection:
     conn = db.get(ApiConnection, connection_id)
-    if conn is None:
+    # the GitHub Pages token row is managed only by /api/admin/publish/* (docs/21)
+    if conn is None or conn.service_kind == ServiceKind.GITHUB_PAGES:
         raise _err(404, "connection_not_found")
     return conn
 
@@ -100,6 +101,8 @@ def _out(conn: ApiConnection) -> ConnectionOut:
 
 def _check_endpoint(kind: ServiceKind, endpoint: str | None) -> str:
     """Static validation (no DNS). Returns the endpoint to store."""
+    if kind == ServiceKind.GITHUB_PAGES:
+        raise _err(422, "use_publish_settings")  # token entry: POST /api/admin/publish/token
     if kind == ServiceKind.MOCK:
         if endpoint in (None, ""):
             return DEFAULT_MOCK_ENDPOINT
@@ -164,7 +167,9 @@ def list_templates(_: User = Depends(READ)) -> list[dict]:
 
 @router.get("", response_model=list[ConnectionOut])
 def list_connections(_: User = Depends(READ), db: Session = Depends(get_session)):
-    rows = db.scalars(select(ApiConnection).order_by(ApiConnection.created_at, ApiConnection.id))
+    rows = db.scalars(select(ApiConnection)
+                      .where(ApiConnection.service_kind != ServiceKind.GITHUB_PAGES)
+                      .order_by(ApiConnection.created_at, ApiConnection.id))
     return [_out(c) for c in rows]
 
 

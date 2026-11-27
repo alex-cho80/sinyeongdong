@@ -89,7 +89,9 @@ def _conn_status(db: Session, c: ApiConnection) -> dict:
 
 
 def _connections(db: Session) -> list[dict]:
-    rows = db.scalars(select(ApiConnection).order_by(ApiConnection.created_at, ApiConnection.id))
+    rows = db.scalars(select(ApiConnection)
+                      .where(ApiConnection.service_kind != ServiceKind.GITHUB_PAGES)  # not a data source
+                      .order_by(ApiConnection.created_at, ApiConnection.id))
     by_kind: dict[ServiceKind, list[dict]] = {k: [] for k in ALWAYS}
     for c in rows:
         by_kind.setdefault(c.service_kind, []).append(_conn_status(db, c))

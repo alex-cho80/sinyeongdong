@@ -31,6 +31,13 @@ class Settings(BaseSettings):
     import_preview_ttl_days: int = 7
     # When false every /api/admin/gis/* route answers 404.
     feature_map: bool = True
+    # (docs/21) GitHub Pages publishing of the public snapshot. Non-secret target; the token is
+    # stored Fernet-encrypted by POST /api/admin/publish/token, or (fallback) GITHUB_PAGES_TOKEN.
+    # The token is never returned by any API, logged or audited.
+    pages_repo: str = "alex-cho80/sinyeongdong"
+    pages_branch: str = "gh-pages"
+    pages_path: str = "public-data/summary.json"
+    github_pages_token: str = ""  # empty = not set (optional; never a required secret)
 
     @model_validator(mode="after")
     def _no_wildcard_proxy(self) -> "Settings":

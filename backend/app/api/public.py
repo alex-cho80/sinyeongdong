@@ -342,8 +342,11 @@ def population_summary(db: Session, res: dict, population: Population, has_snap:
     }, bool(hidden)
 
 
-def build_summary(db: Session) -> dict:
-    min_cell = get_settings().public_min_cell
+def build_summary(db: Session, min_cell: int | None = None) -> dict:
+    """The anonymous public summary. ``min_cell`` overrides PUBLIC_MIN_CELL (the GitHub Pages
+    snapshot passes max(PUBLIC_MIN_CELL, 5), docs/21); everything else is identical."""
+    if min_cell is None:
+        min_cell = get_settings().public_min_cell
     snap = latest_snapshot(db)
     # pre-0012 snapshots (one combined rate) are read as outdated: both rates unavailable
     res = effective_result(snap.result) if snap is not None else {}

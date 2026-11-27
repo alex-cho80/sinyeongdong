@@ -20,6 +20,7 @@ export const KIND_LABELS: Record<string, string> = {
   LAND_REGISTER: "토지대장",
   MOCK: "시험용(MOCK)",
   CUSTOM: "사용자 정의",
+  GITHUB_PAGES: "GitHub Pages 공개",
 };
 
 export const PROVIDER_FOR_KIND: Record<ServiceKind, string> = {

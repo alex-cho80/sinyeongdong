@@ -11,6 +11,9 @@ __pycache__/
 # frontend
 frontend/node_modules/
 frontend/.next/
+frontend/pages-site/.next/
+frontend/pages-site/out/
+frontend/pages-site/next-env.d.ts
 frontend/next-env.d.ts
 frontend/test-results/
 frontend/playwright-report/

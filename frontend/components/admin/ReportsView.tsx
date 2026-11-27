@@ -3,6 +3,7 @@
 import { Download } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { PublishPagesCard } from "@/components/admin/PublishPagesCard";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -140,6 +141,9 @@ export function ReportsView() {
       ) : (
         <p className="rounded-md border border-border bg-surface p-4 text-sm text-muted-foreground">아직 산정 결과가 없습니다. 소유 정보를 입력하면 자동으로 산정됩니다.</p>
       )}
+
+      {/* ADMIN / SUPER_ADMIN only (renders nothing for other roles) */}
+      <PublishPagesCard />
 
       <p className="text-sm text-muted-foreground">{PDF_NOTICE}</p>
       {user && !isAdmin && <p className="text-sm text-muted-foreground">소유자 이름이 포함된 보고서는 관리자만 내려받을 수 있어 표시하지 않았습니다.</p>}

@@ -4,7 +4,7 @@ import { ChevronDown, Link2, Lock, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
-import { POPULATION_TITLE, populationBasis, populationFigures, formatDate, formatDateTime, isSuppressed, usePublicSummary, type PopulationSummary, type PublicSummary } from "@/lib/public";
+import { POPULATION_TITLE, SnapshotUnavailable, populationBasis, populationFigures, formatDate, formatDateTime, isSuppressed, usePublicSummary, type PopulationSummary, type PublicSummary } from "@/lib/public";
 import { ConsentComposition } from "./ConsentComposition";
 import { ConsentHero, type RateState } from "./ConsentHero";
 import { CountValue, KpiCards } from "./KpiCards";
@@ -60,6 +60,12 @@ function Header({ data }: { data: PublicSummary | undefined }) {
             <dd className="font-semibold text-pub-ink">{formatDate(data.as_of)}</dd>
             <dt className="text-pub-muted">마지막 갱신</dt>
             <dd className="font-semibold text-pub-ink">{formatDateTime(data.updated_at)}</dd>
+            {data.published_at !== undefined && (
+              <>
+                <dt className="text-pub-muted">공개 시점</dt>
+                <dd className="font-semibold text-pub-ink">{formatDateTime(data.published_at)}</dd>
+              </>
+            )}
           </dl>
         )}
       </div>
@@ -68,6 +74,10 @@ function Header({ data }: { data: PublicSummary | undefined }) {
 }
 
 function errorMessage(err: unknown): string {
+  if (err instanceof SnapshotUnavailable)
+    return err.reason === "not_published"
+      ? "아직 공개된 현황이 없습니다. 관리자가 공개 화면을 갱신하면 표시됩니다."
+      : "공개된 현황 파일을 읽을 수 없습니다. 잠시 후 다시 시도해 주세요.";
   if (err instanceof ApiError && err.status === 429) return "요청이 많아 잠시 제한되었습니다. 잠시 후 다시 시도해 주세요.";
   if (typeof navigator !== "undefined" && navigator.onLine === false)
     return "인터넷 연결을 확인한 뒤 잠시 후 다시 시도해 주세요.";
@@ -192,8 +202,9 @@ function Content({ data }: { data: PublicSummary }) {
   );
 }
 
-export function PublicDashboard() {
-  const { data, error, isError, isPending, refetch, isFetching } = usePublicSummary();
+/** ``staticUrl``: the GitHub Pages export reads the published snapshot file there (docs/21). */
+export function PublicDashboard({ staticUrl }: { staticUrl?: string } = {}) {
+  const { data, error, isError, isPending, refetch, isFetching } = usePublicSummary(staticUrl);
 
   return (
     <div className="min-h-screen bg-pub-bg font-public text-pub-ink">
