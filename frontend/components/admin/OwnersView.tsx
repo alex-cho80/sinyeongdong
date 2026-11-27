@@ -17,6 +17,8 @@ import { adminErrorMessage, canSeeContact, canWriteAssets, fieldErrors, useListP
 import { CONTACT_UNREADABLE, OWNER_KIND_LABEL, OWNER_PATH, WHEREABOUTS_NOTE_MAX, invalidateAfterPeopleChange, maskContact, useOwner, useOwnerList, type Owner, type OwnerKind } from "@/lib/people";
 import { useSession } from "@/lib/session";
 import { ConfirmOwnerNameDialog } from "@/components/admin/ConfirmOwnerName";
+import { PublicExcludedBadge } from "@/components/admin/PublicExcludedBadge";
+import { usePublicOwnersExcluded } from "@/lib/settings";
 
 function Flags({ o }: { o: Owner }) {
   const flags = [
@@ -253,6 +255,7 @@ function OwnerDetail({ ownerId, onClose, onChanged }: { ownerId: string; onClose
 
 export function OwnersView() {
   const { user } = useSession();
+  const publicExcluded = usePublicOwnersExcluded(); // (0014) '산정 제외(공공)' badge
   const canWrite = canWriteAssets(user);
   const list = useListParams();
   const qc = useQueryClient();
@@ -332,6 +335,11 @@ export function OwnersView() {
                   <tr key={o.id} className="border-t border-border align-top">
                     <th scope="row" className={`px-3 py-2 text-left font-medium ${STICKY_TD}`}>
                       {o.display_name}
+                      {o.kind === "PUBLIC" && publicExcluded && (
+                        <div className="mt-1">
+                          <PublicExcludedBadge />
+                        </div>
+                      )}
                       {o.is_provisional && (
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           <span className="rounded-full bg-consent-pending-soft px-2 py-0.5 text-xs font-semibold text-consent-pending-text">임시 소유자</span>

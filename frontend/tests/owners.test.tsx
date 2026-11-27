@@ -59,6 +59,41 @@ describe("owners", () => {
     expect(api.of("POST", /owners$/)[0]!.body).toMatchObject({ kind: "PUBLIC", agency_id: "A-1", display_name: "시험 기관" });
   });
 
+  it("(0014) a PUBLIC owner gets '산정 제외(공공)' only while the approved policy excludes PUBLIC owners", async () => {
+    const items = [owner({ id: "o1", kind: "PUBLIC", agency_id: "SEOUL", display_name: "서울특별시" }), owner({ id: "o2", display_name: "개인 갑" })];
+    const policies = (excluded: boolean) => (c: Call) =>
+      c.path === "/api/admin/policies"
+        ? json({ active: { version: 1, approved: true, provisional: false, ...(excluded ? { exclude_public_owners: true } : {}) }, items: [] })
+        : base(items)(c);
+    stubFetch("ADMIN", policies(true));
+    const first = renderWithClient(<OwnersView />);
+    const row = (await screen.findByRole("rowheader", { name: /서울특별시/ })).closest("tr")!;
+    expect(await within(row).findByTestId("public-excluded-badge")).toHaveTextContent("산정 제외(공공)");
+    expect(within(screen.getByRole("rowheader", { name: /개인 갑/ }).closest("tr")!).queryByTestId("public-excluded-badge")).toBeNull();
+    first.unmount();
+    vi.unstubAllGlobals();
+    stubFetch("ADMIN", policies(false));
+    renderWithClient(<OwnersView />);
+    await screen.findByRole("rowheader", { name: /서울특별시/ });
+    expect(screen.queryByTestId("public-excluded-badge")).toBeNull();
+  });
+
+  it("(0014) changing an owner's kind to PUBLIC sends the 재산관리청 with it", async () => {
+    const user = userEvent.setup();
+    const api = stubFetch("ADMIN", (c) => (c.method === "PUT" ? json(owner({ kind: "PUBLIC", agency_id: "SEOUL" })) : base([owner({ display_name: "서울특별시" })])(c)));
+    renderWithClient(<OwnersView />);
+    await screen.findByRole("rowheader", { name: /서울특별시/ });
+    await user.click(screen.getByRole("button", { name: "서울특별시 수정" }));
+    const dialog = await screen.findByRole("dialog", { name: "소유자 수정" });
+    await user.selectOptions(within(dialog).getByLabelText("종류") as HTMLSelectElement, "PUBLIC");
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    expect(await within(dialog).findByText(/재산관리청\(기관 ID\)을 입력/)).toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText(/재산관리청/), "SEOUL");
+    await user.click(within(dialog).getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(api.of("PUT", /owners\/o1$/)).toHaveLength(1));
+    expect(api.of("PUT", /owners\/o1$/)[0]!.body).toMatchObject({ kind: "PUBLIC", agency_id: "SEOUL" });
+  });
+
   it("contact column/field absent for non-admin", async () => {
     const user = userEvent.setup();
     stubFetch("DATA_ENTRY", base([owner()]));

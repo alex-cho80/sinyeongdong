@@ -95,6 +95,8 @@ export interface PublicSummary {
   basis_note: string;
   /** the small-cell threshold in force (PUBLIC_MIN_CELL); 1 = no hiding (an operator decision); older backends omit */
   min_cell?: number;
+  /** (0014) the latest result left the 국·공유지 소유자 out by policy */
+  public_agency_excluded?: boolean;
 }
 
 export const POPULATION_TITLE: Record<Population, string> = { BUILDING: "건물 동의율", LAND: "토지 동의율" };

@@ -91,7 +91,7 @@ function Loading() {
 const isEmpty = (d: PopulationSummary, source: PublicSummary["data_source"]) =>
   d.voter_units === 0 || (d.voter_units === null && source === "NONE");
 
-function ReadingGuide({ basisNote, band, minCell, landBasis }: { basisNote: string; band: boolean; minCell: number; landBasis?: LandBasis | null }) {
+function ReadingGuide({ basisNote, band, minCell, landBasis, publicExcluded }: { basisNote: string; band: boolean; minCell: number; landBasis?: LandBasis | null; publicExcluded?: boolean }) {
   const allLots = landBasis === "ALL_LOTS";
   const points: [string, string][] = [
     [
@@ -121,6 +121,10 @@ function ReadingGuide({ basisNote, band, minCell, landBasis }: { basisNote: stri
           "가려진 숫자와 ‘일부 집계 비공개’",
           `${minCell} 미만인 집계는 개인을 알아볼 수 없도록 ‘${minCell} 미만’으로만 표시하고, 그런 구간이 있으면 비율도 표시하지 않습니다(‘일부 집계 비공개’). 보이는 건수는 그대로 표시합니다.`,
         ]] as [string, string][])
+      : []),
+    // (0014) only when the policy excludes them; nothing else about it on the public page
+    ...(publicExcluded
+      ? ([["국·공유지 소유자", "국·공유지 소유자는 정책에 따라 산정에서 제외될 수 있습니다."]] as [string, string][])
       : []),
     ...(band
       ? ([["‘n% 이상’", "비율을 가렸을 때 보이는 숫자만으로 계산한 최솟값입니다. 가려진 집계를 가장 크게 잡아 계산하므로 실제 비율은 이보다 같거나 높습니다."]] as [string, string][])
@@ -229,7 +233,7 @@ function Details({ data }: { data: PublicSummary }) {
         </div>
         <TypeBreakdown buckets={data.by_housing_type} />
 
-        <ReadingGuide landBasis={data.land.land_basis} basisNote={data.basis_note} band={showsBand(data)} minCell={data.min_cell ?? 5} />
+        <ReadingGuide publicExcluded={data.public_agency_excluded === true} landBasis={data.land.land_basis} basisNote={data.basis_note} band={showsBand(data)} minCell={data.min_cell ?? 5} />
       </div>
     </details>
   );

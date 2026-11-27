@@ -40,6 +40,8 @@ import {
 import { capabilitiesFor, useSetConsent, type Intent } from "@/lib/consents";
 import { invalidateAfterPeopleChange, type Owner } from "@/lib/people";
 import { hasRole, useSession } from "@/lib/session";
+import { PublicExcludedBadge } from "@/components/admin/PublicExcludedBadge";
+import { usePublicOwnersExcluded } from "@/lib/settings";
 
 const DEFAULT_PARAMS: ListParams = { q: "", sort: "", page: 1, pageSize: 50 };
 
@@ -87,6 +89,7 @@ export function UnitsTable({
   onEdit?: (unit: Unit) => void;
 }) {
   const qc = useQueryClient();
+  const publicExcluded = usePublicOwnersExcluded(); // (0014) '산정 제외(공공)' badge (before any early return)
   const { user } = useSession();
   const canWrite = canWriteAssets(user);
   const caps = capabilitiesFor(user?.role);
@@ -241,6 +244,7 @@ export function UnitsTable({
               {o.is_provisional && (
                 <span className="rounded-full bg-consent-pending-soft px-2 py-0.5 text-xs font-semibold text-consent-pending-text">임시 소유자</span>
               )}
+              {o.kind === "PUBLIC" && publicExcluded && <PublicExcludedBadge />}
             </li>
           ))}
         </ul>

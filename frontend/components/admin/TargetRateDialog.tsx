@@ -33,6 +33,8 @@ import {
   COOWNER_WORD,
   LAND_LOTS_CHECKBOX,
   LAND_LOTS_WORD,
+  PUBLIC_OWNERS_CHECKBOX,
+  PUBLIC_OWNERS_WORD,
   OP_WORD,
   TARGET_APPROVE_CONSEQUENCE,
   lawRefText,
@@ -75,13 +77,15 @@ interface Draft {
   /** (0013) false (default, the user's rule) = only parcels without a building; never preselected
    *  true — ticking it is an explicit legal choice */
   lots: boolean;
+  /** (0014) exclude 국·공유지 소유자 — off by default (statute), never preselected */
+  pubEx: boolean;
   refs: RefDraft[];
   reason: string;
 }
 
 const emptyRef = (): RefDraft => ({ law: "", article: "", note: "", url: "" });
 const EMPTY: Draft = {
-  tNum: "", tDen: "", op: "", jNum: "", jDen: "", area: "", lNum: "", lDen: "", lOp: "", each: "", lots: false,
+  tNum: "", tDen: "", op: "", jNum: "", jDen: "", area: "", lNum: "", lDen: "", lOp: "", each: "", lots: false, pubEx: false,
   refs: [emptyRef()], reason: "",
 };
 
@@ -102,6 +106,7 @@ function draftFrom(row: PolicyRow | null): Draft {
     lOp: l && row.land_target_op ? row.land_target_op : "",
     each: row.land_count_each_coowner ? "yes" : "no",
     lots: row.land_include_building_lots === true,
+    pubEx: row.exclude_public_owners === true,
     tNum: t ? String(t.num) : "",
     tDen: t ? String(t.den) : "",
     op: row.target_op,
@@ -230,6 +235,7 @@ function diffRows(d: Draft, approved: PolicyRow): DiffRow[] {
     { label: "공유 대표 기준", before: approved.joint_rep_threshold, after: "value" in j && j.value ? j.value : "입력 전" },
     { label: "면적 요건", before: approved.area_requirement_applies ? "적용" : "적용하지 않음", after: d.area === "yes" ? "적용" : d.area === "no" ? "적용하지 않음" : "선택 전" },
     { label: "토지 동의율 목표", before: rowLandTarget(approved), after: landAfter(d) },
+    { label: "국·공유지 소유자", before: PUBLIC_OWNERS_WORD[approved.exclude_public_owners ? "true" : "false"], after: PUBLIC_OWNERS_WORD[d.pubEx ? "true" : "false"] },
     { label: "토지 동의율 대상 필지", before: LAND_LOTS_WORD[approved.land_include_building_lots ? "true" : "false"], after: LAND_LOTS_WORD[d.lots ? "true" : "false"] },
     { label: "토지 공유자 산정", before: COOWNER_WORD[approved.land_count_each_coowner ? "true" : "false"], after: d.each ? COOWNER_WORD[d.each === "yes" ? "true" : "false"] : "선택 전" },
     { label: "법령 근거", before: (approved.law_refs ?? []).map(lawRefText).join(" · ") || "—", after: refsNow.join(" · ") || "입력 전" },
@@ -335,6 +341,7 @@ export function TargetRateDialog({
           land_target_op: land ? d.lOp || null : null,
           land_count_each_coowner: d.each === "yes",
           land_include_building_lots: d.lots,
+          exclude_public_owners: d.pubEx,
           law_refs: usedRefs(d.refs).map((r) => ({ law: r.law.trim(), article: r.article.trim() || null, note: r.note.trim() || null, url: r.url.trim() || null })),
           approved: approve,
           change_reason: d.reason.trim(),
@@ -562,7 +569,20 @@ export function TargetRateDialog({
               </fieldset>
             </FormSection>
 
-            <FormSection n={6} title="법령 근거" describe="목표 동의율의 근거가 되는 법령을 하나 이상 적습니다.">
+            <FormSection n={6} title="동의율 산정 대상"
+              describe="건물·토지 두 동의율에 누구를 넣을지 정합니다. 기본은 법령대로 재산관리청(국·공유지 소유자)을 각각 1인으로 셉니다.">
+              <label className={cn("flex min-h-11 cursor-pointer items-start gap-2 rounded-md border p-3", d.pubEx ? "border-pub-accent bg-pub-accentSoft" : "border-border")}>
+                <input type="checkbox" checked={d.pubEx} onChange={(e) => set("pubEx", e.target.checked)} className="mt-1 h-4 w-4" />
+                <span className="font-semibold">{PUBLIC_OWNERS_CHECKBOX}</span>
+              </label>
+              <p data-testid="public-owners-help" className="text-sm text-muted-foreground">
+                {d.pubEx
+                  ? "선택됨: 종류가 '공공'인 소유자는 건물·토지 동의율의 분모와 분자 모두에서 빠집니다(목록에 '산정 제외(공공)' 표시). 해제하면 법령 기본으로 돌아갑니다."
+                  : "기본: 재산관리청은 기관마다 1인으로 동의율에 들어갑니다(시행령 제33조 제1항 제5호)."}
+              </p>
+            </FormSection>
+
+            <FormSection n={7} title="법령 근거" describe="목표 동의율의 근거가 되는 법령을 하나 이상 적습니다.">
               <div className="space-y-3">
                 {d.refs.map((r, i) => (
                   <div key={i} className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2">
@@ -587,7 +607,7 @@ export function TargetRateDialog({
               </div>
             </FormSection>
 
-            <FormSection n={7} title="변경 사유">
+            <FormSection n={8} title="변경 사유">
               <div className="space-y-1">
                 <label htmlFor={`${id}-reason`} className="text-sm font-medium">
                   변경 사유 (필수, {REASON_MAX}자 이하)
@@ -644,6 +664,7 @@ export function TargetRateDialog({
             {tf && d.op && <p>새 목표 동의율: {targetText(tf, d.op)}</p>}
             <p>새 토지 동의율 목표: {landAfter(d)}</p>
             <p>토지 동의율 대상 필지: {LAND_LOTS_WORD[d.lots ? "true" : "false"]}</p>
+            <p>국·공유지 소유자: {PUBLIC_OWNERS_WORD[d.pubEx ? "true" : "false"]}</p>
             {approved && parseFrac(approved.target_ratio) && <p>현재 승인된 목표: {targetText(parseFrac(approved.target_ratio)!, approved.target_op)} (버전 {approved.version})</p>}
             <p>다른 잠정 사유가 남아 있으면 동의율은 계속 &lsquo;잠정&rsquo;으로 표시됩니다.</p>
           </ConfirmDialog>
