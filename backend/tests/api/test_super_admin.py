@@ -33,7 +33,7 @@ def _sessions(db, user) -> int:
 
 
 def _audit(db, action):
-    return db.scalars(select(AuditLog).where(AuditLog.action == action)).all()
+    return db.scalars(select(AuditLog).where(AuditLog.action == action).order_by(AuditLog.at)).all()
 
 
 # ---- audit logs -----------------------------------------------------------------
