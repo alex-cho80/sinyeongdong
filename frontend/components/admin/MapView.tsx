@@ -8,6 +8,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import type { MapControl } from "@/components/admin/MapCanvas";
 import { MapLegend } from "@/components/admin/MapLegend";
 import { ParcelPanel, Swatch } from "@/components/admin/ParcelPanel";
+import { ParcelShapeFetch } from "@/components/admin/ParcelShapeFetch";
+import { useDistricts } from "@/lib/districts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -68,6 +70,8 @@ function Notice({ featureOff }: { featureOff: boolean }) {
 
 export function MapView() {
   const status = useGisStatus();
+  const districts = useDistricts();
+  const district = districts.data?.[0];
   return (
     <section aria-labelledby="page-title" className="space-y-4">
       <h1 id="page-title" className="text-2xl font-semibold">
@@ -90,18 +94,22 @@ export function MapView() {
             다시 시도
           </Button>
         </div>
+      ) : status.data?.boundary !== "AVAILABLE" && (status.data?.parcels_with_geometry ?? 0) > 0 ? (
+        // no official boundary, but parcel polygons exist: outlines only, clearly not the boundary
+        <MapWorkspace boundaryVersion={null} outline />
       ) : status.data?.boundary !== "AVAILABLE" ? (
         <Notice featureOff={false} />
       ) : (
         <MapWorkspace boundaryVersion={status.data.boundary_version} />
       )}
+      {district && status.data && <ParcelShapeFetch districtId={district.id} />}
     </section>
   );
 }
 
-function MapWorkspace({ boundaryVersion }: { boundaryVersion: string | null }) {
+function MapWorkspace({ boundaryVersion, outline = false }: { boundaryVersion: string | null; outline?: boolean }) {
   const qc = useQueryClient();
-  const boundary = useBoundary(true);
+  const boundary = useBoundary(!outline);
   const parcels = useParcels(true);
   const [visible, setVisible] = useState<ReadonlySet<LegendKey>>(() => new Set<LegendKey>([...PARCEL_STATUSES, "OTHER"]));
   const [showBoundary, setShowBoundary] = useState(true);
@@ -178,8 +186,8 @@ function MapWorkspace({ boundaryVersion }: { boundaryVersion: string | null }) {
 
   const recolour = useCallback((pnu: string, status: ParcelStatus) => setOverrides((o) => (o[pnu] === status ? o : { ...o, [pnu]: status })), []);
 
-  if (boundary.isError && boundary.error instanceof ApiError && boundary.error.status === 404) return <Notice featureOff={false} />;
-  const loadError = boundary.isError || parcels.isError;
+  if (!outline && boundary.isError && boundary.error instanceof ApiError && boundary.error.status === 404) return <Notice featureOff={false} />;
+  const loadError = (!outline && boundary.isError) || parcels.isError;
   const truncated = (data?.features.length ?? 0) >= PARCEL_LIMIT;
   const webglMissing = fail === "webgl";
 
@@ -240,11 +248,18 @@ function MapWorkspace({ boundaryVersion }: { boundaryVersion: string | null }) {
         </div>
       </div>
 
+      {outline && (
+        <p data-testid="outline-mode" role="note" className="rounded-md border border-consent-pending bg-consent-pending-soft px-3 py-2 text-sm text-consent-pending-text">
+          필지 윤곽만 표시합니다 — 공식 정비구역 경계가 아닙니다. 고시된 경계 파일을 등록하면 경계가 함께 표시됩니다.
+        </p>
+      )}
       <div className="flex flex-wrap gap-4 text-sm">
-        <label className="inline-flex items-center gap-2">
-          <input type="checkbox" className="h-4 w-4 accent-primary" checked={showBoundary} onChange={(e) => setShowBoundary(e.target.checked)} />
-          경계
-        </label>
+        {!outline && (
+          <label className="inline-flex items-center gap-2">
+            <input type="checkbox" className="h-4 w-4 accent-primary" checked={showBoundary} onChange={(e) => setShowBoundary(e.target.checked)} />
+            경계
+          </label>
+        )}
         <label className="inline-flex items-center gap-2">
           <input type="checkbox" className="h-4 w-4 accent-primary" checked={showParcels} onChange={(e) => setShowParcels(e.target.checked)} />
           필지
@@ -289,7 +304,7 @@ function MapWorkspace({ boundaryVersion }: { boundaryVersion: string | null }) {
             다시 시도
           </Button>
         </div>
-      ) : !data || !boundary.data ? (
+      ) : !data || (!outline && !boundary.data) ? (
         <Skeleton className="h-96 w-full" />
       ) : (
         <div className="flex flex-col gap-3 lg:flex-row">
@@ -297,7 +312,7 @@ function MapWorkspace({ boundaryVersion }: { boundaryVersion: string | null }) {
             {!webglMissing && (
               <div className="h-[calc(100vh-16rem)] min-h-[420px]">
                 <MapCanvas
-                  boundary={boundary.data}
+                  boundary={outline ? null : (boundary.data ?? null)}
                   parcels={data}
                   visible={visible}
                   showBoundary={showBoundary}

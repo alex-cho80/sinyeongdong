@@ -178,6 +178,17 @@ def test_0007_backfills_name_source_from_row_source_and_downgrades(mig_db):
         with eng.connect() as c:
             got = dict(c.execute(text("SELECT register_id, name_source FROM buildings")).all())
         assert got == {"R1": "REGISTER", "R2": "MANUAL", "R3": "IMPORT", "R4": None, "R5": None}
+        with eng.begin() as c:
+            c.execute(text(
+                "INSERT INTO parcels (id, pnu, geom) VALUES (gen_random_uuid(), '1111018600100010000', "
+                "ST_GeomFromText('MULTIPOLYGON(((126.96 37.60,126.961 37.60,126.961 37.601,126.96 37.60)))', 4326)), "
+                "(gen_random_uuid(), '1111018600100020000', NULL)"))
+        command.upgrade(cfg, "0008")
+        with eng.connect() as c:
+            got = dict(c.execute(text("SELECT pnu, geom_source FROM parcels")).all())
+        assert got == {"1111018600100010000": "FILE", "1111018600100020000": None}
+        command.downgrade(cfg, "0007")
+        assert "geom_source" not in {c["name"] for c in inspect(eng).get_columns("parcels")}
         command.downgrade(cfg, "0006")
         cols = {c["name"] for c in inspect(eng).get_columns("buildings")}
         assert "name_source" not in cols

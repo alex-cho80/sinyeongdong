@@ -312,6 +312,20 @@ describe("notices (no map)", () => {
   });
 });
 
+describe("(E) parcel outlines without an official boundary", () => {
+  it("draws the parcels only, labelled as outlines (not the boundary), fitted to the parcels", async () => {
+    const { calls } = setup({ status: () => json({ ...STATUS_NONE, parcels_with_geometry: 3, official_parcels: 3 }) });
+    await renderMap();
+    const m = await mapReady();
+    expect(screen.getByTestId("outline-mode")).toHaveTextContent("필지 윤곽만 표시합니다 — 공식 정비구역 경계가 아닙니다");
+    expect(m.layers.map((l) => l.id)).not.toContain("boundary-line");
+    expect((m.fitBoundsCalls[0]![0] as number[][])[0]![0]).toBeCloseTo(126.97, 6);
+    expect((m.fitBoundsCalls[0]![0] as number[][])[1]![0]).toBeCloseTo(126.9728, 6);
+    expect(calls.some((c) => c.url.includes("boundary.geojson"))).toBe(false);
+    expect(screen.queryByRole("checkbox", { name: "경계" })).toBeNull();
+  });
+});
+
 describe("layers", () => {
   it("adds boundary + parcel layers and fits bounds to the boundary", async () => {
     setup();

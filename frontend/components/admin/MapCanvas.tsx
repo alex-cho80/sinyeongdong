@@ -31,7 +31,8 @@ export interface MapControl {
 }
 
 interface Props {
-  boundary: BoundaryFeature;
+  /** null = no official boundary: parcel outlines only (never drawn as a boundary) */
+  boundary: BoundaryFeature | null;
   parcels: ParcelCollection;
   visible: ReadonlySet<LegendKey>;
   showBoundary: boolean;
@@ -130,7 +131,10 @@ export default function MapCanvas(props: Props) {
     canvas.setAttribute?.("tabindex", "-1");
 
     const fit = (animate: boolean) => {
-      const b = boundsOf(latest.current.boundary.geometry);
+      const cur = latest.current;
+      const b = cur.boundary
+        ? boundsOf(cur.boundary.geometry)
+        : boundsOf({ coordinates: cur.parcels.features.map((f) => f.geometry?.coordinates ?? []) });
       if (b) map.fitBounds(b, { padding: 48, animate });
     };
     controlRef.current = {
@@ -145,7 +149,7 @@ export default function MapCanvas(props: Props) {
       const p = latest.current;
       map.addImage(MIXED_PATTERN_ID, makeStripePattern());
       map.addSource("parcels", { type: "geojson", data: p.parcels as never, promoteId: "pnu" });
-      map.addSource("boundary", { type: "geojson", data: p.boundary as never });
+      if (p.boundary) map.addSource("boundary", { type: "geojson", data: p.boundary as never });
       appliedParcels.current = p.parcels;
       const f = layerFilters(p.visible);
       const vis = p.showParcels ? "visible" : "none";
@@ -200,13 +204,14 @@ export default function MapCanvas(props: Props) {
           "line-width": ["case", ["boolean", ["feature-state", "selected"], false], 4.5, ["boolean", ["feature-state", "hover"], false], 3, 0] as never,
         },
       });
-      map.addLayer({
-        id: "boundary-line",
-        type: "line",
-        source: "boundary",
-        layout: { visibility: p.showBoundary ? "visible" : "none", "line-join": "round" },
-        paint: { "line-color": palette.primary, "line-width": 4 },
-      });
+      if (p.boundary)
+        map.addLayer({
+          id: "boundary-line",
+          type: "line",
+          source: "boundary",
+          layout: { visibility: p.showBoundary ? "visible" : "none", "line-join": "round" },
+          paint: { "line-color": palette.primary, "line-width": 4 },
+        });
       fit(false);
       setReady(true);
     });
@@ -278,7 +283,7 @@ export default function MapCanvas(props: Props) {
     const map = mapRef.current;
     if (!ready || !map) return;
     for (const id of PARCEL_LAYERS) map.setLayoutProperty(id, "visibility", showParcels ? "visible" : "none");
-    map.setLayoutProperty("boundary-line", "visibility", showBoundary ? "visible" : "none");
+    if (latest.current.boundary) map.setLayoutProperty("boundary-line", "visibility", showBoundary ? "visible" : "none");
   }, [ready, showBoundary, showParcels]);
 
   // ---- selection + fly-to ---------------------------------------------------------------------------

@@ -8,6 +8,7 @@ import { DistrictForm } from "@/components/admin/DistrictForm";
 import { DistrictSyncReport } from "@/components/admin/DistrictSyncReport";
 import { ImportWizard } from "@/components/admin/ImportWizard";
 import { ParcelListStatus } from "@/components/admin/ParcelListStatus";
+import { ParcelShapeFetch } from "@/components/admin/ParcelShapeFetch";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -201,6 +202,11 @@ export function PublicDataView() {
           <p className="mt-3 text-sm text-muted-foreground">아직 정비구역 정보가 없습니다.</p>
         )}
         {district && <ParcelListStatus district={district} onChanged={refreshDistrict} />}
+        {district && (
+          <div className="mt-3">
+            <ParcelShapeFetch districtId={district.id} />
+          </div>
+        )}
         {(districts.data?.length ?? 0) > 1 && <p className="mt-1 text-xs text-muted-foreground">구역이 여러 개입니다. 첫 번째 구역만 표시합니다.</p>}
 
         {canAdmin ? (
