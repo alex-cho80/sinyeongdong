@@ -97,6 +97,17 @@ export function rowTarget(p: PolicyRow): string {
   return f ? targetText(f, p.target_op) : "미정";
 }
 
+/** (0012) 토지 동의율 target of a version: "30% 이상 (3/10)" or "미설정". */
+export function rowLandTarget(p: PolicyRow): string {
+  const f = parseFrac(p.land_target_ratio ?? null);
+  return f && p.land_target_op ? targetText(f, p.land_target_op) : "미설정";
+}
+
+export const COOWNER_WORD = {
+  false: "토지 공유자는 1인으로 (대표 1인)",
+  true: "토지 공유자를 각각 1인으로",
+} as const;
+
 export function lawRefText(r: LawRef): string {
   if (typeof r === "string") return r;
   return [r.law, r.article].filter(Boolean).join(" ") + (r.note ? ` — ${r.note}` : "");

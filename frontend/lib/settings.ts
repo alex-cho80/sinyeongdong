@@ -37,6 +37,11 @@ export interface PolicyRow {
   target_op: "GTE" | "GT";
   joint_rep_threshold: string;
   area_requirement_applies: boolean;
+  /** (0012) 토지 동의율 target (owner count), exact "num/den"; null = no land target */
+  land_target_ratio?: string | null;
+  land_target_op?: "GTE" | "GT" | null;
+  /** (0012) false = land co-owners are one 토지소유자 (statute); true = each counts */
+  land_count_each_coowner?: boolean;
   law_refs: LawRef[] | null;
   created_at: string;
   /** from the policy.create audit row (absent in older responses) */
@@ -53,6 +58,9 @@ export interface ActivePolicy {
   target_op: "GTE" | "GT";
   joint_rep_threshold: Frac | null;
   area_requirement_applies: boolean;
+  land_target_ratio?: Frac | null;
+  land_target_op?: "GTE" | "GT" | null;
+  land_count_each_coowner?: boolean;
 }
 
 export interface PoliciesResponse {

@@ -16,7 +16,7 @@ import { apiFetch } from "@/lib/api";
 import { formatDateTime } from "@/lib/public";
 import { hasRole, useSession } from "@/lib/session";
 import { invalidateAfterPolicy, isHttpUrl, settingsErrorMessage, type LawRef, type PoliciesResponse, type PolicyRow } from "@/lib/settings";
-import { TARGET_APPROVE_CONSEQUENCE, parseFrac, rowTarget, targetState } from "@/lib/targetRate";
+import { COOWNER_WORD, TARGET_APPROVE_CONSEQUENCE, parseFrac, rowLandTarget, rowTarget, targetState } from "@/lib/targetRate";
 
 const AFTER_APPROVE =
   "산정 결과를 새 정책 버전 기준으로 다시 계산했습니다. 다른 잠정 사유가 남아 있으면 동의율은 계속 '잠정'이며, 주민 화면의 목표 비율은 공식 동의율이 산정된 뒤에 표시됩니다.";
@@ -118,6 +118,12 @@ export function TargetRateCard({ data }: { data: PoliciesResponse }) {
             </span>
           </p>
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
+            <dt className="text-muted-foreground">대상</dt>
+            <dd>건물 동의율 (건물·호 소유자)</dd>
+            <dt className="text-muted-foreground">토지 동의율 목표</dt>
+            <dd data-testid="land-target-value">
+              {rowLandTarget(approved)} · {COOWNER_WORD[approved.land_count_each_coowner ? "true" : "false"]}
+            </dd>
             <dt className="text-muted-foreground">승인</dt>
             <dd>
               {formatDateTime(approved.approved_at)} · {approved.approved_by_email ?? "—"}
@@ -155,7 +161,7 @@ export function TargetRateCard({ data }: { data: PoliciesResponse }) {
             승인 대기 중인 초안 — 정책 버전 {pending.version}
           </p>
           <p className="mt-1 text-pub-ink">
-            목표 동의율 {rowTarget(pending)} · 공유 대표 기준 {pending.joint_rep_threshold} · 면적 요건 {pending.area_requirement_applies ? "적용" : "적용하지 않음"}
+            목표 동의율 {rowTarget(pending)} · 토지 동의율 목표 {rowLandTarget(pending)} · 공유 대표 기준 {pending.joint_rep_threshold} · 면적 요건 {pending.area_requirement_applies ? "적용" : "적용하지 않음"}
           </p>
           {(pending.created_by_email || pending.change_reason) && (
             <p className="mt-1 break-words text-muted-foreground">

@@ -6,8 +6,9 @@
  * - Nothing is suggested: every field starts empty unless the user explicitly starts from one
  *   of their own earlier versions (labelled '이전 버전 값'); the change reason is never prefilled.
  * - The target is an exact fraction; the % shortcut converts whole percentages only.
- * - Sections are a flat list of numbered <FormSection>s, so a later '토지 면적 동의율' section
- *   (land is counted separately) slots in after 면적 요건 without redesign. It is NOT built yet.
+ * - Sections are a flat list of numbered <FormSection>s. (0012) Section 5 is the 토지 동의율
+ *   (land owners, COUNT based — not an area rule): an optional target with its own 이상/초과 and
+ *   the co-owner switch. Left empty, the land rate simply has no target (and stays 잠정).
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { TriangleAlert } from "lucide-react";
@@ -29,12 +30,14 @@ import {
   type PolicyRow,
 } from "@/lib/settings";
 import {
+  COOWNER_WORD,
   OP_WORD,
   TARGET_APPROVE_CONSEQUENCE,
   lawRefText,
   parseFrac,
   percentEcho,
   percentToFraction,
+  rowLandTarget,
   ruleExample,
   targetState,
   targetText,
@@ -60,12 +63,22 @@ interface Draft {
   jNum: string;
   jDen: string;
   area: "" | "yes" | "no";
+  /** (0012) 토지 동의율 target: optional (both empty = no land target) */
+  lNum: string;
+  lDen: string;
+  lOp: "" | Op;
+  /** (0012) "no" = statute (공유자 1인), "yes" = each co-owner counts; "" = not chosen yet
+   *  (never preselected: the user picks it, like every other legal parameter) */
+  each: "" | "no" | "yes";
   refs: RefDraft[];
   reason: string;
 }
 
 const emptyRef = (): RefDraft => ({ law: "", article: "", note: "", url: "" });
-const EMPTY: Draft = { tNum: "", tDen: "", op: "", jNum: "", jDen: "", area: "", refs: [emptyRef()], reason: "" };
+const EMPTY: Draft = {
+  tNum: "", tDen: "", op: "", jNum: "", jDen: "", area: "", lNum: "", lDen: "", lOp: "", each: "",
+  refs: [emptyRef()], reason: "",
+};
 
 function toRef(r: LawRef): RefDraft {
   if (typeof r === "string") return { ...emptyRef(), law: r };
@@ -77,7 +90,12 @@ function draftFrom(row: PolicyRow | null): Draft {
   if (!row) return { ...EMPTY, refs: [emptyRef()] };
   const t = parseFrac(row.target_ratio);
   const j = parseFrac(row.joint_rep_threshold);
+  const l = parseFrac(row.land_target_ratio ?? null);
   return {
+    lNum: l ? String(l.num) : "",
+    lDen: l ? String(l.den) : "",
+    lOp: l && row.land_target_op ? row.land_target_op : "",
+    each: row.land_count_each_coowner ? "yes" : "no",
     tNum: t ? String(t.num) : "",
     tDen: t ? String(t.den) : "",
     op: row.target_op,
@@ -101,6 +119,11 @@ function validate(d: Draft): Record<string, string> {
   if ("error" in j) e.joint = j.error;
   else if (j.value === null) e.joint = "공유 대표 기준의 분자와 분모를 입력하세요.";
   if (!d.area) e.area = "면적 요건을 적용하는지 선택하세요.";
+  const l = fractionInput(d.lNum, d.lDen);
+  if ("error" in l) e.land = l.error;
+  else if (l.value !== null && !d.lOp) e.landOp = "토지 동의율의 판정 방식(이상/초과)을 선택하세요.";
+  else if (l.value === null && d.lOp) e.land = "토지 목표 동의율의 분자와 분모를 입력하거나 판정 방식 선택을 지우세요.";
+  if (!d.each) e.each = "토지 공유자 산정 방식을 선택하세요.";
   d.refs.forEach((r, i) => {
     const touched = r.law.trim() || r.article.trim() || r.note.trim() || r.url.trim();
     if (touched && !r.law.trim()) e[`law${i}`] = "법령명을 입력하세요.";
@@ -200,8 +223,17 @@ function diffRows(d: Draft, approved: PolicyRow): DiffRow[] {
     },
     { label: "공유 대표 기준", before: approved.joint_rep_threshold, after: "value" in j && j.value ? j.value : "입력 전" },
     { label: "면적 요건", before: approved.area_requirement_applies ? "적용" : "적용하지 않음", after: d.area === "yes" ? "적용" : d.area === "no" ? "적용하지 않음" : "선택 전" },
+    { label: "토지 동의율 목표", before: rowLandTarget(approved), after: landAfter(d) },
+    { label: "토지 공유자 산정", before: COOWNER_WORD[approved.land_count_each_coowner ? "true" : "false"], after: d.each ? COOWNER_WORD[d.each === "yes" ? "true" : "false"] : "선택 전" },
     { label: "법령 근거", before: (approved.law_refs ?? []).map(lawRefText).join(" · ") || "—", after: refsNow.join(" · ") || "입력 전" },
   ];
+}
+
+function landAfter(d: Draft): string {
+  const l = fractionInput(d.lNum, d.lDen);
+  const lf = "value" in l && l.value ? parseFrac(l.value) : null;
+  if (!lf) return "미설정";
+  return d.lOp ? targetText(lf, d.lOp) : `${lf.num}/${lf.den} (판정 방식 미선택)`;
 }
 
 function Diff({ rows, version }: { rows: DiffRow[]; version: number }) {
@@ -283,6 +315,8 @@ export function TargetRateDialog({
     mutationFn: (approve: boolean) => {
       const t = fractionInput(d.tNum, d.tDen);
       const j = fractionInput(d.jNum, d.jDen);
+      const l = fractionInput(d.lNum, d.lDen);
+      const land = "value" in l ? l.value : null;
       return apiFetch<PolicyRow>("/api/admin/policies", {
         method: "PUT",
         body: {
@@ -290,6 +324,9 @@ export function TargetRateDialog({
           target_op: d.op,
           joint_rep_threshold: "value" in j ? j.value : null,
           area_requirement_applies: d.area === "yes",
+          land_target_ratio: land,
+          land_target_op: land ? d.lOp || null : null,
+          land_count_each_coowner: d.each === "yes",
           law_refs: usedRefs(d.refs).map((r) => ({ law: r.law.trim(), article: r.article.trim() || null, note: r.note.trim() || null, url: r.url.trim() || null })),
           approved: approve,
           change_reason: d.reason.trim(),
@@ -388,7 +425,7 @@ export function TargetRateDialog({
               </p>
             </div>
 
-            <FormSection n={1} title="목표 동의율" describe="분수(분자/분모)로 입력합니다. 퍼센트는 읽기 편하도록 보여 줄 뿐이고 저장되는 값은 분수 그대로입니다.">
+            <FormSection n={1} title="목표 동의율 (건물 동의율)" describe="건물·호 소유자 기준 동의율의 목표입니다. 분수(분자/분모)로 입력합니다. 퍼센트는 읽기 편하도록 보여 줄 뿐이고 저장되는 값은 분수 그대로입니다.">
               <FracInputs label="목표 동의율" num={d.tNum} den={d.tDen} onNum={(v) => set("tNum", v)} onDen={(v) => set("tDen", v)} error={errors.target} />
               <div className="flex flex-wrap items-end gap-2">
                 <div className="space-y-1">
@@ -466,9 +503,46 @@ export function TargetRateDialog({
                 <FieldError>{errors.area}</FieldError>
               </fieldset>
             </FormSection>
-            {/* future: <FormSection n={5} title="토지 면적 동의율"> (land is counted separately; not implemented yet) */}
+            <FormSection n={5} title="토지 동의율 (토지 소유자 수 기준)"
+              describe="토지 소유자 수로 계산하는 별도의 동의율입니다(면적 기준 아님). 목표를 비워 두면 토지 동의율은 목표 없이 잠정으로 표시됩니다. 법령·행정기관 확인 후 직접 입력하세요.">
+              <FracInputs label="토지 목표 동의율" num={d.lNum} den={d.lDen} onNum={(v) => set("lNum", v)} onDen={(v) => set("lDen", v)} error={errors.land} />
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium">토지 동의율 판정 방식</legend>
+                <div className="flex flex-wrap gap-2">
+                  {(["GTE", "GT"] as const).map((v) => (
+                    <label key={v} className={cn("flex min-h-11 cursor-pointer items-center gap-2 rounded-md border px-3", d.lOp === v ? "border-pub-accent bg-pub-accentSoft" : "border-border")}>
+                      <input type="radio" name={`${id}-lop`} value={v} checked={d.lOp === v} onChange={() => set("lOp", v)} aria-label={`토지 동의율 ${OP_WORD[v]}`} className="h-4 w-4" />
+                      {OP_WORD[v]}
+                    </label>
+                  ))}
+                  {d.lOp && (
+                    <Button type="button" variant="ghost" size="sm" className="min-h-11" onClick={() => set("lOp", "")}>
+                      판정 방식 지우기
+                    </Button>
+                  )}
+                </div>
+                <FieldError>{errors.landOp}</FieldError>
+              </fieldset>
+              <fieldset className="space-y-2" aria-describedby={`${id}-each-help`}>
+                <legend className="text-sm font-medium">토지 공유자 산정</legend>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {([["no", COOWNER_WORD.false, "법령 해석(기본): 한 필지의 공유자는 공유 대표 기준을 채우면 1인으로 셉니다."],
+                     ["yes", COOWNER_WORD.true, "구청이 대지권 구분을 확인한 경우 등: 공유자 한 사람 한 사람을 토지소유자로 셉니다."]] as const).map(([v, label, help]) => (
+                    <label key={v} className={cn("flex min-h-11 cursor-pointer items-start gap-2 rounded-md border p-3", d.each === v ? "border-pub-accent bg-pub-accentSoft" : "border-border")}>
+                      <input type="radio" name={`${id}-each`} value={v} checked={d.each === v} onChange={() => set("each", v)} className="mt-1 h-4 w-4" />
+                      <span>
+                        <span className="font-semibold">{label}</span>
+                        <span className="block text-sm text-muted-foreground">{help}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <p id={`${id}-each-help`} className="text-xs text-muted-foreground">행정기관 확인 필요 항목입니다.</p>
+                <FieldError>{errors.each}</FieldError>
+              </fieldset>
+            </FormSection>
 
-            <FormSection n={5} title="법령 근거" describe="목표 동의율의 근거가 되는 법령을 하나 이상 적습니다.">
+            <FormSection n={6} title="법령 근거" describe="목표 동의율의 근거가 되는 법령을 하나 이상 적습니다.">
               <div className="space-y-3">
                 {d.refs.map((r, i) => (
                   <div key={i} className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2">
@@ -493,7 +567,7 @@ export function TargetRateDialog({
               </div>
             </FormSection>
 
-            <FormSection n={6} title="변경 사유">
+            <FormSection n={7} title="변경 사유">
               <div className="space-y-1">
                 <label htmlFor={`${id}-reason`} className="text-sm font-medium">
                   변경 사유 (필수, {REASON_MAX}자 이하)
@@ -548,6 +622,7 @@ export function TargetRateDialog({
           >
             <p className="font-medium text-foreground">{TARGET_APPROVE_CONSEQUENCE}</p>
             {tf && d.op && <p>새 목표 동의율: {targetText(tf, d.op)}</p>}
+            <p>새 토지 동의율 목표: {landAfter(d)}</p>
             {approved && parseFrac(approved.target_ratio) && <p>현재 승인된 목표: {targetText(parseFrac(approved.target_ratio)!, approved.target_op)} (버전 {approved.version})</p>}
             <p>다른 잠정 사유가 남아 있으면 동의율은 계속 &lsquo;잠정&rsquo;으로 표시됩니다.</p>
           </ConfirmDialog>

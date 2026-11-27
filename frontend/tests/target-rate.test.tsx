@@ -46,6 +46,7 @@ async function fillAll(user: ReturnType<typeof userEvent.setup>, dlg: HTMLElemen
   await user.type(within(dlg).getByLabelText("공유 대표 기준 분자"), "1");
   await user.type(within(dlg).getByLabelText("공유 대표 기준 분모"), "2");
   await user.click(within(dlg).getByRole("radio", { name: "적용하지 않음" }));
+  await user.click(within(dlg).getByRole("radio", { name: /^토지 공유자는 1인으로/ }));
   await user.type(within(dlg).getByLabelText("법령명 1"), "시험용 법령");
   await user.type(within(dlg).getByLabelText(REASON), "최초 설정");
 }
@@ -127,7 +128,56 @@ describe("목표 동의율 card + dialog (settings)", () => {
     expect(within(dlg).getByText("면적 요건을 적용하는지 선택하세요.")).toBeInTheDocument();
     expect(within(dlg).getByText("법령 근거를 하나 이상 입력하세요.")).toBeInTheDocument();
     expect(within(dlg).getByText("변경 사유를 입력하세요.")).toBeInTheDocument();
+    expect(within(dlg).getByText("토지 공유자 산정 방식을 선택하세요.")).toBeInTheDocument();
     expect(calls.of("PUT", /policies/)).toHaveLength(0);
+  });
+
+  it("(0012) 토지 동의율 section: empty by default, own 이상/초과, co-owner switch, sent with the policy", async () => {
+    const user = userEvent.setup();
+    const calls = stubFetch("SUPER_ADMIN", api([], PROVISIONAL, (c) => (c.method === "PUT" ? json(row({ target_ratio: "3/4", land_target_ratio: "3/10", land_target_op: "GTE", land_count_each_coowner: true }), 201) : undefined)));
+    renderWithClient(<SettingsView />);
+    await user.click(await screen.findByRole("button", { name: "설정하기" }));
+    const dlg = await screen.findByRole("dialog", { name: "목표 동의율 설정" });
+    expect(within(dlg).getByRole("heading", { name: /토지 동의율 \(토지 소유자 수 기준\)/ })).toBeInTheDocument();
+    expect(within(dlg).getByLabelText("토지 목표 동의율 분자")).toHaveValue("");
+    expect(within(dlg).getByLabelText("토지 목표 동의율 분모")).toHaveValue("");
+    expect(dlg.textContent).not.toMatch(/30\s*%/); // the land target is never suggested
+    await fillAll(user, dlg);
+    // a land fraction without its operator is refused
+    await user.type(within(dlg).getByLabelText("토지 목표 동의율 분자"), "3");
+    await user.type(within(dlg).getByLabelText("토지 목표 동의율 분모"), "10");
+    expect(within(dlg).getByText("= 30%")).toBeInTheDocument();
+    await user.click(within(dlg).getByRole("button", { name: "초안 저장" }));
+    expect(within(dlg).getByText("토지 동의율의 판정 방식(이상/초과)을 선택하세요.")).toBeInTheDocument();
+    expect(calls.of("PUT", /policies/)).toHaveLength(0);
+    await user.click(within(dlg).getByRole("radio", { name: "토지 동의율 이상" }));
+    await user.click(within(dlg).getByRole("radio", { name: /^토지 공유자를 각각 1인으로/ }));
+    await user.click(within(dlg).getByRole("button", { name: "저장 후 승인" }));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm).toHaveTextContent("새 토지 동의율 목표: 30% 이상 (3/10)");
+    await user.click(within(confirm).getByRole("button", { name: "승인 확인" }));
+    const [put] = calls.of("PUT", /policies/);
+    expect(put!.body).toMatchObject({ target_ratio: "3/4", land_target_ratio: "3/10", land_target_op: "GTE", land_count_each_coowner: true, approved: true });
+  });
+
+  it("(0012) edit diff shows the land target and the co-owner rule", async () => {
+    const user = userEvent.setup();
+    const v1 = row({ land_target_ratio: "3/10", land_target_op: "GTE", land_count_each_coowner: false });
+    stubFetch("SUPER_ADMIN", api([v1], activeOf(v1)));
+    renderWithClient(<SettingsView />);
+    const card = await screen.findByTestId("target-card");
+    expect(within(card).getByTestId("land-target-value")).toHaveTextContent("30% 이상 (3/10)");
+    await user.click(within(card).getByRole("button", { name: "목표 동의율 수정" }));
+    const dlg = await screen.findByRole("dialog", { name: "목표 동의율 수정" });
+    expect(within(dlg).getByLabelText("토지 목표 동의율 분자")).toHaveValue("3");
+    const diff = within(dlg).getByTestId("target-diff");
+    expect(diff).toHaveTextContent("바뀐 항목 없음");
+    await user.click(within(dlg).getByRole("radio", { name: /^토지 공유자를 각각 1인으로/ }));
+    expect(within(diff).getByRole("row", { name: /토지 공유자 산정/ })).toHaveAttribute("data-changed", "true");
+    await user.clear(within(dlg).getByLabelText("토지 목표 동의율 분자"));
+    await user.clear(within(dlg).getByLabelText("토지 목표 동의율 분모"));
+    await user.click(within(dlg).getByRole("button", { name: "판정 방식 지우기" }));
+    expect(within(diff).getByRole("row", { name: /토지 동의율 목표/ })).toHaveTextContent("미설정");
   });
 
   it("area requirement 'yes' explains why it cannot be approved and blocks 저장 후 승인 (draft still possible)", async () => {
@@ -164,6 +214,8 @@ describe("목표 동의율 card + dialog (settings)", () => {
     expect(puts).toHaveLength(1);
     expect(puts[0]!.body).toEqual({
       target_ratio: "3/4", target_op: "GTE", joint_rep_threshold: "1/2", area_requirement_applies: false,
+      // (0012) no land target typed -> none sent (the land rate then has no target)
+      land_target_ratio: null, land_target_op: null, land_count_each_coowner: false,
       law_refs: [{ law: "시험용 법령", article: null, note: null, url: null }],
       approved: true, change_reason: "최초 설정", expected_latest_version: 0, based_on_version: null,
     });
