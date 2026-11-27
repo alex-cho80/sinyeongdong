@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from urllib.parse import urlsplit, urlunsplit
 
-from app.integrations.base import AdapterError, ConnectionConfig, TransientAdapterError
+from app.integrations.base import AdapterError, ConnectionConfig
 from app.integrations.common import BaseHttpAdapter, raise_unrecognised, s, valid_pnu
 from app.integrations.land_register import _classify
 
@@ -45,12 +45,8 @@ class CadastralAdapter(BaseHttpAdapter):
         domain = s(conn.params.get("domain"))
         if domain:
             params["domain"] = domain
-        try:
-            data = self._get_json(conn, data_endpoint(conn.endpoint), params)
-        except AdapterError as e:
-            if str(e).startswith("malformed_response:not_json"):
-                raise TransientAdapterError("malformed_response:not_json") from None
-            raise
+        # a non-JSON 200 is already transient (common._get_json)
+        data = self._get_json(conn, data_endpoint(conn.endpoint), params)
         resp = data.get("response") if isinstance(data, dict) else None
         if not isinstance(resp, dict):
             raise_unrecognised(data, self._last_status, conn, "malformed_response:no_response")

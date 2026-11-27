@@ -62,7 +62,7 @@ def safe_get(
             raise TransientAdapterError(f"network_error:{name}")
     status = resp.status_code
     if status == 429 or status >= 500:
-        raise TransientHttpStatusError(status, _capped_body(resp))
+        raise TransientHttpStatusError(status, _capped_body(resp), _retry_after(resp))
     if 300 <= status < 400:
         raise AdapterError(f"redirect_refused_http_{status}")  # never followed, body ignored
     if status >= 400:
@@ -86,6 +86,16 @@ def _buffered(raw: httpx.Response, req: httpx.Request) -> httpx.Response:
             break
     headers = [(k, v) for k, v in raw.headers.multi_items() if k.lower() not in _DROP_HEADERS]
     return httpx.Response(raw.status_code, headers=headers, content=bytes(buf), request=req)
+
+
+def _retry_after(resp: httpx.Response) -> float | None:
+    """Retry-After in seconds (delta-seconds form only; an HTTP-date is ignored)."""
+    v = (resp.headers.get("retry-after") or "").strip()
+    try:
+        s = float(v)
+    except ValueError:
+        return None
+    return s if s >= 0 else None
 
 
 def _capped_body(resp: httpx.Response) -> str:

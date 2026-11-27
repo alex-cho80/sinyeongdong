@@ -26,10 +26,11 @@ class HttpStatusError(AdapterError):
     size-capped response ``body`` is kept as an attribute for the adapter layer (which
     must scrub anything it copies into a message) and is never put in the message."""
 
-    def __init__(self, status: int, body: str = "") -> None:
+    def __init__(self, status: int, body: str = "", retry_after: float | None = None) -> None:
         super().__init__(f"http_{status}")
         self.status = status
         self.body = body
+        self.retry_after = retry_after  # seconds from a Retry-After header, if any
 
 
 class TransientHttpStatusError(TransientAdapterError, HttpStatusError):

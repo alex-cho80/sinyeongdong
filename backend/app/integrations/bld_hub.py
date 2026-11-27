@@ -123,8 +123,16 @@ def _building(item: dict, fallback_pnu: str | None) -> BuildingDTO | None:
     )
 
 
+# Per lot the district sync now makes up to three calls on this gateway (표제부, 부속지번,
+# 전유공용면적), and the real gateway answered bursts with 503 / HTML pages: one call per second.
+BLD_HUB_MIN_INTERVAL_S = 1.0
+
+
 class BldHubAdapter(BaseHttpAdapter):
     provider = "datagokr-bldhub"
+
+    def __init__(self, *, min_interval_s: float = BLD_HUB_MIN_INTERVAL_S, **kw) -> None:
+        super().__init__(min_interval_s=min_interval_s, **kw)
 
     def _call(self, conn: ConnectionConfig, op: str, q: dict, page: int, page_size: int):
         rows = max(1, min(int(page_size), MAX_ROWS))

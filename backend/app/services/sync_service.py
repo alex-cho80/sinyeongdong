@@ -25,6 +25,7 @@ are rebuilt and rates recalculated ONCE at the end.
 from __future__ import annotations
 
 import logging
+import random
 import time
 import uuid
 from collections.abc import Callable
@@ -79,7 +80,13 @@ _STEP_KINDS = {
 }
 PAGE_SIZE = 100
 MAX_PAGES = 50  # per lookup; hitting it is reported as ``truncated`` (never silent)
-BREAKER_THRESHOLD = 5  # consecutive failed calls -> connection unusable for the run
+BREAKER_THRESHOLD = 5  # consecutive failed LOGICAL calls (after retries) -> unusable for the run
+# Transient gateway errors (429/5xx, network, 200 non-JSON page) are retried with a jittered
+# exponential backoff, separate from the adapters' per-call minimum interval; a Retry-After
+# header wins when it is longer (capped).
+RETRY_BASE_S = 2.0
+RETRY_JITTER = 0.25  # up to +25 %
+RETRY_AFTER_CAP_S = 60.0
 _LOCK_NS = uuid.UUID("6b0b8e0e-9b1f-4f53-9d7b-0d1c2a3b4c5d")
 
 
@@ -98,6 +105,10 @@ class SyncReport:
     disabled_connections: list[str] = field(default_factory=list)
     connection_errors: dict[str, str] = field(default_factory=dict)  # kind -> scrubbed reason
     stopped_early: bool = False  # every usable connection was disabled mid-run
+    # parcels with at least one step skipped because its connection had stopped (breaker /
+    # bad key / quota); re-running the sync continues them (all upserts are idempotent)
+    parcels_skipped: int = 0
+    rerun_resumes: bool = False
     truncated: list[dict] = field(default_factory=list)  # {pnu, step}: page cap hit
     no_building: list[str] = field(default_factory=list)
     unmatched: list[dict] = field(default_factory=list)  # {pnu, step, reason}
@@ -155,9 +166,10 @@ def sync_district(
     sleep: Callable[[float], None] = time.sleep,
     now: Callable[[], float] = time.monotonic,
     max_retries: int = 3,
-    base_delay_s: float = 0.5,
+    base_delay_s: float = RETRY_BASE_S,
     timeout_s: float = 10,
     max_runtime_s: float = 1800,
+    jitter: Callable[[], float] = random.random,
     steps: set[str] | frozenset[str] | None = None,
     parcel_ids: set[uuid.UUID] | None = None,
 ) -> SyncReport:
@@ -219,10 +231,19 @@ def sync_district(
     st = _Stats()
     deadline = now() + max_runtime_s
 
+    def backoff(attempt: int, e: Exception) -> float:
+        delay = base_delay_s * (2 ** attempt) * (1 + RETRY_JITTER * jitter())
+        ra = getattr(e, "retry_after", None)
+        if isinstance(ra, (int, float)) and ra > delay:
+            delay = min(float(ra), RETRY_AFTER_CAP_S)
+        return delay
+
     def call(c: _Conn, fn, *args):
-        """One logical request with retry/backoff on transient errors and a breaker:
-        BREAKER_THRESHOLD consecutive failed calls (any error class, retries included)
-        make the connection Fatal for the rest of the run; any success resets it."""
+        """One LOGICAL request: transient errors are retried (max_retries, jittered backoff,
+        Retry-After honoured). Only a logical call that still fails after its retries counts
+        toward the breaker: BREAKER_THRESHOLD consecutive failed logical calls make the
+        connection Fatal for the rest of the run; any success resets it. Fatal errors (bad
+        key, quota) stop at once."""
         attempt = 0
         while True:
             if c.disabled:
@@ -231,20 +252,21 @@ def sync_district(
                 raise AdapterError("sync_deadline_exceeded")
             try:
                 out = fn(c.cfg, *args)
-            except Exception as e:  # noqa: BLE001 - every failed call counts
-                c.consecutive += 1
+            except Exception as e:  # noqa: BLE001
+                if (isinstance(e, TransientAdapterError) and not isinstance(e, FatalAdapterError)
+                        and attempt < max_retries):
+                    sleep(backoff(attempt, e))
+                    attempt += 1
+                    continue
                 if isinstance(e, FatalAdapterError):
                     raise
+                c.consecutive += 1  # one failed logical call
                 if c.consecutive >= BREAKER_THRESHOLD:
                     raise FatalAdapterError(
                         f"circuit_open:{BREAKER_THRESHOLD}_consecutive_failures"
                         f" (last {describe_error(e, secrets)})"
                     ) from None
-                if not isinstance(e, TransientAdapterError) or attempt >= max_retries:
-                    raise
-                sleep(base_delay_s * (2**attempt))
-                attempt += 1
-                continue
+                raise
             c.consecutive = 0
             return out
 
@@ -406,6 +428,9 @@ def sync_district(
             elif nameless:
                 names_tried.update(b.id for b in nameless)  # nothing to search with
 
+    skipped = {u["pnu"] for u in rep.unmatched if u["reason"] == "connection_disabled"}
+    rep.parcels_skipped = len(skipped)
+    rep.rerun_resumes = bool(rep.disabled_connections) or rep.status == "deadline_exceeded"
     rep.names["filled"] = len(names_filled)
     rep.names["unmatched"] = len(names_tried - names_filled)
     rep.unit_count_mismatch = sorted(mismatch.values(), key=lambda m: m["register_id"])

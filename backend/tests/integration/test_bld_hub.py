@@ -332,12 +332,13 @@ def test_pagination_stops_on_empty_page_even_if_total_says_more():
     assert res.items == [] and res.next_page is None
 
 
-def test_malformed_body_is_non_retriable():
+def test_malformed_body_is_transient():
+    # real-run finding: the gateway answers 200 with an HTML/XML page during an outage and the
+    # same request succeeds later -> retried (was: non-retriable)
     srv = FakeServer()
     srv.route("/getBrTitleInfo", httpx.Response(200, text="<response>xml</response>"))
-    with pytest.raises(AdapterError) as ei:
+    with pytest.raises(TransientAdapterError):
         _title(_adapter(srv))
-    assert not isinstance(ei.value, TransientAdapterError)
 
 
 # ---- key handling -------------------------------------------------------------------------
@@ -381,7 +382,7 @@ def test_title_rate_interval_and_test_connection():
     _title(ad)
     _title(ad)
     assert clock.sleeps == [0.5, 0.5]
-    assert BldHubAdapter().min_interval_s >= 0.5
+    assert BldHubAdapter().min_interval_s == 1.0
     r = _adapter(srv).test_connection(_cfg())
     assert r.ok is True and RAW_KEY not in r.message
 

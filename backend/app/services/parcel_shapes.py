@@ -84,7 +84,7 @@ def fetch_parcel_shapes(
     sleep: Callable[[float], None] = time.sleep,
     now: Callable[[], float] = time.monotonic,
     max_retries: int = 3,
-    base_delay_s: float = 0.5,
+    base_delay_s: float = 2.0,
     timeout_s: float = 10,
     max_runtime_s: float = 1800,
 ) -> dict:
@@ -131,13 +131,13 @@ def fetch_parcel_shapes(
                     consecutive = 0
                     break
                 except Exception as e:
-                    consecutive += 1
-                    if isinstance(e, FatalAdapterError) or consecutive >= BREAKER_THRESHOLD:
-                        raise
-                    if not isinstance(e, TransientAdapterError) or attempt >= max_retries:
-                        raise
-                    sleep(base_delay_s * (2 ** attempt))
-                    attempt += 1
+                    if (isinstance(e, TransientAdapterError) and attempt < max_retries):
+                        sleep(base_delay_s * (2 ** attempt))  # retries never count (breaker)
+                        attempt += 1
+                        continue
+                    if not isinstance(e, FatalAdapterError):
+                        consecutive += 1  # one failed logical call
+                    raise
         except Exception as e:  # noqa: BLE001
             rep["errors"].append({"pnu": pnu, "error": describe_error(e, secrets)})
             if isinstance(e, FatalAdapterError) or consecutive >= BREAKER_THRESHOLD:

@@ -141,6 +141,7 @@ def _sync(db, d, actor, srv=None, clock=None, **kw):
     srv = srv or _server()
     clock = clock or Clock()
     kw.setdefault("adapters", _adapters(srv, clock))
+    kw.setdefault("jitter", lambda: 0.0)  # deterministic backoff in tests
     return sync_district(db, d.id, actor.id, sleep=clock.sleep, now=clock.now, **kw)
 
 
@@ -293,7 +294,7 @@ def test_sync_district_marks_unmatched_pnu_and_continues(db_session, actor):
     assert rep.no_building == [PNU_C]  # the next PNU was still processed
     assert len(rep.errors) == 1 and "Transient" in rep.errors[0]["error"]
     assert "http_500" in rep.errors[0]["error"]
-    assert clock.sleeps.count(0.5) >= 1  # retried with backoff before giving up
+    assert clock.sleeps.count(2.0) >= 1  # retried with backoff (base 2 s) before giving up
     assert _parcel(db_session, PNU_A).no_building_at is None  # failure is not "no building"
 
 
@@ -313,7 +314,7 @@ def test_bld_hub_http_429_retries_with_backoff(db_session, actor):
     clock = Clock()
     rep = _sync(db_session, d, actor, srv, clock)
     assert rep.errors == [] and rep.status == "ok"
-    assert clock.sleeps[:2] == [0.5, 1.0]
+    assert clock.sleeps[:2] == [2.0, 4.0]
     assert _bld(db_session, "99999-100000001") is not None
 
 
@@ -356,14 +357,15 @@ def test_403_with_500_targets_stops_after_few_calls_and_dashboard_shows_error(db
     assert "forbidden" in kinds["BUILDING_REGISTER"]["last_error"]
 
 
-def test_breaker_trips_after_5_consecutive_failures_of_any_class(db_session, actor):
+def test_breaker_trips_after_5_consecutive_failed_logical_calls(db_session, actor):
     _conns(db_session, [ServiceKind.BUILDING_REGISTER])
     d = _district(db_session, _many_pnus(40))
     srv = FakeServer()
     srv.route("/getBrTitleInfo", httpx.Response(500))
     clock = Clock()
     rep = _sync(db_session, d, actor, srv, clock)
-    assert len(srv.requests) == 5  # 4 attempts on PNU 1 + 1 on PNU 2, then open
+    # retries no longer count: 5 parcels x (1 try + 3 retries), then open (real-run finding)
+    assert len(srv.requests) == 20
     assert rep.disabled_connections == ["BUILDING_REGISTER"]
     assert "circuit_open" in rep.connection_errors["BUILDING_REGISTER"]
     assert rep.stopped_early is True

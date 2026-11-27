@@ -15,6 +15,7 @@ from app.integrations.base import (
     ConnectionConfig,
     FatalAdapterError,
     HttpStatusError,
+    TransientAdapterError,
 )
 from app.integrations.keys import normalize_key
 
@@ -84,7 +85,9 @@ class BaseHttpAdapter:
         try:
             return resp.json()
         except ValueError:
-            raise AdapterError("malformed_response:not_json") from None
+            # Real gateways sometimes answer 200 with an HTML/XML/empty page during an outage
+            # (observed on 건축HUB; the same request succeeds a minute later): TRANSIENT, retried.
+            raise TransientAdapterError(_not_json_diagnostic(resp, conn)) from None
 
     @staticmethod
     def _key(conn: ConnectionConfig) -> str:
@@ -104,6 +107,25 @@ _GW_CODE = re.compile(r'returnReasonCode"?\s*[:>]\s*"?(\d+)')
 _GW_MSG = re.compile(r'errMsg"?\s*[:>]\s*"?([A-Z_]+)')
 _VW_ERR = re.compile(r'(?:"error"\s*:\s*"|<error>)([A-Z_]+)')
 _DAILY_QUOTA = ("LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR", "OVER_REQUEST_LIMIT")
+
+
+NOT_JSON_HEAD = 80
+
+
+def _not_json_diagnostic(resp, conn: ConnectionConfig) -> str:
+    """Safe description of a non-JSON body: status, content type, length and the first
+    NOT_JSON_HEAD characters with the key (raw/encoded forms) and key=value pairs scrubbed."""
+    from app.integrations.redact import scrub
+
+    try:
+        text = resp.text
+    except Exception:  # noqa: BLE001 - undecodable
+        text = ""
+    ctype = (resp.headers.get("content-type") or "-").split(";")[0].strip()[:40]
+    head = scrub(text[:NOT_JSON_HEAD * 4], [conn.api_key, normalize_key(conn.api_key)])
+    head = " ".join(head.split())[:NOT_JSON_HEAD]
+    return (f"malformed_response:not_json http={resp.status_code} type={ctype} "
+            f"len={len(resp.content or b'')} head={head!r}")
 
 
 def _body_reason(body: str) -> str:
