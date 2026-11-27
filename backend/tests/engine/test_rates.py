@@ -131,7 +131,46 @@ def test_joint_unit_at_threshold_counts_and_none_does_not():
     cs = [ci(0, ratio=Fraction(3, 4)), ci(1, ratio=None)]
     r = compute_rates(us, cs, policy(), 0)
     assert r.official_agree == 1
-    assert "JOINT_BELOW_THRESHOLD" in explain_unit(us[1], cs[1], policy())
+    # no counts recorded: incomplete, not "below threshold" (pre-merge fix 3)
+    assert explain_unit(us[1], cs[1], policy()) == ["JOINT_COUNTS_MISSING"]
+
+
+# ---- pre-merge fix 3 / 6: incomplete joint consent is counted separately -------
+def cj(i, agree, total, intent=Intent.AGREE, verified=True):
+    return ConsentInput(f"v{i}", intent, verified, None, Fraction(agree, total), total)
+
+
+@pytest.mark.provisional_policy
+def test_agree_without_joint_counts_is_in_neither_rate_but_reported_separately():
+    us = [unit(0, owners=3), unit(1), unit(2, owners=2)]
+    cs = [ci(0, ratio=None), ci(1), cj(2, 1, 2)]
+    r = compute_rates(us, cs, policy(), 0)
+    assert r.intent_agree == 1 and r.official_agree == 1
+    assert r.agree_incomplete_joint == 2
+    assert r.incomplete_joint_by_reason == {
+        "JOINT_COUNTS_MISSING": 1, "JOINT_COUNT_STALE": 0, "JOINT_BELOW_THRESHOLD": 1}
+
+
+@pytest.mark.provisional_policy
+def test_joint_total_not_matching_owner_count_is_stale_and_never_counts():
+    # "1/1" entered on a 3-owner unit (R6): ratio 1 >= 3/4 but the total is wrong
+    us = [unit(0, owners=3)]
+    r = compute_rates(us, [cj(0, 1, 1)], policy(), 0)
+    assert r.intent_agree == 0 and r.agree_incomplete_joint == 1
+    assert r.incomplete_joint_by_reason["JOINT_COUNT_STALE"] == 1
+    assert explain_unit(us[0], cj(0, 1, 1), policy()) == ["JOINT_COUNT_STALE"]
+    # matching total: counted
+    r = compute_rates(us, [cj(0, 3, 3)], policy(), 0)
+    assert r.intent_agree == 1 and r.agree_incomplete_joint == 0
+    assert explain_unit(us[0], cj(0, 3, 3), policy()) == ["INCLUDED"]
+
+
+@pytest.mark.provisional_policy
+def test_incomplete_joint_ignores_non_agree_and_excluded_units():
+    us = [unit(0, owners=2), unit(1, owners=2, excluded=True)]
+    cs = [ci(0, intent=Intent.PENDING, ratio=None), ci(1, ratio=None)]
+    r = compute_rates(us, cs, policy(), 0)
+    assert r.agree_incomplete_joint == 0
 
 
 @pytest.mark.provisional_policy

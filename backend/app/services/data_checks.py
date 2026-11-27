@@ -34,6 +34,7 @@ from app.models import (
     BatchStatus,
     Building,
     BuildingUnit,
+    ConsentRecord,
     DistrictBoundary,
     DistrictParcel,
     HousingType,
@@ -42,6 +43,7 @@ from app.models import (
     Ownership,
     Parcel,
     Source,
+    VoterUnitRow,
 )
 from app.services.scope import (
     OFFICIAL_LIST_MISSING,
@@ -417,6 +419,47 @@ def _r_mock(_db, rows) -> list[dict]:
     return [{"kind": k, "id": i, "label": label} for k, i, label in rows]
 
 
+# ---- incomplete co-owner consent (pre-merge fixes 3 / 6) --------------------------------------
+def _q_incomplete_joint(db):
+    """Active, non-excluded multi-owner units marked AGREE whose co-owner consent does not count:
+    counts missing, total != owner count (stale / wrong entry), or below the policy threshold.
+    The same rule as engine.rates.joint_status (persons; D4 persons-vs-shares open)."""
+    from app.services.consent_service import current_policy  # consent_service imports this module
+
+    th = current_policy(db).joint_rep_threshold
+    n = func.jsonb_array_length(VoterUnitRow.owner_ids)
+    a, t = ConsentRecord.joint_agree_count, ConsentRecord.joint_total_count
+    return (
+        select(VoterUnitRow.voter_id, VoterUnitRow.owner_ids, n.label("owner_count"), a, t)
+        .join(ConsentRecord, ConsentRecord.voter_id == VoterUnitRow.voter_id)
+        .where(VoterUnitRow.active.is_(True), VoterUnitRow.excluded.is_(False),
+               ConsentRecord.intent == "AGREE", n > 1,
+               a.is_(None) | t.is_(None) | (t != n) | (a * th.denominator < th.numerator * t))
+        .order_by(VoterUnitRow.voter_id)
+    )
+
+
+def _r_incomplete_joint(db, rows) -> list[dict]:
+    ids = {uuid.UUID(o) for _v, owners, *_x in rows for o in owners}
+    names = dict(db.execute(select(Owner.id, Owner.display_name).where(Owner.id.in_(ids))).all()) if ids else {}
+    out = []
+    for vid, owners, count, agree, total in rows:
+        if agree is None or total is None:
+            reason = "JOINT_COUNTS_MISSING"
+        elif total != count:
+            reason = "JOINT_COUNT_STALE"
+        else:
+            reason = "JOINT_BELOW_THRESHOLD"
+        out.append({
+            "voter_id": vid,
+            "owner_display_name": ", ".join(sorted(
+                {names.get(uuid.UUID(o)) or "" for o in owners} - {""})) or None,
+            "owner_count": int(count), "joint_agree_count": agree, "joint_total_count": total,
+            "reason": reason,
+        })
+    return out
+
+
 CHECKS: dict[str, Check] = {c.key: c for c in (
     Check("official_list_missing", "편입 필지 목록 없음", "blocker",
           "정비구역 편입 필지 목록(공식 목록)이 없습니다. 목록이 없으면 저장된 모든 자료로 "
@@ -439,6 +482,11 @@ CHECKS: dict[str, Check] = {c.key: c for c in (
     Check("units_without_ownership", "소유자 없는 전유부", "blocker",
           "전유부(세대) 소유 정보가 없습니다.",
           _q_units, _r_units),
+    Check("agree_incomplete_joint", "공유자 동의 확인 중(동의율 미반영)", "warning",
+          "'동의'로 입력됐지만 공유자 동의 수가 없거나, 전체 인원이 현재 소유자 수와 다르거나, "
+          "기준 비율에 못 미쳐 두 동의율 어디에도 들어가지 않는 공유 동의 대상입니다. 공개 화면에는 "
+          "'공유자 동의 확인 중'으로 따로 표시됩니다. 동의 관리 화면에서 공유자 동의 수를 입력·확인하세요.",
+          _q_incomplete_joint, _r_incomplete_joint),
     Check("unclassified_buildings", "주택 유형 미분류", "warning",
           "주택 유형이 확정되지 않은 건축물입니다.",
           lambda db: _buildings(Building.housing_type == HousingType.UNCLASSIFIED,

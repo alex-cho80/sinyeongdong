@@ -17,7 +17,11 @@ Count = int | SuppressedCount
 
 
 class Counts(BaseModel):
+    # rate numerator: AGREE with co-owner consent established (single owners always)
     agree: Count
+    # AGREE units of multi-owner units whose co-owner consent is not established yet
+    # (공유자 동의 확인 중): in neither rate, never added to `agree`
+    agree_incomplete_joint: Count
     disagree: Count
     pending: Count
     unknown: Count

@@ -21,13 +21,34 @@ from app.models import Building, CalculationSnapshot, Owner, Ownership, Parcel
 from app.models.base import Source
 from app.schemas.public import PublicSummary
 from app.security import ratelimit
-from app.services.consent_service import KST, effective_result, latest_snapshot
+from app.services.consent_service import (
+    KST,
+    agree_incomplete_joint_of,
+    effective_result,
+    latest_snapshot,
+)
 from app.services.scope import scope_sql
 
 router = APIRouter(prefix="/api/public")
 
 TREND_DAYS = 90
-INTENTS = ("AGREE", "DISAGREE", "PENDING", "UNKNOWN")
+# Public count cells. "agree" is the rate numerator (AGREE units whose co-owner consent is
+# established); AGREE units of multi-owner units whose co-owner consent is NOT established
+# (counts missing / stale / below threshold) are their own cell, "agree_incomplete_joint"
+# (shown as 공유자 동의 확인 중). Together the cells always sum to the denominator.
+CELLS = ("agree", "agree_incomplete_joint", "disagree", "pending", "unknown")
+
+
+def public_cells(res: dict) -> dict[str, int]:
+    raw = res.get("counts_by_intent") or {}
+    incomplete = agree_incomplete_joint_of(res)
+    return {
+        "agree": max(0, int(raw.get("AGREE", 0)) - incomplete),
+        "agree_incomplete_joint": incomplete,
+        "disagree": int(raw.get("DISAGREE", 0)),
+        "pending": int(raw.get("PENDING", 0)),
+        "unknown": int(raw.get("UNKNOWN", 0)),
+    }
 
 HOUSING_LABELS = {
     "DETACHED": "단독주택",
@@ -106,15 +127,13 @@ def rate_withheld(res: dict, m: int, num_key: str) -> bool:
     den = int(res.get("denominator") or 0)
     if den < m:
         return True
-    counts = res.get("counts_by_intent") or {}
-    if any(_small(int(v), m) for v in counts.values()):
+    # every public cell, the incomplete-joint one included (AGREE - intent_agree)
+    if any(_small(v, m) for v in public_cells(res).values()):
         return True
     if res.get(num_key) is None:
         return True
     num = int(res[num_key])
     if _small(num, m) or _small(den - num, m):
-        return True
-    if num_key == "intent_agree" and _small(abs(int(counts.get("AGREE", 0)) - num), m):
         return True
     return False
 
@@ -148,8 +167,7 @@ def build_summary(db: Session) -> dict:
     # legacy snapshots (no `blockers` key) are read as provisional, never OFFICIAL (R3)
     res = effective_result(snap.result) if snap is not None else {}
 
-    counts_raw = res.get("counts_by_intent") or {}
-    cells = {k.lower(): int(counts_raw.get(k, 0)) for k in INTENTS}
+    cells = public_cells(res)
     hidden = {k for k, v in cells.items() if 0 < v < min_cell}
     if hidden:
         # A lone hidden cell is recoverable by subtraction from any total or

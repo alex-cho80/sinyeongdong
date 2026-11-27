@@ -70,6 +70,21 @@ class ConsentInvalid(Exception):
     """Semantically invalid patch (422). Message is fixed text, never input."""
 
 
+class JointCountMismatch(ConsentInvalid):
+    """joint_total_count differs from the number of owners of the voter unit (R6)."""
+
+    def __init__(self, expected_total: int):
+        super().__init__("joint_total_count_mismatch")
+        self.expected_total = expected_total
+
+
+def check_joint_total(owner_count: int, total: int | None) -> None:
+    """The co-owner total must be the unit's owner count (persons; D4 persons-vs-shares is an
+    open owner decision, docs/09 §7). ``None`` (counts cleared) is always allowed."""
+    if total is not None and total != owner_count:
+        raise JointCountMismatch(owner_count)
+
+
 # Fields whose change voids an existing document verification.
 _VERIFICATION_INPUTS = ("intent", "joint_agree_count", "joint_total_count", "document_submitted")
 
@@ -270,6 +285,7 @@ def consent_input(rec: ConsentRecord) -> ConsentInput:
         document_verified=rec.document_verified,
         agreed_on=rec.agreed_on,
         joint_agree_ratio=rec.joint_fraction,  # exact Fraction(count, total) or None
+        joint_total_count=rec.joint_total_count,  # checked against the owner count (stale)
     )
 
 
@@ -348,6 +364,10 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
         "denominator": res.denominator,
         "counts_by_intent": counts,
         "intent_agree": res.intent_agree,
+        # AGREE units counted in neither rate because the co-owner consent is not established
+        # (counts missing / stale / below threshold): counts_by_intent.AGREE - intent_agree
+        "agree_incomplete_joint": res.agree_incomplete_joint,
+        "incomplete_joint_by_reason": dict(res.incomplete_joint_by_reason),
         "intent_rate": frac_json(res.intent_rate),
         "intent_rate_float": frac_float(res.intent_rate),
         "official_agree": res.official_agree,
@@ -379,7 +399,8 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
             {"voter_id": c.voter_id, "intent": c.intent.value,
              "document_verified": c.document_verified,
              "agreed_on": c.agreed_on.isoformat() if c.agreed_on else None,
-             "joint_agree_ratio": frac_json(c.joint_agree_ratio)}
+             "joint_agree_ratio": frac_json(c.joint_agree_ratio),
+             "joint_total_count": c.joint_total_count}
             for c in consents
         ],
         "unverified_asset_count": unverified,
@@ -412,10 +433,23 @@ SUMMARY_KEYS = (
     "counts_by_intent", "intent_agree", "intent_rate", "intent_rate_float",
     "official_agree", "official_rate", "official_rate_float",
     "target_reached", "additional_needed", "unverified_breakdown", "blockers",
+    "agree_incomplete_joint", "incomplete_joint_by_reason",
 )
 
 
 SNAPSHOT_OUTDATED = "SNAPSHOT_OUTDATED"
+
+
+def agree_incomplete_joint_of(res: dict) -> int:
+    """AGREE units the rates did not count. Stored since pre-merge fix 3; for older snapshots
+    it is exactly counts_by_intent.AGREE - intent_agree (both over non-excluded units)."""
+    if res.get("agree_incomplete_joint") is not None:
+        return int(res["agree_incomplete_joint"])
+    agree = (res.get("counts_by_intent") or {}).get("AGREE")
+    num = res.get("intent_agree")
+    if agree is None or num is None:
+        return 0
+    return max(0, int(agree) - int(num))
 
 
 def effective_result(result: dict | None) -> dict:
@@ -425,6 +459,9 @@ def effective_result(result: dict | None) -> dict:
     so it is read as provisional (official rate and target verdict withheld, reason
     SNAPSHOT_OUTDATED) until the next recalculation writes a current snapshot."""
     res = dict(result or {})
+    if res and "agree_incomplete_joint" not in res:
+        res["agree_incomplete_joint"] = agree_incomplete_joint_of(res)
+        res.setdefault("incomplete_joint_by_reason", None)  # unknown for old snapshots
     if res and "blockers" not in res:
         res["provisional"] = True
         res["official_rate"] = None
@@ -490,6 +527,8 @@ def set_consent(
                 raise ConsentConflict("VOTER_UNIT_INACTIVE")
             if rec.version != expected_version:
                 raise StaleVersion(rec.version)
+            if "joint_total_count" in changes:  # R6: checked against the CURRENT owner set
+                check_joint_total(len(row.owner_ids), changes["joint_total_count"])
             before = record_state(rec)
             was_agree = Intent(rec.intent) is Intent.AGREE
             for k, v in changes.items():

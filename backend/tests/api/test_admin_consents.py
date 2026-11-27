@@ -548,7 +548,8 @@ def test_data_entry_joint_ratio_edit_resets_verification(sclient, login_as, worl
                         joint_agree_count=1, joint_total_count=2)
     assert r.json()["summary"]["official_agree"] == 0  # 1/2 below 3/4
     csrf = login_as("DATA_ENTRY")
-    r = _put(sclient, csrf, vid, joint_agree_count=4, joint_total_count=5, version=2)
+    # the total must equal the unit's owner count (2): R6 / pre-merge fix 6
+    r = _put(sclient, csrf, vid, joint_agree_count=2, joint_total_count=2, version=2)
     assert r.status_code == 200, r.text
     assert r.json()["row"]["document_verified"] is False
     assert r.json()["summary"]["official_agree"] == 0

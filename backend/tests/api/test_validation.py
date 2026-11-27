@@ -104,6 +104,7 @@ EXPECTED_ALWAYS = {
     "owners_without_ownerships": 1,
     "same_name_owners": 1,
     "import_batches_preview_pending": 1,
+    "agree_incomplete_joint": 0,  # pre-merge fix 3/6 (covered in test_joint_counts.py)
 }
 CONDITIONAL = ("parcels_without_geometry", "parcels_outside_official_list",
                "official_parcels_not_fetched", "ownerships_outside_scope")

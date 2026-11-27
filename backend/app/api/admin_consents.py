@@ -114,6 +114,8 @@ def _row(desc: dict, unit: VoterUnitRow, rec: ConsentRecord) -> dict:
         **desc,
         "excluded": unit.excluded,
         "unit_reasons": list(unit.reasons or []),
+        # expected joint_total_count (owners = persons; D4 persons-vs-shares is open)
+        "owner_count": len(unit.owner_ids or []),
         "active": unit.active,
         "intent": Intent(rec.intent).value,
         "document_submitted": rec.document_submitted,
@@ -271,6 +273,9 @@ def put_consent(
     except svc.ConsentNotFound:
         db.rollback()
         raise HTTPException(status_code=404, detail="voter unit not found") from None
+    except svc.JointCountMismatch as e:
+        db.rollback()
+        return _json({"detail": "joint_total_count_mismatch", "expected_total": e.expected_total}, 422)
     except svc.ConsentInvalid as e:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(e)) from None

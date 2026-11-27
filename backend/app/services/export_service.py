@@ -157,7 +157,9 @@ def _calculation(db: Session) -> Report:
     if s is not None:
         for k in ("snapshot_id", "as_of", "policy_version", "provisional", "denominator",
                   "intent_agree", "intent_rate_float", "official_agree", "official_rate_float",
-                  "target_reached", "additional_needed"):
+                  "target_reached", "additional_needed",
+                  # AGREE units in neither rate: co-owner consent not established (counts_by_intent.AGREE includes them)
+                  "agree_incomplete_joint"):
             out.append([k, s.get(k)])
         for k, v in sorted((s.get("counts_by_intent") or {}).items()):
             out.append([f"counts_by_intent.{k}", v])

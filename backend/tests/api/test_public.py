@@ -102,7 +102,8 @@ def test_suppression_not_recoverable_by_subtraction(pc, db_session):
 def test_no_suppression_shows_everything(pc, db_session):
     snap(db_session, agree=10, disagree=10, pending=10, unknown=10, intent_rate=0.25)
     d = get(pc)
-    assert d["counts"] == {"agree": 10, "disagree": 10, "pending": 10, "unknown": 10}
+    assert d["counts"] == {"agree": 10, "agree_incomplete_joint": 0, "disagree": 10,
+                           "pending": 10, "unknown": 10}
     assert d["voter_units"] == 40
     assert d["intent_rate"] == 0.25
     assert len(d["trend"]) == 1 and d["trend"][0]["intent_rate"] == 0.25
@@ -317,17 +318,21 @@ def test_official_agree_small_hides_official_rate_and_additional(pc, db_session)
     snap(db_session, 10, 10, 10, 10, provisional=False, target_ratio=0.66,
          additional_needed=21, official_rate=0.025, official_agree=1)
     d = get(pc)
-    assert d["counts"] == {"agree": 10, "disagree": 10, "pending": 10, "unknown": 10}
+    assert d["counts"] == {"agree": 10, "agree_incomplete_joint": 0, "disagree": 10,
+                           "pending": 10, "unknown": 10}
     assert d["official_rate"] is None and d["additional_needed"] is None
     assert d["official_status"] == "OFFICIAL"
     assert d["intent_rate"] is not None
 
 
 def test_intent_agree_differs_from_counts_agree_by_small_hides_intent(pc, db_session):
+    # 10 AGREE, 8 counted: the 2 not counted are the agree_incomplete_joint cell (pre-merge
+    # fix 3), which is small -> suppressed with a complementary cell, and the rate withheld
     snap(db_session, 10, 10, 10, 10, intent_agree=8, intent_rate=0.2)
     d = get(pc)
     assert d["intent_rate"] is None
-    assert d["counts"]["agree"] == 10
+    assert d["counts"]["agree_incomplete_joint"] == {"suppressed": True, "lt": 5}
+    assert d["counts"]["agree"] != 10  # never the raw AGREE count
 
 
 def test_numerator_equal_to_min_is_shown(pc, db_session):

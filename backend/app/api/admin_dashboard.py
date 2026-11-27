@@ -124,6 +124,9 @@ def _latest_snapshot(db: Session) -> dict | None:
         "official_rate": r.get("official_rate_float"),
         "target_reached": r.get("target_reached"),
         "counts_by_intent": r.get("counts_by_intent"),
+        # AGREE units counted in neither rate (co-owner consent not established)
+        "agree_incomplete_joint": r.get("agree_incomplete_joint"),
+        "incomplete_joint_by_reason": r.get("incomplete_joint_by_reason"),
         "unverified_asset_count": ds.get("unverified_asset_count"),
         "blockers": r.get("blockers"),
         "reasons": r.get("reasons"),
