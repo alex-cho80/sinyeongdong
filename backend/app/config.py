@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     pages_repo: str = "alex-cho80/sinyeongdong"
     pages_branch: str = "gh-pages"
     pages_path: str = "public-data/summary.json"
-    github_pages_token: str | None = None
+    github_pages_token: str = ""  # empty = not set (optional; never a required secret)
 
     @model_validator(mode="after")
     def _no_wildcard_proxy(self) -> "Settings":
