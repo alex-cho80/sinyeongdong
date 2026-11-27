@@ -10,7 +10,8 @@
 - POST …/parcels/{id}/provisional-owner: a land-only parcel's stand-in (LAND ownership)
 - POST …/buildings/provisional-owners: ADMIN/SUPER_ADMIN explicit list (UI confirms the count)
 - POST …/{buildings|parcels}/{id}/replace-provisional-owner: a real owner takes the stand-in's
-  ownerships of this asset (and, for a building, its lots); the voter_id changes -> re-enter consent
+  ownerships of this asset (and, for a building, its lots); consent is per owner (0012): the
+  stand-in's entry is closed in the history, the real owner's own entry counts -> re-enter if needed
 Limits (docs/09 §3.4): several buildings on one lot share the lot owner only if a person picks the
 same owner; a building on several lots gets every free lot; building owner ≠ land owner is entered
 by picking the real owners (소유자 지정), never guessed.
@@ -47,7 +48,6 @@ from app.models import (
     Building,
     BuildingParcel,
     BuildingUnit,
-    ConsentRecord,
     Owner,
     Ownership,
     Parcel,
@@ -78,12 +78,15 @@ def _has_owner(asset_type: AssetType, col):
 
 
 def _intent(asset_type: AssetType, col, intent: str):
-    base = exists().where(VoterUnitRow.active.is_(True), VoterUnitRow.asset_ids.has_key(_key(asset_type, col)),
-                          ConsentRecord.voter_id == VoterUnitRow.voter_id)
+    """The asset's unit (BUILDING population for a building, LAND for a parcel — an asset key
+    belongs to exactly one population) has this DERIVED result; NONE = no unit yet."""
+    base = exists().where(VoterUnitRow.active.is_(True), VoterUnitRow.population.is_not(None),
+                          VoterUnitRow.asset_ids.has_key(_key(asset_type, col)))
     if intent == "NONE":
         return ~base
-    return exists().where(VoterUnitRow.active.is_(True), VoterUnitRow.asset_ids.has_key(_key(asset_type, col)),
-                          ConsentRecord.voter_id == VoterUnitRow.voter_id, ConsentRecord.intent == intent)
+    return exists().where(VoterUnitRow.active.is_(True), VoterUnitRow.population.is_not(None),
+                          VoterUnitRow.asset_ids.has_key(_key(asset_type, col)),
+                          VoterUnitRow.result == intent)
 
 
 def _owners_of(db: Session, asset_type: AssetType, ids: list[uuid.UUID]) -> dict[uuid.UUID, list[dict]]:
@@ -100,21 +103,22 @@ def _owners_of(db: Session, asset_type: AssetType, ids: list[uuid.UUID]) -> dict
 
 
 def _consents(db: Session, asset_type: AssetType, ids: list[uuid.UUID]) -> dict[uuid.UUID, dict]:
-    from app.api.admin_consents import _rows
+    """asset id -> the unit row (members' own consents + derived result) of the population the
+    asset belongs to (BUILDING -> 건물 unit, LAND -> 토지 unit)."""
+    from app.api.admin_consents import unit_rows
     from app.services.consent_service import asset_key
 
     keys = {asset_key(asset_type, i): i for i in ids}
     if not keys:
         return {}
-    pairs = db.execute(
-        select(VoterUnitRow, ConsentRecord)
-        .join(ConsentRecord, ConsentRecord.voter_id == VoterUnitRow.voter_id)
-        .where(VoterUnitRow.active.is_(True), VoterUnitRow.asset_ids.has_any(array(list(keys))))
+    rows = list(db.scalars(
+        select(VoterUnitRow)
+        .where(VoterUnitRow.active.is_(True), VoterUnitRow.population.is_not(None),
+               VoterUnitRow.asset_ids.has_any(array(list(keys))))
         .order_by(VoterUnitRow.voter_id)
-    ).all()
+    ))
     out: dict[uuid.UUID, dict] = {}
-    for row in _rows(db, pairs):
-        unit = next(u for u, _r in pairs if u.voter_id == row["voter_id"])
+    for unit, row in zip(rows, unit_rows(db, rows), strict=True):
         for k in unit.asset_ids:
             if k in keys:
                 out[keys[k]] = jsonable_encoder(row)
@@ -189,15 +193,19 @@ def list_standalone_buildings(
     pids = _parcel_ids(db, ids)
     addrs = _addresses(db, [p for ps in pids.values() for p in ps])
     lot_owner_rows = _owners_of(db, AssetType.LAND, [p for ps in pids.values() for p in ps])
+    lot_units = _consents(db, AssetType.LAND, [p for ps in pids.values() for p in ps])
     items = []
     for b in rows:
         lots = {o["owner_id"]: o for p in pids[b.id] for o in lot_owner_rows.get(p, [])}
+        land = {lot_units[p]["voter_id"]: lot_units[p] for p in pids[b.id] if p in lot_units}
         items.append({
             "id": str(b.id), "register_id": b.register_id, "name": b.name,
             "parcel_address": _first_address(pids[b.id], addrs), "main_use_name": b.main_use_name,
             "household_count": b.household_count, "dwelling_count": b.dwelling_count,
             "housing_type": b.housing_type.value, "owners": owners[b.id],
             "consent": consent.get(b.id) if owners[b.id] else None,
+            # (0012) the 토지 units of its lots (same owners' consents, derived per land unit)
+            "land_consents": sorted(land.values(), key=lambda r: r["voter_id"]),
             # 'same owner as the lot': owners of its lots, offered only while the building has none
             "lot_owners": [] if owners[b.id] else sorted(lots.values(), key=lambda o: o["display_name"]),
         })
@@ -350,8 +358,11 @@ def create_parcel_provisional_owner(
 def _replace(db: Session, actor: User, asset_type: AssetType, asset_id, extra_land: list[uuid.UUID],
              body: ProvisionalReplace) -> dict | None:
     """Move the stand-in's ownerships of this asset (and, for a building, of its lots) to the real
-    owner; delete the stand-in when nothing is left. Returns the OLD consent row. No commit."""
+    owner; delete the stand-in (closing its owner consent in the history) when nothing is left.
+    Returns the stand-in's OLD consent state (per owner, 0012). No commit."""
     from app.api.admin_people import _history, _snapshot
+    from app.models import OwnerConsent
+    from app.services.consent_service import owner_consent_state, remove_owner_consent
 
     real = db.get(Owner, body.owner_id)
     if real is None:
@@ -361,7 +372,9 @@ def _replace(db: Session, actor: User, asset_type: AssetType, asset_id, extra_la
     if len(rows) != 1 or not rows[0][1].is_provisional or real.is_provisional:
         raise HTTPException(status_code=409, detail="no_provisional_owner")
     _own0, stand_in = rows[0]
-    old = _consents(db, asset_type, [asset_id]).get(asset_id)
+    old_rec = db.scalars(select(OwnerConsent).where(OwnerConsent.owner_id == stand_in.id)).first()
+    old = {**owner_consent_state(old_rec), "owner_id": str(stand_in.id)} if old_rec is not None \
+        else {"intent": "UNKNOWN", "owner_id": str(stand_in.id)}
     moving = [o for o in db.scalars(select(Ownership).where(Ownership.owner_id == stand_in.id))
               if o.asset_id == asset_id or (o.asset_type == AssetType.LAND and o.asset_id in extra_land)]
     for o in moving:
@@ -374,6 +387,7 @@ def _replace(db: Session, actor: User, asset_type: AssetType, asset_id, extra_la
         if not already:
             _own(db, actor, real.id, at, aid, verified=body.verified)
     if not db.scalar(select(exists().where(Ownership.owner_id == stand_in.id))):
+        remove_owner_consent(db, stand_in, actor.id, "provisional owner replaced", real.id)
         db.delete(stand_in)
     write_audit(db, actor.id, "owner.replace_provisional", f"{asset_type.value.lower()}:{asset_id}",
                 {"asset_type": asset_type.value, "asset_id": str(asset_id),
@@ -382,7 +396,7 @@ def _replace(db: Session, actor: User, asset_type: AssetType, asset_id, extra_la
 
 
 def _replaced(db: Session, asset_type: AssetType, asset_id, old: dict | None) -> dict:
-    return {"old_voter_id": old["voter_id"] if old else None,
+    return {"old_owner_id": old["owner_id"] if old else None,
             "consent_reentry_required": bool(old and old["intent"] != "UNKNOWN"),
             "consent": _consents(db, asset_type, [asset_id]).get(asset_id)}
 

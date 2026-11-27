@@ -1,9 +1,14 @@
 """Admin consent and consent-policy endpoints.
 
+Since migration 0012 consent is entered PER OWNER (``PUT /consents/owners/{owner_id}``) and
+counted in both populations (건물 / 토지) the owner belongs to; a voter unit's result is derived
+(engine.rates.derive_unit). The legacy per-voter-unit PUT is gone.
+
 Owner contact is never selected here, so it cannot leak into any response.
 """
 import uuid
 from datetime import UTC, datetime
+from fractions import Fraction
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
@@ -14,18 +19,18 @@ from sqlalchemy.orm import Session
 
 from app.audit import write_audit
 from app.db import get_session
-from app.engine.rates import explain_unit
-from app.engine.types import Intent
+from app.engine.rates import derive_unit, explain_unit, unit_threshold
+from app.engine.types import Intent, Population
 from app.models import (
     AssetType,
     AuditLog,
     Building,
     BuildingParcel,
     BuildingUnit,
-    ConsentHistory,
     ConsentPolicy,
     ConsentRecord,
     Owner,
+    OwnerConsent,
     Parcel,
     User,
     VoterUnitRow,
@@ -113,15 +118,155 @@ def _describe(db: Session, rows: list[VoterUnitRow]) -> dict[str, dict]:
     return out
 
 
-def _row(desc: dict, unit: VoterUnitRow, rec: ConsentRecord) -> dict:
+def owner_consent_json(rec: OwnerConsent | None, owner: Owner | None, owner_id: str) -> dict:
+    """One member of a unit: the owner's own consent (entered once, counted in both rates)."""
+    base = {
+        "owner_id": owner_id,
+        "display_name": owner.display_name if owner else None,
+        "is_provisional": bool(owner.is_provisional) if owner else False,
+        "whereabouts_unknown": bool(owner.whereabouts_unknown) if owner else False,
+        "kind": owner.kind.value if owner else None,
+    }
+    if rec is None:  # not created yet (the next rebuild creates it): never shown as 0
+        return {**base, "intent": Intent.UNKNOWN.value, "document_submitted": False,
+                "document_verified": False, "confirmed_on": None, "agreed_on": None,
+                "method": None, "note": None, "version": None, "updated_at": None,
+                "updated_by": None}
+    return {
+        **base,
+        "intent": Intent(rec.intent).value,
+        "document_submitted": rec.document_submitted,
+        "document_verified": rec.document_verified,
+        "confirmed_on": rec.confirmed_on,
+        "agreed_on": rec.agreed_on,
+        "method": rec.method,
+        "note": rec.note,
+        "version": rec.version,
+        "updated_at": rec.updated_at,
+        "updated_by": rec.updated_by,
+    }
+
+
+def _frac_text(f) -> str | None:
+    return None if f is None else f"{f.numerator}/{f.denominator}"
+
+
+def unit_rows(db: Session, rows: list[VoterUnitRow]) -> list[dict]:
+    """Unit rows (both populations) with every member's own consent and the DERIVED result."""
+    if not rows:
+        return []
+    desc = _describe(db, rows)
+    owner_ids = {o for r in rows for o in r.owner_ids}
+    recs = svc.owner_consents_of(db, owner_ids)
+    owners = {str(o.id): o for o in db.scalars(
+        select(Owner).where(Owner.id.in_([uuid.UUID(o) for o in owner_ids])))}
+    policy = svc.current_policy(db)
+    kinds = svc._owner_kinds(db)
+    out = []
+    for r in rows:
+        unit = svc.unit_from_row(db, r, kinds)
+        th = unit_threshold(unit, policy)
+        inputs = {o: svc.owner_consent_input(recs[o]) for o in r.owner_ids if o in recs}
+        # live derivation (same rule as the stored read model; the snapshot is the record)
+        res = derive_unit(unit, inputs, policy)
+        out.append({
+            "voter_id": r.voter_id,
+            "population": r.population,
+            **desc[r.voter_id],
+            "excluded": r.excluded,
+            "unit_reasons": list(r.reasons or []),
+            "owner_count": len(r.owner_ids or []),
+            "active": r.active,
+            "result": res.result.value,
+            "agree_count": res.agree,
+            "verified_agree_count": res.verified_agree,
+            "official": res.official,
+            # the joint threshold this unit's result is derived with (1/1 for one owner)
+            "threshold": _frac_text(th),
+            "threshold_num": th.numerator,
+            "threshold_den": th.denominator,
+            "members": [owner_consent_json(recs.get(o), owners.get(o), o) for o in r.owner_ids],
+        })
+    return out
+
+
+def _json(payload, status_code: int = 200) -> JSONResponse:
+    return JSONResponse(status_code=status_code, content=jsonable_encoder(payload))
+
+
+def _keys_for_building(db: Session, building_id: uuid.UUID) -> list[str]:
+    return [svc.asset_key(AssetType.BUILDING, building_id)] + [
+        svc.asset_key(AssetType.UNIT, u)
+        for u in db.scalars(select(BuildingUnit.id).where(BuildingUnit.building_id == building_id))
+    ] + [svc.asset_key(AssetType.LAND, p) for p in db.scalars(
+        select(BuildingParcel.parcel_id).where(BuildingParcel.building_id == building_id))]
+
+
+def _keys_for_parcel(db: Session, parcel_id: uuid.UUID) -> list[str]:
+    b_ids = list(db.scalars(
+        select(BuildingParcel.building_id).where(BuildingParcel.parcel_id == parcel_id)))
+    keys = [svc.asset_key(AssetType.LAND, parcel_id)]
+    keys += [svc.asset_key(AssetType.BUILDING, b) for b in b_ids]
+    if b_ids:
+        keys += [svc.asset_key(AssetType.UNIT, u) for u in db.scalars(
+            select(BuildingUnit.id).where(BuildingUnit.building_id.in_(b_ids)))]
+    return keys
+
+
+# ---- consents ---------------------------------------------------------------
+@router.get("/consents")
+def list_consents(
+    population: Population | None = None,
+    building_id: uuid.UUID | None = None,
+    parcel_id: uuid.UUID | None = None,
+    owner_id: uuid.UUID | None = None,
+    intent: Intent | None = Query(default=None, description="filter on the DERIVED unit result"),
+    excluded: bool | None = None,
+    joint: bool | None = Query(default=None, description="true: multi-owner units only"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    _: User = Depends(READ),
+    db: Session = Depends(get_session),
+):
+    """Active voter units of both populations (or one), each with its members' own consents and
+    the derived unit result. ``counts`` = per population number of matching units."""
+    stmt = select(VoterUnitRow).where(VoterUnitRow.active.is_(True),
+                                      VoterUnitRow.population.is_not(None))
+    if population is not None:
+        stmt = stmt.where(VoterUnitRow.population == population.value)
+    if intent is not None:
+        stmt = stmt.where(VoterUnitRow.result == intent.value)
+    if excluded is not None:
+        stmt = stmt.where(VoterUnitRow.excluded.is_(excluded))
+    if joint is not None:
+        n = func.jsonb_array_length(VoterUnitRow.owner_ids)
+        stmt = stmt.where(n > 1 if joint else n <= 1)
+    if owner_id is not None:
+        stmt = stmt.where(VoterUnitRow.owner_ids.contains([str(owner_id)]))
+    if building_id is not None:
+        stmt = stmt.where(VoterUnitRow.asset_ids.has_any(array(_keys_for_building(db, building_id))))
+    if parcel_id is not None:
+        stmt = stmt.where(VoterUnitRow.asset_ids.has_any(array(_keys_for_parcel(db, parcel_id))))
+    sq = stmt.subquery()
+    by_pop = {p.value: 0 for p in Population}
+    for pop, n in db.execute(select(sq.c.population, func.count()).group_by(sq.c.population)):
+        by_pop[pop] = int(n)
+    total = sum(by_pop.values())
+    rows = list(db.scalars(
+        stmt.order_by(VoterUnitRow.population, VoterUnitRow.voter_id)
+        .limit(page_size).offset((page - 1) * page_size)))
+    return _json({"items": unit_rows(db, rows), "total": total, "counts": by_pop})
+
+
+def _legacy_row(desc: dict, unit: VoterUnitRow, rec: ConsentRecord) -> dict:
     return {
         "voter_id": unit.voter_id,
         **desc,
         "excluded": unit.excluded,
         "unit_reasons": list(unit.reasons or []),
-        # expected joint_total_count (owners = persons; D4 persons-vs-shares is open)
         "owner_count": len(unit.owner_ids or []),
         "active": unit.active,
+        "legacy": True,
         "intent": Intent(rec.intent).value,
         "document_submitted": rec.document_submitted,
         "document_verified": rec.document_verified,
@@ -131,137 +276,83 @@ def _row(desc: dict, unit: VoterUnitRow, rec: ConsentRecord) -> dict:
         "note": rec.note,
         "joint_agree_count": rec.joint_agree_count,
         "joint_total_count": rec.joint_total_count,
-        "updated_by": rec.updated_by,
+        "migrated_to_owners": rec.migrated_to_owners,
         "updated_at": rec.updated_at,
         "version": rec.version,
     }
 
 
-def _rows(db: Session, pairs) -> list[dict]:
-    pairs = list(pairs)
-    desc = _describe(db, [u for u, _ in pairs])
-    return [_row(desc[u.voter_id], u, r) for u, r in pairs]
-
-
-def _json(payload, status_code: int = 200) -> JSONResponse:
-    return JSONResponse(status_code=status_code, content=jsonable_encoder(payload))
-
-
-def _base():
-    return select(VoterUnitRow, ConsentRecord).join(
-        ConsentRecord, ConsentRecord.voter_id == VoterUnitRow.voter_id
-    )
-
-
-# ---- consents ---------------------------------------------------------------
-@router.get("/consents")
-def list_consents(
-    building_id: uuid.UUID | None = None,
-    parcel_id: uuid.UUID | None = None,
-    intent: Intent | None = None,
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=50, ge=1, le=200),
-    _: User = Depends(READ),
-    db: Session = Depends(get_session),
-):
-    stmt = _base().where(VoterUnitRow.active.is_(True))
-    if intent is not None:
-        stmt = stmt.where(ConsentRecord.intent == intent)
-    if building_id is not None:
-        keys = [svc.asset_key(AssetType.BUILDING, building_id)] + [
-            svc.asset_key(AssetType.UNIT, u)
-            for u in db.scalars(select(BuildingUnit.id).where(BuildingUnit.building_id == building_id))
-        ]
-        stmt = stmt.where(VoterUnitRow.asset_ids.has_any(array(keys)))
-    if parcel_id is not None:
-        b_ids = list(db.scalars(
-            select(BuildingParcel.building_id).where(BuildingParcel.parcel_id == parcel_id)
-        ))
-        keys = [svc.asset_key(AssetType.LAND, parcel_id)]
-        keys += [svc.asset_key(AssetType.BUILDING, b) for b in b_ids]
-        if b_ids:
-            keys += [
-                svc.asset_key(AssetType.UNIT, u)
-                for u in db.scalars(select(BuildingUnit.id).where(BuildingUnit.building_id.in_(b_ids)))
-            ]
-        stmt = stmt.where(VoterUnitRow.asset_ids.has_any(array(keys)))
-    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    pairs = db.execute(
-        stmt.order_by(VoterUnitRow.voter_id).limit(page_size).offset((page - 1) * page_size)
-    ).all()
-    return _json({"items": _rows(db, pairs), "total": total})
-
-
 @router.get("/consents/superseded")
 def list_superseded(_: User = Depends(READ), db: Session = Depends(get_session)):
-    """Inactive (superseded) units that still carry a non-UNKNOWN intent: re-review."""
+    """LEGACY records (voter units before 0012) that still carry a non-UNKNOWN intent and were
+    NOT copied to owner consents by migration 0012 — e.g. 공유 units whose per-owner intents are
+    unknown, or units superseded earlier: re-enter per owner, then they can be ignored. Read-only.
+    ``superseded_by`` lists the current units (both populations) of the same owners."""
     pairs = db.execute(
-        _base()
-        .where(VoterUnitRow.active.is_(False), ConsentRecord.intent != Intent.UNKNOWN)
+        select(VoterUnitRow, ConsentRecord)
+        .join(ConsentRecord, ConsentRecord.voter_id == VoterUnitRow.voter_id)
+        .where(VoterUnitRow.active.is_(False), ConsentRecord.intent != Intent.UNKNOWN,
+               ConsentRecord.migrated_to_owners.is_(False))
         .order_by(VoterUnitRow.voter_id)
     ).all()
-    owner_to_active = {
-        o: vid
-        for vid, owners in db.execute(
-            select(VoterUnitRow.voter_id, VoterUnitRow.owner_ids)
-            .where(VoterUnitRow.active.is_(True))
-        )
-        for o in owners
-    }
-    items = _rows(db, pairs)
-    for item, (unit, _r) in zip(items, pairs, strict=True):
-        item["superseded_by"] = sorted(
-            {owner_to_active[o] for o in unit.owner_ids if o in owner_to_active}
-        )
-    return _json({"items": items, "total": len(items), "reactivated": _reactivated(db)})
+    owner_to_active: dict[str, set[str]] = {}
+    for vid, owners in db.execute(
+        select(VoterUnitRow.voter_id, VoterUnitRow.owner_ids)
+        .where(VoterUnitRow.active.is_(True), VoterUnitRow.population.is_not(None))
+    ):
+        for o in owners:
+            owner_to_active.setdefault(o, set()).add(vid)
+    desc = _describe(db, [u for u, _ in pairs])
+    items = []
+    for unit, rec in pairs:
+        item = _legacy_row(desc[unit.voter_id], unit, rec)
+        item["superseded_by"] = sorted({v for o in unit.owner_ids for v in owner_to_active.get(o, ())})
+        items.append(item)
+    return _json({"items": items, "total": len(items)})
 
 
-def _reactivated(db: Session) -> list[dict]:
-    """ACTIVE units whose latest history entry is a system reactivation and that carry a
-    prior consent (intent other than UNKNOWN): the old consent came back with the unit and
-    must be re-checked before it is trusted again."""
-    latest = (
-        select(ConsentHistory.voter_id, ConsentHistory.after,
-               func.row_number().over(partition_by=ConsentHistory.voter_id,
-                                      order_by=(ConsentHistory.created_at.desc(),
-                                                ConsentHistory.id.desc())).label("rn"))
-        .subquery()
-    )
-    vids = [vid for vid, after in db.execute(
-        select(latest.c.voter_id, latest.c.after).where(latest.c.rn == 1))
-        if isinstance(after, dict) and after.get("reactivated")]
-    if not vids:
-        return []
-    pairs = db.execute(
-        _base()
-        .where(VoterUnitRow.voter_id.in_(vids), VoterUnitRow.active.is_(True),
-               ConsentRecord.intent != Intent.UNKNOWN)
-        .order_by(VoterUnitRow.voter_id)
-    ).all()
-    return _rows(db, pairs)
+@router.get("/consents/owners/{owner_id}")
+def get_owner_consent(owner_id: uuid.UUID, _: User = Depends(READ),
+                      db: Session = Depends(get_session)):
+    owner = db.get(Owner, owner_id)
+    if owner is None:
+        raise HTTPException(status_code=404, detail="owner not found")
+    rec = svc.owner_consents_of(db, [owner_id]).get(str(owner_id))
+    return _json({"consent": owner_consent_json(rec, owner, str(owner_id)),
+                  "units": unit_rows(db, svc.owner_unit_rows(db, owner_id))})
 
 
 @router.get("/consents/{voter_id}/explain")
 def explain(voter_id: str, _: User = Depends(READ), db: Session = Depends(get_session)):
-    pair = db.execute(_base().where(VoterUnitRow.voter_id == voter_id)).first()
-    if pair is None:
+    row = db.scalars(select(VoterUnitRow).where(VoterUnitRow.voter_id == voter_id)).first()
+    if row is None:
         raise HTTPException(status_code=404, detail="voter unit not found")
-    unit_row, rec = pair
-    unit = svc.unit_from_row(db, unit_row)
-    reasons = explain_unit(unit, svc.consent_input(rec), svc.current_policy(db))
+    if row.population is None:  # legacy unit (before 0012): no derived result
+        return _json({"voter_id": voter_id, "active": row.active, "legacy": True,
+                      "reasons": ["LEGACY_UNIT"], "unit_reasons": list(row.reasons or [])})
+    unit = svc.unit_from_row(db, row)
+    policy = svc.current_policy(db)
+    recs = svc.owner_consents_of(db, row.owner_ids)
+    res = derive_unit(unit, {o: svc.owner_consent_input(recs[o]) for o in row.owner_ids if o in recs},
+                      policy)
     return _json({
-        "voter_id": voter_id, "active": unit_row.active, "reasons": reasons,
-        "unit_reasons": list(unit_row.reasons or []),
+        "voter_id": voter_id, "population": row.population, "active": row.active,
+        "reasons": explain_unit(unit, res, policy),
+        "unit_reasons": list(row.reasons or []),
+        "result": res.result.value, "agree_count": res.agree, "owner_count": res.total,
+        "verified_agree_count": res.verified_agree, "threshold": _frac_text(res.threshold),
     })
 
 
-@router.put("/consents/{voter_id}")
-def put_consent(
-    voter_id: str,
+@router.put("/consents/owners/{owner_id}")
+def put_owner_consent(
+    owner_id: uuid.UUID,
     patch: ConsentPatch,
     actor: User = Depends(EDIT),
     db: Session = Depends(get_session),
 ):
+    """ONE owner's consent (entered once; counts in the 건물 and/or 토지 rate the owner belongs
+    to). Optimistic locking on ``version``; document/verification rules as before."""
     fields = set(patch.model_fields_set) - {"version"}
     if not fields:
         raise HTTPException(status_code=422, detail="no fields to update")
@@ -270,17 +361,14 @@ def put_consent(
     if fields - {"document_verified"} and actor.role not in _DATA_ROLES:
         raise HTTPException(status_code=403, detail="forbidden")
     try:
-        rec = svc.set_consent(db, voter_id, patch, patch.version, actor.id)
+        rec = svc.set_owner_consent(db, owner_id, patch, patch.version, actor.id)
         db.commit()
     except svc.StaleVersion as e:
         db.rollback()
         return _json({"detail": "stale_version", "current_version": e.current_version}, 409)
     except svc.ConsentNotFound:
         db.rollback()
-        raise HTTPException(status_code=404, detail="voter unit not found") from None
-    except svc.JointCountMismatch as e:
-        db.rollback()
-        return _json({"detail": "joint_total_count_mismatch", "expected_total": e.expected_total}, 422)
+        raise HTTPException(status_code=404, detail="owner consent not found") from None
     except svc.ConsentInvalid as e:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(e)) from None
@@ -290,16 +378,15 @@ def put_consent(
     except Exception:
         db.rollback()
         raise
-    unit = db.scalars(select(VoterUnitRow).where(VoterUnitRow.voter_id == voter_id)).one()
-    row = _rows(db, [(unit, rec)])[0]
-    return _json({"row": row, "summary": svc.summary_of(svc.latest_snapshot(db))})
+    owner = db.get(Owner, owner_id)
+    return _json({
+        "consent": owner_consent_json(rec, owner, str(owner_id)),
+        "units": unit_rows(db, svc.owner_unit_rows(db, owner_id)),
+        "summary": svc.summary_of(svc.latest_snapshot(db)),
+    })
 
 
 # ---- policies ---------------------------------------------------------------
-def _frac_text(f) -> str | None:
-    return None if f is None else f"{f.numerator}/{f.denominator}"
-
-
 def _policy_out(
     p: ConsentPolicy, approver_email: str | None = None, created: dict | None = None
 ) -> dict:
@@ -321,6 +408,12 @@ def _policy_out(
         "joint_num": p.joint_num,
         "joint_den": p.joint_den,
         "area_requirement_applies": p.area_requirement_applies,
+        # (0012) 토지 동의율 target (owner count) + the co-owner switch; null = no land target
+        "land_target_ratio": _frac_text(p.land_target_fraction),
+        "land_target_num": p.land_target_num,
+        "land_target_den": p.land_target_den,
+        "land_target_op": p.land_target_op,
+        "land_count_each_coowner": p.land_count_each_coowner,
         "law_refs": p.law_refs,
         "created_at": p.created_at,
         # from the policy.create audit row (no extra column): who made the version and why
@@ -370,6 +463,16 @@ def _emails(db: Session, ids: set) -> dict:
     return dict(db.execute(select(User.id, User.email).where(User.id.in_(ids))).all())
 
 
+def _land(body: PolicyIn) -> dict:
+    f: Fraction | None = body.land_target_ratio
+    return {
+        "land_target_num": None if f is None else f.numerator,
+        "land_target_den": None if f is None else f.denominator,
+        "land_target_op": None if f is None else body.land_target_op,
+        "land_count_each_coowner": body.land_count_each_coowner,
+    }
+
+
 @router.put("/policies", status_code=201)
 def put_policy(
     body: PolicyIn, actor: User = Depends(POLICY_WRITE), db: Session = Depends(get_session)
@@ -400,6 +503,7 @@ def put_policy(
             joint_den=body.joint_rep_threshold.denominator,
             area_requirement_applies=body.area_requirement_applies,
             law_refs=[r.model_dump() if isinstance(r, LawRef) else r for r in body.law_refs],
+            **_land(body),
         )
         db.add(p)
         db.flush()
@@ -426,8 +530,9 @@ def approve_policy(
     db: Session = Depends(get_session),
 ):
     """Approve an existing draft as-is (its parameters never change). Refused when
-    the draft has no target_ratio, is already approved, or a newer version is
-    already approved (the newest approved version is the effective one)."""
+    the draft has no (building) target_ratio, is already approved, or a newer version is
+    already approved (the newest approved version is the effective one). A draft WITHOUT a land
+    target may be approved: the 토지 rate then has no target and stays provisional."""
     try:
         svc.acquire_lock(db)
         p = db.scalar(

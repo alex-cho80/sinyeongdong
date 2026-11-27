@@ -15,7 +15,6 @@ from app.models import (
     Building,
     BuildingParcel,
     BuildingUnit,
-    ConsentRecord,
     District,
     DistrictBoundary,
     DistrictParcel,
@@ -316,12 +315,16 @@ def _own(db, owner, asset_type, asset):
 
 
 def _intent(db, owner, intent):
-    vid = next(v for v, ids in db.execute(
-        select(VoterUnitRow.voter_id, VoterUnitRow.owner_ids)) if str(owner.id) in ids)
-    rec = db.scalars(select(ConsentRecord).where(ConsentRecord.voter_id == vid)).one()
-    rec.intent = intent
-    db.flush()
-    return vid
+    """(0012) set the OWNER's consent and recalculate (the map reads the derived unit result
+    stored by the last recalculation)."""
+    from app.services.consent_service import recalculate
+    from tests.factories import set_intent
+
+    set_intent(db, owner, intent)
+    recalculate(db)
+    return next(v for v, ids in db.execute(
+        select(VoterUnitRow.voter_id, VoterUnitRow.owner_ids)
+        .where(VoterUnitRow.active.is_(True))) if str(owner.id) in ids)
 
 
 def _building(db, reg, parcel, name=None, units=()):
@@ -401,9 +404,7 @@ def test_parcel_statuses_all_values(sclient, login_as, cw):
 
 def test_same_intent_across_land_and_building_is_not_mixed(sclient, login_as, cw, db_session):
     login_as()
-    rec = db_session.scalars(select(ConsentRecord).where(
-        ConsentRecord.voter_id == cw["vids"]["mixedbld"])).one()
-    rec.intent = Intent.AGREE
+    _intent(db_session, cw["o"]["mixedbld"], Intent.AGREE)
     db_session.commit()
     assert _statuses(sclient)["addr-mixed"]["status"] == "ALL_AGREE"
 
@@ -503,15 +504,17 @@ def test_parcel_detail(sclient, login_as, cw, db_session):
     assert b["pnu"] == pnu(101) and b["address"] == "addr-mixed" and b["status"] == "MIXED"
     assert [x["register_id"] for x in b["buildings"]] == ["R-1"]
     assert b["buildings"][0]["housing_type"] and b["buildings"][0]["household_count"] == 2
-    assert {u["intent"] for u in b["voter_units"]} == {"AGREE", "DISAGREE"}
+    assert {u["result"] for u in b["voter_units"]} == {"AGREE", "DISAGREE"}
+    assert {u["population"] for u in b["voter_units"]} == {"LAND", "BUILDING"}
     assert sorted(o for u in b["voter_units"] for o in u["owners"]) == [
         "소유자-mixedbld", "소유자-mixedland"]
     assert "ENC-SECRET" not in r.text and "contact" not in r.text
     for u in b["voter_units"]:
-        assert set(u) == {"voter_id", "intent", "document_submitted", "document_verified",
-                          "excluded", "owners", "version"}
-        rec = db_session.scalar(select(ConsentRecord).where(ConsentRecord.voter_id == u["voter_id"]))
-        assert isinstance(u["version"], int) and u["version"] == rec.version
+        # (0012) the consent screen's row shape: members carry their own consent + version
+        assert {"voter_id", "population", "result", "excluded", "owners", "members",
+                "threshold"} <= set(u)
+        for m in u["members"]:
+            assert isinstance(m["version"], int) and "contact" not in m
     r = sclient.get(f"{G}/parcels/{pnu(105)}")  # building with a unit
     assert r.json()["buildings"][0]["units"] == [{"dong": "A", "ho": "101"}]
     assert sclient.get(f"{G}/parcels/{pnu(999)}").status_code == 404

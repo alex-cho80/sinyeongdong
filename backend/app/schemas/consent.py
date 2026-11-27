@@ -10,7 +10,11 @@ from app.schemas.admin import Strict
 
 
 class ConsentPatch(Strict):
-    """Partial update of one consent record; `version` is the expected version."""
+    """Partial update of ONE OWNER's consent (migration 0012); `version` is the expected version.
+
+    There are no co-owner counts any more: a multi-owner unit's result is derived from its
+    members' own intents (engine.rates.derive_unit), so ``joint_*`` fields are rejected (extra
+    fields are forbidden)."""
 
     intent: Intent | None = None
     document_submitted: bool | None = None
@@ -18,10 +22,6 @@ class ConsentPatch(Strict):
     confirmed_on: date | None = None
     method: str | None = Field(default=None, max_length=30)
     note: str | None = Field(default=None, max_length=2000)
-    # Co-owner consent of a multi-owner unit as exact counts ("2 of 3 agree"), compared
-    # exactly with the policy's joint fraction. Given together (both null = clear).
-    joint_agree_count: int | None = Field(default=None, ge=0, le=100_000)
-    joint_total_count: int | None = Field(default=None, ge=1, le=100_000)
     version: int = Field(ge=1)
 
     @model_validator(mode="after")
@@ -29,14 +29,6 @@ class ConsentPatch(Strict):
         for n in ("intent", "document_submitted", "document_verified"):
             if n in self.model_fields_set and getattr(self, n) is None:
                 raise ValueError(f"{n} must not be null")
-        given = {"joint_agree_count", "joint_total_count"} & self.model_fields_set
-        if given and len(given) != 2:
-            raise ValueError("joint_agree_count and joint_total_count must be given together")
-        a, t = self.joint_agree_count, self.joint_total_count
-        if (a is None) != (t is None):
-            raise ValueError("joint_agree_count and joint_total_count must both be set or both null")
-        if a is not None and t is not None and a > t:
-            raise ValueError("joint_agree_count must not exceed joint_total_count")
         return self
 
     def changes(self) -> dict:
@@ -97,10 +89,19 @@ class PolicyIn(Strict):
     Ratios are exact: "2/3" or a decimal string ("0.75"); stored as integer
     numerator/denominator. Nothing is prefilled or suggested."""
 
+    # 건물 동의율 target (required for approval)
     target_ratio: Ratio | None
     target_op: Literal["GTE", "GT"]
     joint_rep_threshold: Ratio
+    # Still means "an AREA-based rate is required" (unimplemented: approval refused). The 토지
+    # 동의율 below is owner-COUNT based and is not an area rule.
     area_requirement_applies: bool
+    # (0012) 토지 동의율 target (owner count). Optional even for approval: without it the land
+    # rate stays provisional (LAND_TARGET_NOT_SET). Never prefilled or seeded.
+    land_target_ratio: Ratio | None = None
+    land_target_op: Literal["GTE", "GT"] | None = None
+    # (0012) False = statute (land co-owners are one 토지소유자); True = count each co-owner
+    land_count_each_coowner: bool = False
     # Plain strings are kept for older clients; the settings screen sends LawRef objects.
     law_refs: list[LawRef | Annotated[str, Field(min_length=1, max_length=500)]] = Field(
         min_length=1, max_length=50
@@ -127,4 +128,10 @@ class PolicyIn(Strict):
     def _approved_needs_target(self):
         if self.approved and self.target_ratio is None:
             raise ValueError("an approved policy requires target_ratio")
+        return self
+
+    @model_validator(mode="after")
+    def _land_target_with_op(self):
+        if (self.land_target_ratio is None) != (self.land_target_op is None):
+            raise ValueError("land_target_ratio and land_target_op must be given together")
         return self

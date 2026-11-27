@@ -12,7 +12,7 @@ building ('토지만 있는 필지') get the same owner + consent flow as the �
 import pytest
 from sqlalchemy import func, select
 
-from app.models import AssetType, AuditLog, Owner, Ownership, VoterUnitRow
+from app.models import AssetType, AuditLog, ConsentHistory, Owner, Ownership, VoterUnitRow
 from app.services import consent_service as svc
 from tests import factories as f
 from tests.leaks import has_phone
@@ -98,7 +98,7 @@ def test_land_only_parcels_default_to_jimok_dae_with_a_toggle(sclient, login_as,
     assert road["jimok"] == "도로" and road["parcel_ownership_class"] == "LOCAL_GOV"
 
 
-def test_provisional_owner_from_a_building_owns_house_and_free_lot_as_one_voter_unit(sclient, login_as, world, db_session):
+def test_provisional_owner_from_a_building_owns_house_and_free_lot_one_consent_two_rates(sclient, login_as, world, db_session):
     csrf = login_as("DATA_ENTRY")
     before = _units(db_session)
     r = sclient.post(f"{A}/buildings/{world['house'].id}/provisional-owner", headers={H: csrf})
@@ -106,14 +106,21 @@ def test_provisional_owner_from_a_building_owns_house_and_free_lot_as_one_voter_
     body = r.json()
     assert body["display_name"] == "신영동 213-3 소유자(미확인)" and body["lots_added"] == 1
     c = body["consent"]
-    assert c["intent"] == "UNKNOWN" and c["owner_count"] == 1
-    assert _units(db_session) == before + 1  # exactly one new voter unit
+    assert c["result"] == "UNKNOWN" and c["owner_count"] == 1 and c["population"] == "BUILDING"
+    # (0012) one 건물 unit (the house) + one 토지 unit (the lot) — the SAME person
+    assert _units(db_session) == before + 2
     row = db_session.scalar(select(VoterUnitRow).where(VoterUnitRow.voter_id == c["voter_id"]))
-    assert sorted(k.split(":")[0] for k in row.asset_ids) == ["BUILDING", "LAND"]
+    assert [k.split(":")[0] for k in row.asset_ids] == ["BUILDING"]
     owns = db_session.scalars(select(Ownership).where(Ownership.owner_id == body["owner_id"])).all()
     assert {(o.asset_type, o.verified) for o in owns} == {(AssetType.BUILDING, False), (AssetType.LAND, False)}
-    r = sclient.put(f"/api/admin/consents/{c['voter_id']}", json={"intent": "AGREE", "version": c["version"]}, headers={H: csrf})
+    (m,) = c["members"]
+    r = sclient.put(f"/api/admin/consents/owners/{m['owner_id']}", json={"intent": "AGREE", "version": m["version"]}, headers={H: csrf})
     assert r.status_code == 200, r.text
+    s = r.json()["summary"]
+    assert s["building_rate"]["intent_agree"] == 1 and s["land_rate"]["intent_agree"] == 1  # entered once
+    item = next(i for i in _list(sclient, f"{A}/standalone-buildings")["items"] if i["id"] == str(world["house"].id))
+    assert item["consent"]["result"] == "AGREE"
+    assert [u["result"] for u in item["land_consents"]] == ["AGREE"]
     a = db_session.scalar(select(AuditLog).where(AuditLog.action == "owner.create_provisional"))
     assert a.detail["building_id"] == str(world["house"].id) and "213" not in str(a.detail)
 
@@ -171,12 +178,19 @@ def test_replace_moves_building_and_lot_to_the_real_owner(sclient, login_as, wor
     csrf = login_as()
     body = sclient.post(f"{A}/buildings/{world['house'].id}/provisional-owner", headers={H: csrf}).json()
     old = body["consent"]
-    sclient.put(f"/api/admin/consents/{old['voter_id']}", json={"intent": "AGREE", "version": old["version"]}, headers={H: csrf})
+    (m,) = old["members"]
+    sclient.put(f"/api/admin/consents/owners/{m['owner_id']}", json={"intent": "AGREE", "version": m["version"]}, headers={H: csrf})
     real = sclient.post("/api/admin/people/owners", json={"kind": "PRIVATE", "display_name": "박실명"}, headers={H: csrf}).json()
     r = sclient.post(f"{A}/buildings/{world['house'].id}/replace-provisional-owner",
                      json={"owner_id": real["id"], "verified": False}, headers={H: csrf})
     assert r.status_code == 200, r.text
     assert r.json()["consent_reentry_required"] is True and r.json()["consent"]["voter_id"] != old["voter_id"]
+    assert r.json()["old_owner_id"] == m["owner_id"]
+    # the stand-in's consent is closed in the history (owner_id kept), never moved to the real owner
+    hist = db_session.scalars(select(ConsentHistory).where(ConsentHistory.owner_id == m["owner_id"])
+                              .order_by(ConsentHistory.created_at, ConsentHistory.id)).all()
+    assert hist[-1].after["removed"] is True and hist[-1].after["replaced_by_owner"] == real["id"]
+    assert r.json()["consent"]["members"][0]["intent"] == "UNKNOWN"
     owns = db_session.scalars(select(Ownership).where(Ownership.owner_id == real["id"])).all()
     assert sorted(o.asset_type.value for o in owns) == ["BUILDING", "LAND"]
     assert db_session.scalar(select(Owner).where(Owner.display_name == body["display_name"])) is None
@@ -201,7 +215,7 @@ def test_building_provisional_owner_never_official(db_session, world):
     f.own(db, y, AssetType.UNIT, db.scalar(select(BuildingUnit).where(BuildingUnit.building_id == world["apt"].id)))
     f.own(db, y, AssetType.LAND, world["p1"])
     f.own(db, y, AssetType.BUILDING, world["house"])
-    f.approve_policy(db, target=(1, 2))
+    f.approve_policy_land(db, target=(1, 2), land=(1, 2))  # both rates official-capable
     svc.rebuild_voter_units(db)
     f.agree_all_verified(db)
     base = svc.recalculate(db).result

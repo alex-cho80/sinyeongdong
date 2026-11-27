@@ -172,8 +172,19 @@ def test_consents_report(sclient, login_as, data):
     login_as()
     r = sclient.get(f"{E}/consents?format=csv")
     text = r.content.decode("utf-8-sig")
-    assert text.splitlines()[0].startswith("voter_id,")
+    # (0012) one row per OWNER consent with the units (both populations) it counts in
+    assert text.splitlines()[0].startswith("owner_id,owner_name,building_units,land_units,intent")
     assert "UNKNOWN" in text
+
+
+def test_calculation_report_has_two_rates_and_no_combined_rate(sclient, login_as, data):
+    login_as()
+    text = sclient.get(f"{E}/calculation?format=csv").content.decode("utf-8-sig")
+    keys = {line.split(",", 1)[0] for line in text.splitlines()[1:]}
+    assert {"building.denominator", "land.denominator", "building.intent_rate_float",
+            "land.official_rate_float", "building.target", "land.reasons"} <= keys
+    assert not {"denominator", "intent_rate_float", "official_rate_float",
+                "agree_incomplete_joint"} & keys
 
 
 def test_streaming_large_export(sclient, login_as, db_session):

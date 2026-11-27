@@ -37,33 +37,57 @@ def pc(client):
     return client
 
 
+def _rate(agree, disagree, pending, unknown, provisional, intent_rate, official_rate,
+          additional_needed, denominator, intent_agree, official_agree, target):
+    total = agree + disagree + pending + unknown
+    return {
+        "denominator": total if denominator is None else denominator,
+        "counts_by_result": {"AGREE": agree, "DISAGREE": disagree,
+                             "PENDING": pending, "UNKNOWN": unknown},
+        "intent_agree": agree if intent_agree is None else intent_agree,
+        "official_agree": official_agree,
+        "intent_rate_float": intent_rate,
+        "official_rate_float": official_rate,
+        "provisional": provisional,
+        "reasons": [],
+        "target": target,
+        "target_reached": None,
+        "additional_needed": None if provisional else additional_needed,
+    }
+
+
 def snap(db, agree=0, disagree=0, pending=0, unknown=0, provisional=True,
          intent_rate=0.1, official_rate=None, target_ratio=None,
          additional_needed=None, denominator=None,
-         intent_agree=None, official_agree=0, when=None, policy=None):
-    total = agree + disagree + pending + unknown
+         intent_agree=None, official_agree=0, when=None, policy=None, land=None):
+    """A current (0012) snapshot. The given cells are the 건물 (building) rate; ``land`` (a dict of
+    the same keyword arguments) gives the 토지 rate, which is otherwise an EMPTY population."""
+    if policy is None:
+        policy = {"approved": not provisional,
+                  "target_ratio": None if provisional else {"num": 66, "den": 100},
+                  "target_op": "GTE"}
+    t = policy.get("target_ratio")
+    target = {**t, "op": policy.get("target_op") or "GTE"} if t else None
+    b = _rate(agree, disagree, pending, unknown, provisional, intent_rate, official_rate,
+              additional_needed, denominator, intent_agree, official_agree, target)
+    lk = {"agree": 0, "disagree": 0, "pending": 0, "unknown": 0, "provisional": provisional,
+          "intent_rate": None, "official_rate": None, "additional_needed": None,
+          "denominator": None, "intent_agree": None, "official_agree": 0, "target": None,
+          **(land or {})}
     s = CalculationSnapshot(
         as_of=datetime.now(UTC),
         created_at=when,
         policy_version=0,
         input_hash="h" * 64,
         result={
+            "schema": 2,
             "as_of": "2026-11-26",
             "provisional": provisional,
             "reasons": [],
-            # current-engine snapshots always carry it (a snapshot WITHOUT it is legacy, R3)
             "blockers": [],
-            "denominator": total if denominator is None else denominator,
-            "counts_by_intent": {"AGREE": agree, "DISAGREE": disagree,
-                                 "PENDING": pending, "UNKNOWN": unknown},
-            "intent_agree": agree if intent_agree is None else intent_agree,
-            "official_agree": official_agree,
-            "intent_rate_float": intent_rate,
-            "official_rate_float": official_rate,
-            "target_reached": None,
-            "additional_needed": None if provisional else additional_needed,
-            "policy": policy if policy is not None else
-            {"target_ratio": None if provisional else {"num": 66, "den": 100}},
+            "policy": policy,
+            "building_rate": b,
+            "land_rate": _rate(**lk),
         },
     )
     db.add(s)
@@ -85,7 +109,7 @@ def get(client):
 
 def test_small_cell_suppressed(pc, db_session):
     snap(db_session, agree=4, disagree=10, pending=10, unknown=16)
-    c = get(pc)["counts"]
+    c = get(pc)["building"]["counts"]
     assert c["agree"] == {"suppressed": True, "lt": 5}
     assert c["unknown"] == 16  # largest cell stays visible
 
@@ -93,23 +117,23 @@ def test_small_cell_suppressed(pc, db_session):
 def test_suppression_not_recoverable_by_subtraction(pc, db_session):
     snap(db_session, agree=4, disagree=10, pending=12, unknown=14, intent_rate=0.1)
     d = get(pc)
-    hidden = [v for v in d["counts"].values() if isinstance(v, dict)]
-    assert d["voter_units"] is None
+    hidden = [v for v in d["building"]["counts"].values() if isinstance(v, dict)]
+    assert d["building"]["voter_units"] is None
     assert len(hidden) >= 2
-    assert d["intent_rate"] is None and d["official_rate"] is None
-    assert d["trend"] == []
+    assert d["building"]["intent_rate"] is None and d["building"]["official_rate"] is None
+    assert d["building"]["trend"] == []
     assert "개인 식별 방지" in d["basis_note"]
 
 
 def test_no_suppression_shows_everything(pc, db_session):
     snap(db_session, agree=10, disagree=10, pending=10, unknown=10, intent_rate=0.25)
     d = get(pc)
-    assert d["counts"] == {"agree": 10, "agree_incomplete_joint": 0, "disagree": 10,
+    assert d["building"]["counts"] == {"agree": 10, "disagree": 10,
                            "pending": 10, "unknown": 10}
-    assert d["voter_units"] == 40
-    assert d["intent_rate"] == 0.25
-    assert len(d["trend"]) == 1 and d["trend"][0]["intent_rate"] == 0.25
-    assert set(d["trend"][0]) == {"date", "intent_rate"}
+    assert d["building"]["voter_units"] == 40
+    assert d["building"]["intent_rate"] == 0.25
+    assert len(d["building"]["trend"]) == 1 and d["building"]["trend"][0]["intent_rate"] == 0.25
+    assert set(d["building"]["trend"][0]) == {"date", "intent_rate"}
     assert "의사 확인 기준" in d["basis_note"] and "공식" in d["basis_note"]
     assert "30일" not in d["basis_note"]
 
@@ -117,17 +141,17 @@ def test_no_suppression_shows_everything(pc, db_session):
 def test_zero_cells_shown_as_zero(pc, db_session):
     snap(db_session, agree=20, disagree=0, pending=0, unknown=20)
     d = get(pc)
-    assert d["counts"]["disagree"] == 0 and d["counts"]["pending"] == 0
-    assert d["voter_units"] == 40
+    assert d["building"]["counts"]["disagree"] == 0 and d["building"]["counts"]["pending"] == 0
+    assert d["building"]["voter_units"] == 40
 
 
 def test_zero_cell_with_suppression_still_hides_second(pc, db_session):
     snap(db_session, agree=3, disagree=0, pending=0, unknown=30)
     d = get(pc)
-    assert d["counts"]["agree"]["suppressed"] is True
-    assert d["counts"]["unknown"]["suppressed"] is True
-    assert d["counts"]["disagree"] == 0
-    assert d["voter_units"] is None
+    assert d["building"]["counts"]["agree"]["suppressed"] is True
+    assert d["building"]["counts"]["unknown"]["suppressed"] is True
+    assert d["building"]["counts"]["disagree"] == 0
+    assert d["building"]["voter_units"] is None
 
 
 def test_only_positive_cell_is_small_everything_derivable_is_withheld(pc, db_session):
@@ -137,43 +161,44 @@ def test_only_positive_cell_is_small_everything_derivable_is_withheld(pc, db_ses
     snap(db_session, agree=3, disagree=0, pending=0, unknown=0, intent_rate=1.0,
          official_rate=1.0, official_agree=3, provisional=False, additional_needed=0)
     d = get(pc)
-    assert d["counts"]["agree"] == {"suppressed": True, "lt": 5}
-    assert (d["counts"]["disagree"], d["counts"]["pending"], d["counts"]["unknown"]) == (0, 0, 0)
-    assert d["voter_units"] is None
-    assert d["intent_rate"] is None and d["official_rate"] is None
-    assert d["additional_needed"] is None and d["trend"] == []
+    assert d["building"]["counts"]["agree"] == {"suppressed": True, "lt": 5}
+    assert (d["building"]["counts"]["disagree"], d["building"]["counts"]["pending"], d["building"]["counts"]["unknown"]) == (0, 0, 0)
+    assert d["building"]["voter_units"] is None
+    assert d["building"]["intent_rate"] is None and d["building"]["official_rate"] is None
+    assert d["building"]["additional_needed"] is None and d["building"]["trend"] == []
 
 
 def test_zero_denominator_shows_unavailable_not_zero(pc, db_session):
     snap(db_session, denominator=0, intent_rate=None)
     d = get(pc)
-    assert d["official_status"] == "UNAVAILABLE"
-    assert d["intent_rate"] is None and d["official_rate"] is None
+    assert d["building"]["status"] == "UNAVAILABLE"
+    assert d["building"]["intent_rate"] is None and d["building"]["official_rate"] is None
 
 
 def test_no_snapshot_unavailable(pc):
     d = get(pc)
-    assert d["official_status"] == "UNAVAILABLE"
-    assert d["voter_units"] is None and d["as_of"] is None and d["updated_at"] is None
-    assert d["intent_rate"] is None and d["trend"] == []
-    assert d["target_ratio"] is None and d["additional_needed"] is None
+    assert d["building"]["status"] == "UNAVAILABLE"
+    assert d["building"]["voter_units"] is None and d["as_of"] is None and d["updated_at"] is None
+    assert d["building"]["intent_rate"] is None and d["building"]["trend"] == []
+    assert d["building"]["target_ratio"] is None and d["building"]["additional_needed"] is None
 
 
 def test_target_ratio_null_when_provisional(pc, db_session):
     snap(db_session, 10, 10, 10, 10, provisional=True, target_ratio=0.66,
          additional_needed=5, official_rate=0.2, official_agree=8)
     d = get(pc)
-    assert d["official_status"] == "PROVISIONAL"
-    assert d["target_ratio"] is None and d["additional_needed"] is None
-    assert d["official_rate"] == 0.2
+    assert d["building"]["status"] == "PROVISIONAL"
+    assert d["building"]["target_ratio"] is None and d["building"]["additional_needed"] is None
+    # (0012) a provisional block never shows an official rate (defensive, even if stored)
+    assert d["building"]["official_rate"] is None
 
 
 def test_official_exposes_target(pc, db_session):
     snap(db_session, 10, 10, 10, 10, provisional=False, target_ratio=0.66,
          additional_needed=5, official_rate=0.2, official_agree=8)
     d = get(pc)
-    assert d["official_status"] == "OFFICIAL"
-    assert d["target_ratio"] == 0.66 and d["additional_needed"] == 5
+    assert d["building"]["status"] == "OFFICIAL"
+    assert d["building"]["target_ratio"] == 0.66 and d["building"]["additional_needed"] == 5
 
 
 def test_housing_type_below_threshold_merged_into_other(pc, db_session):
@@ -320,33 +345,69 @@ def test_official_agree_small_hides_official_rate_and_additional(pc, db_session)
     snap(db_session, 10, 10, 10, 10, provisional=False, target_ratio=0.66,
          additional_needed=21, official_rate=0.025, official_agree=1)
     d = get(pc)
-    assert d["counts"] == {"agree": 10, "agree_incomplete_joint": 0, "disagree": 10,
+    assert d["building"]["counts"] == {"agree": 10, "disagree": 10,
                            "pending": 10, "unknown": 10}
-    assert d["official_rate"] is None and d["additional_needed"] is None
-    assert d["official_status"] == "OFFICIAL"
-    assert d["intent_rate"] is not None
+    assert d["building"]["official_rate"] is None and d["building"]["additional_needed"] is None
+    assert d["building"]["status"] == "OFFICIAL"
+    assert d["building"]["intent_rate"] is not None
 
 
-def test_intent_agree_differs_from_counts_agree_by_small_hides_intent(pc, db_session):
-    # 10 AGREE, 8 counted: the 2 not counted are the agree_incomplete_joint cell (pre-merge
-    # fix 3), which is small -> suppressed with a complementary cell, and the rate withheld
-    snap(db_session, 10, 10, 10, 10, intent_agree=8, intent_rate=0.2)
+def test_small_cells_are_hidden_per_population_independently(pc, db_session):
+    """(0012) the same small-cell rule applies to each population's own cells: a small 토지 cell
+    hides the 토지 block (and its complement), never the 건물 block, and vice versa."""
+    snap(db_session, 10, 10, 10, 10, intent_rate=0.25,
+         land={"agree": 3, "disagree": 10, "pending": 10, "unknown": 12, "intent_rate": 3 / 35})
     d = get(pc)
-    assert d["intent_rate"] is None
-    assert d["counts"]["agree_incomplete_joint"] == {"suppressed": True, "lt": 5}
-    assert d["counts"]["agree"] != 10  # never the raw AGREE count
+    b, land = d["building"], d["land"]
+    assert b["counts"] == {"agree": 10, "disagree": 10, "pending": 10, "unknown": 10}
+    assert b["intent_rate"] == 0.25 and b["voter_units"] == 40 and b["suppressed"] is False
+    assert land["counts"]["agree"] == {"suppressed": True, "lt": 5}
+    assert sum(isinstance(v, dict) for v in land["counts"].values()) >= 2  # complement hidden
+    assert land["intent_rate"] is None and land["voter_units"] is None and land["trend"] == []
+    assert land["suppressed"] is True and "개인 식별 방지" in d["basis_note"]
+
+
+def test_land_and_building_blocks_carry_their_own_target(pc, db_session):
+    pol = {"approved": True, "target_ratio": {"num": 3, "den": 4}, "target_op": "GTE"}
+    snap(db_session, 10, 10, 10, 10, provisional=False, official_rate=0.25, official_agree=10,
+         additional_needed=20, policy=pol,
+         land={"agree": 10, "disagree": 10, "pending": 10, "unknown": 10, "provisional": False,
+               "intent_rate": 0.25, "official_rate": 0.25, "official_agree": 10,
+               "additional_needed": 2, "target": {"num": 3, "den": 10, "op": "GTE"}})
+    d = get(pc)
+    assert d["building"]["target"] == {"num": 3, "den": 4, "op": "GTE"}
+    assert d["land"]["target"] == {"num": 3, "den": 10, "op": "GTE"}
+    assert d["land"]["target_ratio"] == 0.3 and d["land"]["additional_needed"] == 2
+    assert d["building"]["population"] == "BUILDING" and d["land"]["population"] == "LAND"
+    assert "intent_rate" not in d and "counts" not in d and "official_status" not in d
+
+
+def test_land_without_target_is_provisional_with_a_reason(pc, db_session):
+    snap(db_session, 10, 10, 10, 10, provisional=False, official_rate=0.25, official_agree=10,
+         policy={"approved": True, "target_ratio": {"num": 3, "den": 4}, "target_op": "GTE"},
+         land={"agree": 10, "disagree": 10, "pending": 10, "unknown": 10, "provisional": True,
+               "intent_rate": 0.25})
+    s = db_session.query(CalculationSnapshot).one()
+    s.result = {**s.result, "land_rate": {**s.result["land_rate"],
+                                          "reasons": ["LAND_TARGET_NOT_SET"]}}
+    db_session.flush()
+    d = get(pc)
+    assert d["building"]["status"] == "OFFICIAL"
+    assert d["land"]["status"] == "PROVISIONAL" and d["land"]["target"] is None
+    assert d["land"]["provisional_reasons"] == ["토지 목표 동의율 미설정 (잠정)"]
+    assert d["land"]["official_rate"] is None and d["land"]["intent_rate"] == 0.25
 
 
 def test_numerator_equal_to_min_is_shown(pc, db_session):
     snap(db_session, 5, 10, 10, 15, intent_rate=0.125, official_agree=5,
-         official_rate=0.125)
+         official_rate=0.125, provisional=False)
     d = get(pc)
-    assert d["intent_rate"] == 0.125 and d["official_rate"] == 0.125
+    assert d["building"]["intent_rate"] == 0.125 and d["building"]["official_rate"] == 0.125
 
 
 def test_complement_small_hides_rate(pc, db_session):
     snap(db_session, 10, 10, 10, 10, official_agree=38, official_rate=0.95)
-    assert get(pc)["official_rate"] is None
+    assert get(pc)["building"]["official_rate"] is None
 
 
 def test_older_small_trend_days_dropped(pc, db_session):
@@ -361,7 +422,7 @@ def test_older_small_trend_days_dropped(pc, db_session):
          when=now - timedelta(days=3))
     snap(db_session, agree=12, disagree=10, pending=10, unknown=8, intent_rate=0.3)
     d = get(pc)
-    rates = [t["intent_rate"] for t in d["trend"]]
+    rates = [t["intent_rate"] for t in d["building"]["trend"]]
     assert rates == [0.25, 0.3]
 
 
@@ -401,9 +462,9 @@ def test_approved_target_is_exposed_whatever_the_status(pc, db_session):
     target_ratio / additional_needed null (no 달성/미달 verdict) but shows the target itself."""
     snap(db_session, 10, 10, 10, 10, provisional=True, policy=APPROVED_3_4)
     d = get(pc)
-    assert d["official_status"] == "PROVISIONAL"
-    assert d["target"] == {"num": 3, "den": 4, "op": "GTE"}
-    assert d["target_ratio"] is None and d["additional_needed"] is None
+    assert d["building"]["status"] == "PROVISIONAL"
+    assert d["building"]["target"] == {"num": 3, "den": 4, "op": "GTE"}
+    assert d["building"]["target_ratio"] is None and d["building"]["additional_needed"] is None
 
 
 def test_no_target_without_an_approved_policy(pc, db_session):
@@ -415,17 +476,17 @@ def test_no_target_without_an_approved_policy(pc, db_session):
         reset_public_cache()
         db_session.execute(delete(CalculationSnapshot))
         snap(db_session, 10, 10, 10, 10, policy=policy)
-        assert get(pc)["target"] is None
+        assert get(pc)["building"]["target"] is None
     reset_public_cache()
     db_session.execute(delete(CalculationSnapshot))
-    assert get(pc)["target"] is None  # no snapshot at all
+    assert get(pc)["building"]["target"] is None  # no snapshot at all
 
 
 def test_official_target_keeps_the_float_and_the_op(pc, db_session):
     snap(db_session, 10, 10, 10, 10, provisional=False, additional_needed=5, official_rate=0.2,
          official_agree=8, policy={**APPROVED_3_4, "target_op": "GT"})
     d = get(pc)
-    assert d["target"] == {"num": 3, "den": 4, "op": "GT"} and d["target_ratio"] == 0.75
+    assert d["building"]["target"] == {"num": 3, "den": 4, "op": "GT"} and d["building"]["target_ratio"] == 0.75
 
 
 @pytest.fixture
@@ -438,17 +499,17 @@ def band_on(monkeypatch):
 def test_band_is_off_by_default(pc, db_session):
     snap(db_session, agree=45, disagree=3, pending=7, unknown=0)
     d = get(pc)
-    assert d["intent_rate"] is None and d["intent_rate_band"] is None
+    assert d["building"]["intent_rate"] is None and d["building"]["intent_rate_band"] is None
 
 
 def test_band_for_the_users_case(pc, db_session, band_on):
     # 동의 45, 비동의 3 (small), 보류 7 (the complement, also published as "5 미만"), 미확인 0
     snap(db_session, agree=45, disagree=3, pending=7, unknown=0, intent_rate=45 / 55)
     d = get(pc)
-    assert d["counts"]["agree"] == 45 and d["intent_rate"] is None
+    assert d["building"]["counts"]["agree"] == 45 and d["building"]["intent_rate"] is None
     # hidden upper bound = 4 (small) + 45 (complement <= smallest visible positive): 45/94 -> 47.8 -> 45
-    assert d["intent_rate_band"] == 45
-    assert d["intent_rate_band"] <= 100 * 45 / 55
+    assert d["building"]["intent_rate_band"] == 45
+    assert d["building"]["intent_rate_band"] <= 100 * 45 / 55
 
 
 def test_band_null_when_not_withheld_agree_hidden_or_unavailable(pc, db_session, band_on):
@@ -456,15 +517,15 @@ def test_band_null_when_not_withheld_agree_hidden_or_unavailable(pc, db_session,
 
     snap(db_session, 10, 10, 10, 10, intent_rate=0.25)  # nothing hidden: the real rate, no band
     d = get(pc)
-    assert d["intent_rate"] == 0.25 and d["intent_rate_band"] is None
+    assert d["building"]["intent_rate"] == 0.25 and d["building"]["intent_rate_band"] is None
     reset_public_cache()
     db_session.execute(delete(CalculationSnapshot))
     snap(db_session, agree=4, disagree=10, pending=10, unknown=16)  # agree hidden
-    assert get(pc)["intent_rate_band"] is None
+    assert get(pc)["building"]["intent_rate_band"] is None
     reset_public_cache()
     db_session.execute(delete(CalculationSnapshot))
     snap(db_session, agree=3, denominator=0, intent_rate=None)  # UNAVAILABLE
-    assert get(pc)["intent_rate_band"] is None
+    assert get(pc)["building"]["intent_rate_band"] is None
 
 
 def _true_pct(cells):
@@ -474,9 +535,9 @@ def _true_pct(cells):
 def _enumerate(limit_agree=20, limit=8):
     from itertools import product
 
-    for a, j, dis, pen, unk in product(range(limit_agree + 1), range(7), range(limit + 1),
-                                        range(limit + 1), range(limit + 1)):
-        yield {"agree": a, "agree_incomplete_joint": j, "disagree": dis, "pending": pen, "unknown": unk}
+    for a, dis, pen, unk in product(range(limit_agree + 1), range(limit + 1),
+                                    range(limit + 1), range(limit + 1)):
+        yield {"agree": a, "disagree": dis, "pending": pen, "unknown": unk}
 
 
 def _published(cells, m=5):
@@ -528,7 +589,7 @@ def test_band_view_of_the_users_case_leaves_every_hidden_cell_ambiguous():
     values: dict[str, set] = {"disagree": set(), "pending": set()}
     for d in range(0, 50):
         for p in range(0, 50):
-            cells = {"agree": 45, "agree_incomplete_joint": 0, "disagree": d, "pending": p, "unknown": 0}
+            cells = {"agree": 45, "disagree": d, "pending": p, "unknown": 0}
             counts = _published(cells)
             view = (_key(counts), intent_rate_band(counts, 5))
             if counts["agree"] != 45 or not isinstance(counts["disagree"], dict) \
@@ -554,8 +615,8 @@ def test_min_cell_one_shows_exact_small_counts_and_reports_the_threshold(pc, db_
     finally:
         get_settings.cache_clear()
     assert d["min_cell"] == 1
-    assert (d["counts"]["agree"], d["counts"]["disagree"], d["counts"]["pending"]) == (45, 2, 3)
-    assert d["intent_rate"] == 0.9 and "suppressed" not in str(d["counts"])
+    assert (d["building"]["counts"]["agree"], d["building"]["counts"]["disagree"], d["building"]["counts"]["pending"]) == (45, 2, 3)
+    assert d["building"]["intent_rate"] == 0.9 and "suppressed" not in str(d["building"]["counts"])
 
 
 def test_default_threshold_is_reported(pc, db_session):

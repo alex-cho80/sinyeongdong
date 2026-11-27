@@ -26,8 +26,8 @@ from app.models import (
     AssetType,
     Building,
     BuildingUnit,
-    ConsentRecord,
     Owner,
+    OwnerConsent,
     Ownership,
     Parcel,
     VoterUnitRow,
@@ -120,49 +120,76 @@ def _buildings(db: Session) -> Report:
 
 def _voter_units(db: Session) -> Report:
     names = _owner_names(db)
-    stmt = select(VoterUnitRow).where(VoterUnitRow.active.is_(True)).order_by(VoterUnitRow.voter_id)
-    head = ["voter_id", "owner_names", "owner_count", "asset_count", "excluded", "reasons",
+    stmt = (select(VoterUnitRow)
+            .where(VoterUnitRow.active.is_(True), VoterUnitRow.population.is_not(None))
+            .order_by(VoterUnitRow.population, VoterUnitRow.voter_id))
+    head = ["voter_id", "population", "owner_names", "owner_count", "asset_count", "excluded",
+            "reasons", "result", "agree_count", "verified_agree_count", "official",
             "policy_version"]
 
     def rows():
         for (u,) in _stream(db, stmt):
-            yield [u.voter_id, _names_of(names, u.owner_ids), len(u.owner_ids), len(u.asset_ids),
-                   u.excluded, "; ".join(u.reasons or []), u.policy_version]
+            yield [u.voter_id, u.population, _names_of(names, u.owner_ids), len(u.owner_ids),
+                   len(u.asset_ids), u.excluded, "; ".join(u.reasons or []), u.result,
+                   u.agree_count, u.verified_agree_count, u.official, u.policy_version]
 
     return head, rows()
 
 
 def _consents(db: Session) -> Report:
-    names = _owner_names(db)
+    """(0012) one row per OWNER consent, with the active units (both populations) it counts in."""
+    units: dict[str, list[str]] = {}
+    for vid, owners in db.execute(
+        select(VoterUnitRow.voter_id, VoterUnitRow.owner_ids)
+        .where(VoterUnitRow.active.is_(True), VoterUnitRow.population.is_not(None))
+    ):
+        for o in owners:
+            units.setdefault(o, []).append(vid)
     stmt = (
-        select(ConsentRecord, VoterUnitRow)
-        .join(VoterUnitRow, VoterUnitRow.voter_id == ConsentRecord.voter_id)
-        .order_by(ConsentRecord.voter_id)
+        select(OwnerConsent, Owner.display_name)
+        .join(Owner, Owner.id == OwnerConsent.owner_id)
+        .order_by(Owner.display_name, OwnerConsent.owner_id)
     )
-    head = ["voter_id", "owner_names", "active", "intent", "document_submitted",
-            "document_verified", "confirmed_on", "method", "agreed_on", "version"]
+    head = ["owner_id", "owner_name", "building_units", "land_units", "intent",
+            "document_submitted", "document_verified", "confirmed_on", "method", "agreed_on",
+            "version"]
 
     def rows():
-        for rec, unit in _stream(db, stmt):
-            yield [rec.voter_id, _names_of(names, unit.owner_ids), unit.active,
+        for rec, name in _stream(db, stmt):
+            vids = sorted(units.get(str(rec.owner_id), []))
+            yield [str(rec.owner_id), name,
+                   "; ".join(v for v in vids if v.startswith("B-")),
+                   "; ".join(v for v in vids if v.startswith("L-")),
                    svc.Intent(rec.intent).value, rec.document_submitted, rec.document_verified,
                    rec.confirmed_on, rec.method, rec.agreed_on, rec.version]
 
     return head, rows()
 
 
+_RATE_ROWS = ("denominator", "voter_units", "excluded_units", "intent_agree", "intent_rate_float",
+              "official_agree", "official_rate_float", "agree_unverified", "provisional",
+              "target_reached", "additional_needed", "joint_units", "joint_partial")
+
+
 def _calculation(db: Session) -> Report:
     s = svc.summary_of(svc.latest_snapshot(db))
     out: list[list] = []
     if s is not None:
-        for k in ("snapshot_id", "as_of", "policy_version", "provisional", "denominator",
-                  "intent_agree", "intent_rate_float", "official_agree", "official_rate_float",
-                  "target_reached", "additional_needed",
-                  # AGREE units in neither rate: co-owner consent not established (counts_by_intent.AGREE includes them)
-                  "agree_incomplete_joint"):
+        for k in ("snapshot_id", "as_of", "policy_version", "provisional"):
             out.append([k, s.get(k)])
-        for k, v in sorted((s.get("counts_by_intent") or {}).items()):
-            out.append([f"counts_by_intent.{k}", v])
+        # (0012) 건물 동의율 / 토지 동의율, each on its own rows; never a combined rate
+        for prefix, key in (("building", "building_rate"), ("land", "land_rate")):
+            rate = s.get(key)
+            if rate is None:  # outdated snapshot: no current figure
+                out.append([f"{prefix}.available", False])
+                continue
+            for k in _RATE_ROWS:
+                out.append([f"{prefix}.{k}", rate.get(k)])
+            t = rate.get("target")
+            out.append([f"{prefix}.target", f"{t['num']}/{t['den']} {t['op']}" if t else None])
+            for k, v in sorted((rate.get("counts_by_result") or {}).items()):
+                out.append([f"{prefix}.counts_by_result.{k}", v])
+            out.append([f"{prefix}.reasons", "; ".join(rate.get("reasons") or [])])
         out.append(["reasons", "; ".join(s.get("reasons") or [])])
         out.append(["blockers", "; ".join(s.get("blockers") or [])])
         snap = svc.latest_snapshot(db)

@@ -42,7 +42,7 @@ def _official_world(db, confirmed):
     o = f.owner(db, "갑")
     p = f.parcel(db, "1" * 19, o)
     d = f.official_list(db, p, confirmed=confirmed)
-    f.approve_policy(db, target=(1, 2))
+    f.approve_policy_land(db, target=(1, 2), land=(1, 2))  # (0012) the owner holds land only
     svc.rebuild_voter_units(db)
     f.agree_all_verified(db)
     return d, svc.recalculate(db)
@@ -65,8 +65,10 @@ def test_unconfirmed_list_blocks_the_official_rate(db_session):
     r = snap.result
     assert OFFICIAL_LIST_UNCONFIRMED in r["blockers"] and OFFICIAL_LIST_UNCONFIRMED in r["reasons"]
     assert r["provisional"] is True
-    assert r["official_rate"] is None and r["target_reached"] is None
-    assert r["intent_rate"] is not None  # the intent rate is not withheld by this blocker
+    for rate in (r["land_rate"], r["building_rate"]):  # a data blocker applies to BOTH rates
+        assert OFFICIAL_LIST_UNCONFIRMED in rate["reasons"] and rate["provisional"] is True
+        assert rate["official_rate"] is None and rate["target_reached"] is None
+    assert r["land_rate"]["intent_rate"] is not None  # the intent rate is not withheld by this blocker
     info = r["data_source"]["official_list"]
     assert info["present"] is True and info["status"] == "UNCONFIRMED"
     assert info["confirmed_at"] is None
@@ -76,7 +78,9 @@ def test_confirmed_list_allows_official(db_session):
     _d, snap = _official_world(db_session, confirmed=True)
     r = snap.result
     assert OFFICIAL_LIST_UNCONFIRMED not in r["blockers"], r["blockers"]
-    assert r["provisional"] is False and r["official_rate"] == {"num": 1, "den": 1}
+    land = r["land_rate"]
+    assert land["provisional"] is False and land["official_rate"] == {"num": 1, "den": 1}
+    assert land["target_reached"] is True
     info = r["data_source"]["official_list"]
     assert info["status"] == "CONFIRMED" and info["confirmed_at"] is not None
 
@@ -105,8 +109,10 @@ def test_public_and_dashboard_say_the_list_is_unconfirmed(client, sclient, as_ro
     _official_world(db_session, confirmed=False)
     reset_public_cache()
     pub = client.get("/api/public/summary").json()
-    assert pub["official_status"] == "PROVISIONAL" and pub["official_rate"] is None
-    assert "편입 필지 목록 미확인 (잠정)" in pub["provisional_reasons"]
+    land = pub["land"]
+    assert land["status"] == "PROVISIONAL" and land["official_rate"] is None
+    assert "편입 필지 목록 미확인 (잠정)" in land["provisional_reasons"]
+    assert pub["building"]["status"] == "UNAVAILABLE"  # no building data: zero denominator
     reset_public_cache()
     as_role("READ_ONLY")
     snap = sclient.get("/api/admin/dashboard").json()["latest_snapshot"]
@@ -120,7 +126,9 @@ def test_public_has_no_unconfirmed_reason_once_confirmed(client, db_session):
     _official_world(db_session, confirmed=True)
     reset_public_cache()
     pub = client.get("/api/public/summary").json()
-    assert "편입 필지 목록 미확인 (잠정)" not in pub["provisional_reasons"]
+    for k in ("building", "land"):
+        assert "편입 필지 목록 미확인 (잠정)" not in pub[k]["provisional_reasons"]
+    assert pub["land"]["status"] == "OFFICIAL"
     reset_public_cache()
 
 

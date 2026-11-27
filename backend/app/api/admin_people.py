@@ -36,6 +36,7 @@ from app.schemas.admin import (
 from app.security import crypto
 from app.security.rbac import Role, require_role
 from app.services import hooks
+from app.services.land_share import add_land_shares
 
 router = APIRouter(prefix="/api/admin/people", tags=["admin-people"])
 
@@ -302,10 +303,16 @@ def create_ownership(
         db.rollback()
         raise HTTPException(status_code=409, detail="duplicate ownership") from None
     _history(db, actor, ownership.id, None, _snapshot(ownership))
+    lots_added = 0
+    if body.asset_type == AssetType.UNIT:
+        # (0012, user decision d) a 호 owner is a 대지권 holder of the building's lot(s): an
+        # UNVERIFIED LAND ownership on each in-scope lot the owner does not hold yet
+        unit = db.get(BuildingUnit, body.asset_id)
+        lots_added = len(add_land_shares(db, actor.id, body.owner_id, unit.building_id))
     write_audit(
         db, actor.id, "ownership.create", f"ownership:{ownership.id}",
         {"owner_id": str(body.owner_id), "asset_type": body.asset_type.value,
-         "asset_id": str(body.asset_id)},
+         "asset_id": str(body.asset_id), "lots_added": lots_added},
     )
     hooks.after_data_change(db)
     db.commit()

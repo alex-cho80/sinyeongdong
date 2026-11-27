@@ -19,7 +19,7 @@ def _official_world(db, source=Source.MANUAL, n=5):
     owners = [f.owner(db, f"소유자{i}") for i in range(n)]
     parcels = [f.parcel(db, f"{i + 1}" * 19, o) for i, o in enumerate(owners)]
     f.official_list(db, *parcels)
-    f.approve_policy(db)
+    f.approve_policy_land(db)  # (0012) land owners: the policy needs a land target to be official
     f.rebuild_and_recalc(db)
     f.agree_all_verified(db)
     return owners, parcels
@@ -105,12 +105,14 @@ def test_an_approved_area_policy_keeps_results_provisional(db_session):
     db = db_session
     _official_world(db)
     db.add(ConsentPolicy(version=9, approved=True, target_num=1, target_den=2, target_op="GTE",
-                         joint_num=3, joint_den=4, area_requirement_applies=True, law_refs=["x"]))
+                         joint_num=3, joint_den=4, area_requirement_applies=True, law_refs=["x"],
+                         land_target_num=1, land_target_den=2, land_target_op="GTE"))
     db.flush()
     r = svc.recalculate(db).result
     assert r["provisional"] is True
     assert "AREA_RULE_NOT_IMPLEMENTED" in r["blockers"]
-    assert r["target_reached"] is None
+    for k in ("building_rate", "land_rate"):
+        assert r[k]["target_reached"] is None and "AREA_RULE_NOT_IMPLEMENTED" in r[k]["reasons"]
 
 
 # ---- I4.2 ----------------------------------------------------------------------------------

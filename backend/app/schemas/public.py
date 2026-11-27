@@ -1,5 +1,8 @@
 """Public aggregate response. Aggregates only: no owner, contact, document or
-per-unit field may ever be added here (see tests/security/test_public_schema.py)."""
+per-unit field may ever be added here (see tests/security/test_public_schema.py).
+
+Since migration 0012 there are TWO rates, each its own block: ``building`` (건물 동의율) and
+``land`` (토지 동의율). There is no combined rate."""
 from __future__ import annotations
 
 from datetime import date, datetime
@@ -17,11 +20,10 @@ Count = int | SuppressedCount
 
 
 class Counts(BaseModel):
-    # rate numerator: AGREE with co-owner consent established (single owners always)
+    """Derived unit results of one population; the four cells always sum to its denominator.
+    A multi-owner unit counts as 동의 only when its members' agreement reaches the joint
+    threshold (else 미확인/보류, or 비동의 once it can no longer be reached)."""
     agree: Count
-    # AGREE units of multi-owner units whose co-owner consent is not established yet
-    # (공유자 동의 확인 중): in neither rate, never added to `agree`
-    agree_incomplete_joint: Count
     disagree: Count
     pending: Count
     unknown: Count
@@ -38,10 +40,34 @@ class HousingBucket(BaseModel):
 
 
 class PolicyTarget(BaseModel):
-    """(M) the APPROVED policy's target as entered (e.g. 3/4 GTE = 4분의 3 이상). Policy, not data."""
+    """(M) the APPROVED policy's target of ONE population as entered (e.g. 3/4 GTE = 4분의 3
+    이상). Policy, not data."""
     num: int
     den: int
     op: Literal["GTE", "GT"]
+
+
+class PopulationSummary(BaseModel):
+    population: Literal["BUILDING", "LAND"]
+    # number of non-excluded voter units of this population; None when hidden / unavailable
+    voter_units: int | None
+    counts: Counts
+    intent_rate: float | None
+    official_rate: float | None
+    status: Literal["PROVISIONAL", "OFFICIAL", "UNAVAILABLE"]
+    # this population's target as a float, OFFICIAL results only
+    target_ratio: float | None
+    # this population's approved target whatever the status (null without one); never a
+    # 달성/미달 verdict for a provisional result
+    target: PolicyTarget | None = None
+    additional_needed: int | None
+    # PUBLIC_RATE_BAND_ENABLED only (see docs/12 §3a): ">= n%" lower bound when withheld
+    intent_rate_band: int | None = None
+    trend: list[TrendPoint]
+    # Korean reasons a PROVISIONAL result is not official
+    provisional_reasons: list[str] = []
+    # True when a small cell hid something in this block
+    suppressed: bool = False
 
 
 class PublicSummary(BaseModel):
@@ -61,26 +87,11 @@ class PublicSummary(BaseModel):
     # imported 전유 호 (BuildingUnit) in scope — may include non-residential 호; None = none imported
     exclusive_units: int | None = None
     exclusive_units_buildings: int = 0
-    voter_units: int | None
-    counts: Counts
-    intent_rate: float | None
-    official_rate: float | None
-    official_status: Literal["PROVISIONAL", "OFFICIAL", "UNAVAILABLE"]
-    # policy target as a float, OFFICIAL results only (unchanged since before (M))
-    target_ratio: float | None
-    # (M) the approved policy's target whatever the status (null without an approved target);
-    # the page shows it as 목표 동의율 but never a 달성/미달 verdict for a provisional result
-    target: PolicyTarget | None = None
-    additional_needed: int | None
-    # (M) PUBLIC_RATE_BAND_ENABLED only: when the rate is withheld by the small-cell rule, a lower
-    # bound of the 의사 확인 기준 rate in whole percent, a multiple of 5 (">= n%"), computed from
-    # the published counts alone. Never an exact rate; null when off / not applicable / below 5.
-    intent_rate_band: int | None = None
-    trend: list[TrendPoint]
+    # (0012) 건물 동의율 and 토지 동의율, side by side; never combined
+    building: PopulationSummary
+    land: PopulationSummary
     by_housing_type: list[HousingBucket]
     data_source: Literal["MOCK", "REAL", "MIXED", "NONE"]
     basis_note: str
     # the small-cell threshold in force (PUBLIC_MIN_CELL; 1 = no hiding, an operator decision)
     min_cell: int = 5
-    # Korean reasons a PROVISIONAL result is not official (e.g. 편입 필지 목록 미확인 (잠정))
-    provisional_reasons: list[str] = []

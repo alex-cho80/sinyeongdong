@@ -105,7 +105,8 @@ EXPECTED_ALWAYS = {
     "owners_without_ownerships": 1,
     "same_name_owners": 1,
     "import_batches_preview_pending": 1,
-    "agree_incomplete_joint": 0,  # pre-merge fix 3/6 (covered in test_joint_counts.py)
+    "joint_partial": 0,  # (0012) covered in test_joint_counts.py
+    "legacy_joint_consents": 0,  # (0012) covered in test_legacy_snapshot.py
     "co_owner_count_mismatch": 0,
     "provisional_owners": 0,  # (G) covered in test_provisional_owner.py  # (D') no 공유지연명 reference fetched (test_co_owner_checks.py)
     "public_land_private_owner": 0,

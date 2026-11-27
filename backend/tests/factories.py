@@ -10,11 +10,11 @@ from app.models import (
     BuildingParcel,
     BuildingUnit,
     ConsentPolicy,
-    ConsentRecord,
     District,
     DistrictParcel,
     HousingType,
     Owner,
+    OwnerConsent,
     Ownership,
     Parcel,
     VoterUnitRow,
@@ -104,14 +104,58 @@ def approve_policy(db, version=1, target=(3, 4), joint=(3, 4), op="GTE", area=Fa
 
 
 def agree_all_verified(db):
-    """Every active unit: AGREE with a submitted + verified document."""
-    vids = list(db.scalars(select(VoterUnitRow.voter_id).where(VoterUnitRow.active.is_(True))))
-    for rec in db.scalars(select(ConsentRecord).where(ConsentRecord.voter_id.in_(vids))):
-        rec.intent = Intent.AGREE
-        rec.document_submitted = True
-        rec.document_verified = True
+    """Every owner of an active unit (both populations): AGREE with a submitted + verified
+    document (per-owner consent, 0012). Returns the active voter ids."""
+    rows = list(db.scalars(select(VoterUnitRow).where(VoterUnitRow.active.is_(True),
+                                                      VoterUnitRow.population.is_not(None))))
+    owners = {o for r in rows for o in r.owner_ids}
+    for rec in db.scalars(select(OwnerConsent)):
+        if str(rec.owner_id) in owners:
+            rec.intent = Intent.AGREE
+            rec.document_submitted = True
+            rec.document_verified = True
     db.flush()
-    return vids
+    return [r.voter_id for r in rows]
+
+
+def set_intent(db, o, intent, verified=False, submitted=None):
+    """Directly set ONE owner's consent (no API, no recalculation)."""
+    rec = db.scalars(select(OwnerConsent).where(OwnerConsent.owner_id == o.id)).first()
+    if rec is None:
+        rec = OwnerConsent(owner_id=o.id)
+        db.add(rec)
+    rec.intent = intent
+    rec.document_submitted = verified if submitted is None else submitted
+    rec.document_verified = verified
+    db.flush()
+    return rec
+
+
+def owner_consent(db, o):
+    return db.scalars(select(OwnerConsent).where(OwnerConsent.owner_id == o.id)).first()
+
+
+def units_of(db, population=None):
+    """Active population units (optionally one population), by voter id."""
+    stmt = select(VoterUnitRow).where(VoterUnitRow.active.is_(True),
+                                      VoterUnitRow.population.is_not(None))
+    if population is not None:
+        stmt = stmt.where(VoterUnitRow.population == population)
+    return list(db.scalars(stmt.order_by(VoterUnitRow.voter_id)))
+
+
+def approve_policy_land(db, version=1, target=(3, 4), land=(3, 10), land_op="GTE", each=False,
+                        joint=(3, 4), op="GTE"):
+    """An approved policy WITH a land target (test values only; nothing is seeded in the app)."""
+    db.add(ConsentPolicy(
+        version=version, approved=True, target_op=op, target_num=target[0], target_den=target[1],
+        joint_num=joint[0], joint_den=joint[1], area_requirement_applies=False,
+        land_target_num=None if land is None else land[0],
+        land_target_den=None if land is None else land[1],
+        land_target_op=None if land is None else land_op, land_count_each_coowner=each,
+        law_refs=["도시정비법 시행령 제33조"],
+    ))
+    db.flush()
 
 
 def rebuild_and_recalc(db):

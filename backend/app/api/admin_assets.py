@@ -16,7 +16,6 @@ from app.models import (
     Building,
     BuildingParcel,
     BuildingUnit,
-    ConsentRecord,
     Owner,
     Ownership,
     Parcel,
@@ -42,6 +41,7 @@ from app.schemas.admin import (
 )
 from app.security.rbac import Role, require_role
 from app.services import hooks
+from app.services.land_share import add_land_shares
 from app.services.unit_labels import unit_label
 
 router = APIRouter(prefix="/api/admin/assets", tags=["admin-assets"])
@@ -300,7 +300,10 @@ def update_building(
 
 # ---- units ------------------------------------------------------------------
 def _unit_owner_consent(db: Session, units: list[BuildingUnit]) -> list[dict]:
-    from app.api.admin_consents import _rows  # same row shape as the consent screen
+    """Each 호 with its owners (names, never contact) and ``consent``: the BUILDING-population
+    unit holding it (same row shape as /api/admin/consents: members with their own consent,
+    the derived result and threshold)."""
+    from app.api.admin_consents import unit_rows
     from app.services.consent_service import asset_key
 
     ids = [u.id for u in units]
@@ -314,15 +317,14 @@ def _unit_owner_consent(db: Session, units: list[BuildingUnit]) -> list[dict]:
         ):
             owners[uid].append({"owner_id": oid, "display_name": name, "is_provisional": prov})
     keys = {asset_key(AssetType.UNIT, i): i for i in ids}
-    pairs = db.execute(
-        select(VoterUnitRow, ConsentRecord)
-        .join(ConsentRecord, ConsentRecord.voter_id == VoterUnitRow.voter_id)
-        .where(VoterUnitRow.active.is_(True), VoterUnitRow.asset_ids.has_any(array(list(keys))))
+    rows = list(db.scalars(
+        select(VoterUnitRow)
+        .where(VoterUnitRow.active.is_(True), VoterUnitRow.population == "BUILDING",
+               VoterUnitRow.asset_ids.has_any(array(list(keys))))
         .order_by(VoterUnitRow.voter_id)
-    ).all() if keys else []
+    )) if keys else []
     consent: dict[uuid.UUID, dict] = {}
-    for row in _rows(db, pairs):
-        unit_row = next(u for u, _r in pairs if u.voter_id == row["voter_id"])
+    for unit_row, row in zip(rows, unit_rows(db, rows), strict=True):
         for k in unit_row.asset_ids:
             if k in keys:
                 consent[keys[k]] = row
@@ -385,16 +387,16 @@ def _unit_has_owner():
 
 
 def _unit_intent(intent: str):
+    """The 호's BUILDING unit has this DERIVED result (stored by the last recalculation)."""
     key = func.concat(literal("UNIT:"), cast(BuildingUnit.id, String))
-    return (exists().where(VoterUnitRow.active.is_(True), VoterUnitRow.asset_ids.has_key(key),
-                           ConsentRecord.voter_id == VoterUnitRow.voter_id,
-                           ConsentRecord.intent == intent))
+    return exists().where(VoterUnitRow.active.is_(True), VoterUnitRow.population == "BUILDING",
+                          VoterUnitRow.asset_ids.has_key(key), VoterUnitRow.result == intent)
 
 
 def _unit_any_consent():
     key = func.concat(literal("UNIT:"), cast(BuildingUnit.id, String))
-    return exists().where(VoterUnitRow.active.is_(True), VoterUnitRow.asset_ids.has_key(key),
-                          ConsentRecord.voter_id == VoterUnitRow.voter_id)
+    return exists().where(VoterUnitRow.active.is_(True), VoterUnitRow.population == "BUILDING",
+                          VoterUnitRow.asset_ids.has_key(key))
 
 
 @router.get("/units", response_model=UnitAcrossPage)
@@ -548,8 +550,11 @@ def _create_provisional(db: Session, actor: User, unit: BuildingUnit) -> Owner:
     db.add(own)
     db.flush()
     _history(db, actor, own.id, None, _snapshot(own))
+    # (0012) the 호 owner is also a 대지권 holder of the building's lot(s): unverified LAND share
+    lots = add_land_shares(db, actor.id, owner.id, unit.building_id)
     write_audit(db, actor.id, "owner.create_provisional", f"owner:{owner.id}",
-                {"unit_id": str(unit.id), "owner_id": str(owner.id), "origin": PROVISIONAL_ORIGIN})
+                {"unit_id": str(unit.id), "owner_id": str(owner.id), "lots_added": len(lots),
+                 "origin": PROVISIONAL_ORIGIN})
     return owner
 
 
@@ -604,10 +609,16 @@ def replace_provisional_owner(
     unit_id: uuid.UUID, body: ProvisionalReplace,
     actor: User = Depends(WRITE), db: Session = Depends(get_session),
 ):
-    """A real owner replaces the 호's provisional owner (its only owner). The voter unit is
-    owner-based, so its voter_id changes: the old consent is NOT carried over (it shows up under
-    superseded units for re-review) and ``consent_reentry_required`` says whether one existed."""
+    """A real owner replaces the 호's provisional owner (its only owner): the UNIT ownership and
+    the stand-in's 대지권 (LAND) shares on the building's lots move to the real owner (a lot the
+    real owner already holds is not duplicated); the real owner also gets 대지권 shares on any
+    other lot of the building. Consent is per OWNER, so the stand-in's consent is NOT carried
+    over (the real owner may hold other assets and already have an entry): it is closed in the
+    history (``removed``, ``replaced_by_owner``) when the stand-in is deleted, and
+    ``consent_reentry_required`` says whether a non-UNKNOWN entry existed."""
     from app.api.admin_people import _history, _snapshot
+    from app.services.consent_service import owner_consent_state, remove_owner_consent
+    from app.models import OwnerConsent
 
     unit = db.get(BuildingUnit, unit_id)
     if unit is None:
@@ -620,24 +631,40 @@ def replace_provisional_owner(
     if len(rows) != 1 or not rows[0][1].is_provisional or real.is_provisional:
         raise HTTPException(status_code=409, detail="no_provisional_owner")
     old_own, stand_in = rows[0]
-    old = _unit_consent(db, unit)
-    before = _snapshot(old_own)
-    _history(db, actor, old_own.id, before, None)
-    db.delete(old_own)
-    db.flush()
+    old_rec = db.scalars(select(OwnerConsent).where(OwnerConsent.owner_id == stand_in.id)).first()
+    old = owner_consent_state(old_rec) if old_rec is not None else None
+    lots = set(_parcel_ids(db, [unit.building_id])[unit.building_id])
+    moving = [old_own] + [o for o in db.scalars(select(Ownership).where(
+        Ownership.owner_id == stand_in.id, Ownership.asset_type == AssetType.LAND))
+        if o.asset_id in lots]
+    moved = 0
+    for o in moving:
+        at, aid = o.asset_type, o.asset_id
+        _history(db, actor, o.id, _snapshot(o), None)
+        db.delete(o)
+        db.flush()
+        already = db.scalar(select(exists().where(Ownership.owner_id == real.id,
+                                                  Ownership.asset_type == at, Ownership.asset_id == aid)))
+        if already:
+            continue
+        # the 호 keeps the user's verified flag; a moved 대지권 share stays unverified
+        new = Ownership(owner_id=real.id, asset_type=at, asset_id=aid, share_num=1, share_den=1,
+                        verified=body.verified if at == AssetType.UNIT else False, source=Source.MANUAL)
+        db.add(new)
+        db.flush()
+        _history(db, actor, new.id, None, _snapshot(new))
+        moved += 1
+    add_land_shares(db, actor.id, real.id, unit.building_id)
     if not db.scalar(select(exists().where(Ownership.owner_id == stand_in.id))):
+        remove_owner_consent(db, stand_in, actor.id, "provisional owner replaced", real.id)
         db.delete(stand_in)  # the stand-in exists only for this 호
-    new = Ownership(owner_id=real.id, asset_type=AssetType.UNIT, asset_id=unit.id,
-                    share_num=1, share_den=1, verified=body.verified, source=Source.MANUAL)
-    db.add(new)
-    db.flush()
-    _history(db, actor, new.id, None, _snapshot(new))
     write_audit(db, actor.id, "owner.replace_provisional", f"unit:{unit.id}",
-                {"unit_id": str(unit.id), "provisional_owner_id": str(stand_in.id), "owner_id": str(real.id)})
+                {"unit_id": str(unit.id), "provisional_owner_id": str(stand_in.id),
+                 "owner_id": str(real.id), "moved": moved})
     hooks.after_data_change(db)
     db.commit()
     return {
-        "old_voter_id": old["voter_id"] if old else None,
+        "old_owner_id": str(stand_in.id),
         "consent_reentry_required": bool(old and old["intent"] != "UNKNOWN"),
         "consent": _unit_consent(db, unit),
     }

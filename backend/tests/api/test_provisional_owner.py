@@ -69,17 +69,21 @@ def test_creates_a_named_provisional_owner_and_returns_the_consent_row(sclient, 
     body = r.json()
     assert body["display_name"] == "가빌라 가동 101호 소유자(미확인)"
     c = body["consent"]
-    assert c["voter_id"].startswith("V-") and c["intent"] == "UNKNOWN" and c["owner_count"] == 1
+    assert c["voter_id"].startswith("B-") and c["result"] == "UNKNOWN" and c["owner_count"] == 1
     (o,) = _owners_of(db_session, u1)
     assert o.is_provisional is True and o.kind.value == "PRIVATE" and o.contact_encrypted is None
-    own = db_session.scalar(select(Ownership).where(Ownership.owner_id == o.id))
-    assert own.verified is False
-    # the same user action then saves the consent through the existing PUT
-    r = sclient.put(f"/api/admin/consents/{c['voter_id']}", json={"intent": "AGREE", "version": c["version"]},
-                    headers={H: csrf})
+    owns = db_session.scalars(select(Ownership).where(Ownership.owner_id == o.id)).all()
+    # (0012) the 호 + an unverified 대지권 share of the building's lot
+    assert {(x.asset_type, x.verified) for x in owns} == {(AssetType.UNIT, False), (AssetType.LAND, False)}
+    # the same user action then saves the consent of the new owner (per-owner PUT)
+    (m,) = c["members"]
+    r = sclient.put(f"/api/admin/consents/owners/{m['owner_id']}",
+                    json={"intent": "AGREE", "version": m["version"]}, headers={H: csrf})
     assert r.status_code == 200, r.text
+    assert r.json()["summary"]["land_rate"]["intent_agree"] == 1  # counted in both rates
     a = db_session.scalar(select(AuditLog).where(AuditLog.action == "owner.create_provisional"))
-    assert a.detail == {"unit_id": str(u1.id), "owner_id": str(o.id), "origin": "provisional (created from 세대 동의 입력)"}
+    assert a.detail == {"unit_id": str(u1.id), "owner_id": str(o.id), "lots_added": 1,
+                        "origin": "provisional (created from 세대 동의 입력)"}
     assert "가빌라" not in str(a.detail)  # ids only
 
 
@@ -126,13 +130,13 @@ def test_confirming_the_name_keeps_the_voter_unit_and_its_consent(sclient, login
     csrf = login_as()
     body = _make(sclient, csrf, u1).json()
     c = body["consent"]
-    sclient.put(f"/api/admin/consents/{c['voter_id']}", json={"intent": "AGREE", "version": c["version"]}, headers={H: csrf})
+    sclient.put(f"/api/admin/consents/owners/{body['owner_id']}", json={"intent": "AGREE", "version": 1}, headers={H: csrf})
     r = sclient.put(f"/api/admin/people/owners/{body['owner_id']}",
                     json={"display_name": "김확정", "is_provisional": False}, headers={H: csrf})
     assert r.status_code == 200, r.text
     assert r.json()["is_provisional"] is False and r.json()["display_name"] == "김확정"
     row = next(i for i in sclient.get("/api/admin/consents").json()["items"] if i["voter_id"] == c["voter_id"])
-    assert row["intent"] == "AGREE" and row["active"] is True  # same voter_id: nothing re-entered
+    assert row["result"] == "AGREE" and row["active"] is True  # same owner: nothing re-entered
     r = sclient.put(f"/api/admin/people/owners/{body['owner_id']}", json={"is_provisional": True}, headers={H: csrf})
     assert r.status_code == 422  # an owner never becomes provisional again by hand
 
@@ -142,18 +146,24 @@ def test_replacing_by_a_real_owner_recreates_the_consent_target(sclient, login_a
     csrf = login_as()
     body = _make(sclient, csrf, u1).json()
     old = body["consent"]
-    sclient.put(f"/api/admin/consents/{old['voter_id']}", json={"intent": "AGREE", "version": old["version"]}, headers={H: csrf})
+    sclient.put(f"/api/admin/consents/owners/{body['owner_id']}", json={"intent": "AGREE", "version": 1}, headers={H: csrf})
     real = sclient.post("/api/admin/people/owners", json={"kind": "PRIVATE", "display_name": "김실명"}, headers={H: csrf}).json()
     r = sclient.post(f"{A}/units/{u1.id}/replace-provisional-owner",
                      json={"owner_id": real["id"], "verified": False}, headers={H: csrf})
     assert r.status_code == 200, r.text
     out = r.json()
-    assert out["old_voter_id"] == old["voter_id"] and out["consent_reentry_required"] is True
-    assert out["consent"]["voter_id"] != old["voter_id"] and out["consent"]["intent"] == "UNKNOWN"
+    assert out["old_owner_id"] == body["owner_id"] and out["consent_reentry_required"] is True
+    assert out["consent"]["voter_id"] != old["voter_id"] and out["consent"]["result"] == "UNKNOWN"
     assert [o.display_name for o in _owners_of(db_session, u1)] == ["김실명"]
     assert db_session.get(Owner, __import__("uuid").UUID(body["owner_id"])) is None  # stand-in removed
-    sup = sclient.get("/api/admin/consents/superseded").json()
-    assert any(i["voter_id"] == old["voter_id"] for i in sup["items"])
+    # the 대지권 share moved too (unverified); the stand-in's consent is closed in the history
+    lands = db_session.scalars(select(Ownership).where(Ownership.owner_id == real["id"],
+                                                       Ownership.asset_type == AssetType.LAND)).all()
+    assert len(lands) == 1 and lands[0].verified is False
+    from app.models import ConsentHistory
+    last = db_session.scalars(select(ConsentHistory).where(ConsentHistory.owner_id == body["owner_id"])
+                              .order_by(ConsentHistory.created_at.desc(), ConsentHistory.id.desc())).first()
+    assert last.after["removed"] is True and last.after["intent"] == "AGREE"
     # only a 호 whose sole owner is provisional can be replaced this way
     r = sclient.post(f"{A}/units/{u1.id}/replace-provisional-owner", json={"owner_id": real["id"], "verified": False},
                      headers={H: csrf})
@@ -198,7 +208,7 @@ def test_a_provisional_owner_never_makes_a_rate_official(db_session):
     u = f.unit(db_session, b, "301")
     f.own(db_session, o, AssetType.UNIT, u)
     f.official_list(db_session, p)
-    f.approve_policy(db_session, target=(1, 2))
+    f.approve_policy_land(db_session, target=(1, 2), land=(1, 2))
     svc.rebuild_voter_units(db_session)
     f.agree_all_verified(db_session)
     assert svc.recalculate(db_session).result["provisional"] is False  # official-capable world
@@ -208,7 +218,8 @@ def test_a_provisional_owner_never_makes_a_rate_official(db_session):
     svc.rebuild_voter_units(db_session)
     f.agree_all_verified(db_session)  # even if every unit (stand-in included) says AGREE + verified doc
     r = svc.recalculate(db_session).result
-    assert r["provisional"] is True and r["official_rate"] is None
+    assert r["provisional"] is True
+    assert r["building_rate"]["official_rate"] is None and r["land_rate"]["official_rate"] is None
     assert Intent.AGREE  # (imported for the narrative)
 
 

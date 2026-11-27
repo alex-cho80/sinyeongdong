@@ -114,26 +114,42 @@ def _by_source(db: Session, model) -> dict[str, int]:
     return counts
 
 
+_RATE_FIELDS = (
+    "population", "denominator", "voter_units", "excluded_units", "counts_by_result",
+    "intent_agree", "intent_rate_float", "official_agree", "official_rate_float",
+    "agree_unverified", "provisional", "reasons", "target", "target_reached",
+    "additional_needed", "joint_units", "joint_partial",
+)
+
+
+def _rate(rate: dict | None) -> dict | None:
+    if not isinstance(rate, dict):
+        return None
+    out = {k: rate.get(k) for k in _RATE_FIELDS}
+    out["intent_rate"] = out.pop("intent_rate_float")
+    out["official_rate"] = out.pop("official_rate_float")
+    return out
+
+
 def _latest_snapshot(db: Session) -> dict | None:
     # one definition of "latest" (same tie-break as the consent screen and the public page)
     snap = latest_snapshot(db)
     if snap is None:
         return None
-    r = effective_result(snap.result)  # legacy snapshots (no `blockers`) read as provisional (R3)
+    # pre-0012 snapshots (one combined rate) are read as outdated: both rates None, provisional
+    r = effective_result(snap.result)
     ds = r.get("data_source") or {}
     return {
         "as_of": r.get("as_of"),
         "created_at": snap.created_at,
         "policy_version": snap.policy_version,
+        # True while EITHER rate is provisional; each rate has its own flag and reasons
         "provisional": r.get("provisional"),
-        "denominator": r.get("denominator"),
-        "intent_rate": r.get("intent_rate_float"),
-        "official_rate": r.get("official_rate_float"),
-        "target_reached": r.get("target_reached"),
-        "counts_by_intent": r.get("counts_by_intent"),
-        # AGREE units counted in neither rate (co-owner consent not established)
-        "agree_incomplete_joint": r.get("agree_incomplete_joint"),
-        "incomplete_joint_by_reason": r.get("incomplete_joint_by_reason"),
+        # (0012) 건물 동의율 / 토지 동의율: {denominator, counts_by_result, intent_*, official_*,
+        # provisional, reasons, target, target_reached, additional_needed, joint_*}; None = no
+        # current result (outdated snapshot). There is no combined rate.
+        "building_rate": _rate(r.get("building_rate")),
+        "land_rate": _rate(r.get("land_rate")),
         "unverified_asset_count": ds.get("unverified_asset_count"),
         "blockers": r.get("blockers"),
         "reasons": r.get("reasons"),

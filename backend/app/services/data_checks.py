@@ -506,45 +506,62 @@ def _r_unconfirmed_list(_db, rows) -> list[dict]:
              "parcel_count": int(n)} for i, name, src, n in rows]
 
 
-# ---- incomplete co-owner consent (pre-merge fixes 3 / 6) --------------------------------------
-def _q_incomplete_joint(db):
-    """Active, non-excluded multi-owner units marked AGREE whose co-owner consent does not count:
-    counts missing, total != owner count (stale / wrong entry), or below the policy threshold.
-    The same rule as engine.rates.joint_status (persons; D4 persons-vs-shares open)."""
-    from app.services.consent_service import current_policy  # consent_service imports this module
+# ---- joint (공유) units with partial agreement (0012) ------------------------------------------
+def _names(db, rows_owner_ids) -> dict:
+    ids = {uuid.UUID(o) for owners in rows_owner_ids for o in owners}
+    return dict(db.execute(select(Owner.id, Owner.display_name).where(Owner.id.in_(ids))).all()) if ids else {}
 
-    th = current_policy(db).joint_rep_threshold
+
+def _q_joint_partial(_db):
+    """Active, non-excluded multi-owner units (either population) where at least one member
+    agreed but the DERIVED result is not AGREE (below the joint threshold, still open or no
+    longer reachable) — from the read model the last recalculation stored."""
     n = func.jsonb_array_length(VoterUnitRow.owner_ids)
-    a, t = ConsentRecord.joint_agree_count, ConsentRecord.joint_total_count
     return (
-        select(VoterUnitRow.voter_id, VoterUnitRow.owner_ids, n.label("owner_count"), a, t)
+        select(VoterUnitRow.voter_id, VoterUnitRow.population, VoterUnitRow.owner_ids,
+               n.label("owner_count"), VoterUnitRow.agree_count, VoterUnitRow.result)
+        .where(VoterUnitRow.active.is_(True), VoterUnitRow.population.is_not(None),
+               VoterUnitRow.excluded.is_(False), n > 1, VoterUnitRow.agree_count > 0,
+               VoterUnitRow.result != "AGREE")
+        .order_by(VoterUnitRow.population, VoterUnitRow.voter_id)
+    )
+
+
+def _r_joint_partial(db, rows) -> list[dict]:
+    names = _names(db, [r[2] for r in rows])
+    return [{
+        "voter_id": vid, "population": pop,
+        "owner_display_name": ", ".join(sorted(
+            {names.get(uuid.UUID(o)) or "" for o in owners} - {""})) or None,
+        "owner_count": int(count), "agree_count": agree, "result": result,
+    } for vid, pop, owners, count, agree, result in rows]
+
+
+# ---- legacy multi-owner consent records not migrated (0012) -----------------------------------
+def _q_legacy_joint(_db):
+    """Legacy (before 0012) voter-unit records with an entered consent that migration 0012 did
+    NOT copy to owner consents (공유 units: who agreed is unknown) and that are not superseded
+    already: re-enter the consent per owner."""
+    return (
+        select(VoterUnitRow.voter_id, VoterUnitRow.owner_ids, ConsentRecord.intent,
+               ConsentRecord.joint_agree_count, ConsentRecord.joint_total_count)
         .join(ConsentRecord, ConsentRecord.voter_id == VoterUnitRow.voter_id)
-        .where(VoterUnitRow.active.is_(True), VoterUnitRow.excluded.is_(False),
-               ConsentRecord.intent == "AGREE", n > 1,
-               a.is_(None) | t.is_(None) | (t != n) | (a * th.denominator < th.numerator * t))
+        .where(VoterUnitRow.population.is_(None), ConsentRecord.migrated_to_owners.is_(False),
+               func.jsonb_array_length(VoterUnitRow.owner_ids) > 1,
+               (ConsentRecord.intent != "UNKNOWN") | ConsentRecord.joint_agree_count.is_not(None))
         .order_by(VoterUnitRow.voter_id)
     )
 
 
-def _r_incomplete_joint(db, rows) -> list[dict]:
-    ids = {uuid.UUID(o) for _v, owners, *_x in rows for o in owners}
-    names = dict(db.execute(select(Owner.id, Owner.display_name).where(Owner.id.in_(ids))).all()) if ids else {}
-    out = []
-    for vid, owners, count, agree, total in rows:
-        if agree is None or total is None:
-            reason = "JOINT_COUNTS_MISSING"
-        elif total != count:
-            reason = "JOINT_COUNT_STALE"
-        else:
-            reason = "JOINT_BELOW_THRESHOLD"
-        out.append({
-            "voter_id": vid,
-            "owner_display_name": ", ".join(sorted(
-                {names.get(uuid.UUID(o)) or "" for o in owners} - {""})) or None,
-            "owner_count": int(count), "joint_agree_count": agree, "joint_total_count": total,
-            "reason": reason,
-        })
-    return out
+def _r_legacy_joint(db, rows) -> list[dict]:
+    names = _names(db, [r[1] for r in rows])
+    return [{
+        "voter_id": vid,
+        "owner_display_name": ", ".join(sorted(
+            {names.get(uuid.UUID(o)) or "" for o in owners} - {""})) or None,
+        "owner_count": len(owners), "intent": intent,
+        "joint_agree_count": agree, "joint_total_count": total,
+    } for vid, owners, intent, agree, total in rows]
 
 
 # ---- (D') 공유지연명 reference (counts only): warnings, never blockers, never a rate input ---------
@@ -552,27 +569,30 @@ PUBLIC_OWNERSHIP_CLASSES = ("STATE", "LOCAL_GOV")  # 국유지 / 시·도·군�
 
 
 def _q_co_owner_mismatch(db):
-    """Active, non-excluded co-owned voter units holding a parcel (LAND asset) whose 공유지연명
-    공유인 count differs from the unit's owner count or its entered joint_total_count."""
+    """Active, non-excluded 토지 (LAND population) units holding a parcel whose 공유지연명 공유인
+    count differs from the number of owners recorded for that PARCEL (the unit's own owner count
+    is also reported; it can differ through transitive merging or the co-owner switch)."""
     n = func.jsonb_array_length(VoterUnitRow.owner_ids)
     c = Parcel.parcel_co_owner_count
-    t = ConsentRecord.joint_total_count
     land_key = func.concat("LAND:", cast(Parcel.id, String))
+    holders = (select(func.count(func.distinct(Ownership.owner_id)))
+               .where(Ownership.asset_type == AssetType.LAND, Ownership.asset_id == Parcel.id)
+               .scalar_subquery())
     return (
         select(VoterUnitRow.voter_id, Parcel.id, Parcel.pnu, Parcel.address, n.label("owner_count"),
-               t, c)
+               holders.label("parcel_owner_count"), c)
         .join(Parcel, VoterUnitRow.asset_ids.has_key(land_key))
-        .outerjoin(ConsentRecord, ConsentRecord.voter_id == VoterUnitRow.voter_id)
-        .where(VoterUnitRow.active.is_(True), VoterUnitRow.excluded.is_(False), c.is_not(None),
-               (n > 1) | (c > 1), (n != c) | (t.is_not(None) & (t != c)), scope_sql(db).parcel())
+        .where(VoterUnitRow.active.is_(True), VoterUnitRow.population == "LAND",
+               VoterUnitRow.excluded.is_(False), c.is_not(None),
+               (holders > 1) | (c > 1), holders != c, scope_sql(db).parcel())
         .order_by(VoterUnitRow.voter_id, Parcel.pnu)
     )
 
 
 def _r_co_owner_mismatch(_db, rows) -> list[dict]:
     return [{"voter_id": vid, "parcel_id": str(pid), "pnu": pnu, "address": addr,
-             "owner_count": int(n), "joint_total_count": t, "co_owner_count": c}
-            for vid, pid, pnu, addr, n, t, c in rows]
+             "owner_count": int(n), "parcel_owner_count": int(h or 0), "co_owner_count": c}
+            for vid, pid, pnu, addr, n, h, c in rows]
 
 
 def _q_public_private(db):
@@ -617,14 +637,19 @@ CHECKS: dict[str, Check] = {c.key: c for c in (
     Check("units_without_ownership", "소유자 없는 전유부", "blocker",
           "전유부(세대) 소유 정보가 없습니다.",
           _q_units, _r_units),
-    Check("agree_incomplete_joint", "공유자 동의 확인 중(동의율 미반영)", "warning",
-          "'동의'로 입력됐지만 공유자 동의 수가 없거나, 전체 인원이 현재 소유자 수와 다르거나, "
-          "기준 비율에 못 미쳐 두 동의율 어디에도 들어가지 않는 공유 동의 대상입니다. 공개 화면에는 "
-          "'공유자 동의 확인 중'으로 따로 표시됩니다. 동의 관리 화면에서 공유자 동의 수를 입력·확인하세요.",
-          _q_incomplete_joint, _r_incomplete_joint),
+    Check("joint_partial", "공유 동의 대상 — 기준 미달(동의율 미반영)", "warning",
+          "공유자 일부가 동의했지만 공유자 동의 기준(정책의 공유자 비율)에 아직 못 미치거나 더는 "
+          "도달할 수 없는 공유 동의 대상(건물·토지)입니다. 동의율에는 '동의'로 들어가지 않습니다. "
+          "동의 대상자 관리 화면에서 공유자 각자의 동의를 확인·입력하세요.",
+          _q_joint_partial, _r_joint_partial),
+    Check("legacy_joint_consents", "이전 방식 공유 동의 기록 — 소유자별 재입력 필요", "warning",
+          "소유자별 동의 입력(0012) 전에 공유 동의 대상 단위로 입력된 동의입니다. 누가 동의했는지 "
+          "알 수 없어 자동으로 옮기지 않았습니다(동의율 미반영). 공유자 각자의 동의를 다시 입력하세요. "
+          "기록은 지우지 않고 그대로 보관합니다.",
+          _q_legacy_joint, _r_legacy_joint),
     Check("co_owner_count_mismatch", "공유자 수 불일치(공유지연명 참고)", "warning",
-          "토지 공유지연명정보(V-World, 참고용)의 공유인 수가 동의 대상의 소유자 수 또는 입력된 "
-          "공유자 전체 인원과 다릅니다. 참고 경고일 뿐 동의율에는 영향이 없습니다. 등기부로 소유자를 확인하세요.",
+          "토지 공유지연명정보(V-World, 참고용)의 공유인 수가 토지 동의 대상의 소유자 수(또는 그 "
+          "필지의 소유자 수)와 다릅니다. 참고 경고일 뿐 동의율에는 영향이 없습니다. 등기부로 소유자를 확인하세요.",
           _q_co_owner_mismatch, _r_co_owner_mismatch),
     Check("public_land_private_owner", "국·공유지인데 개인 소유자", "warning",
           "공유지연명정보(참고)의 소유구분이 국유지·공유지인데 토지 소유자가 '개인'으로 지정되어 "

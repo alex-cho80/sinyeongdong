@@ -99,7 +99,9 @@ POLICY: dict[tuple[str, str], Policy] = {
     ("GET", "/api/admin/consents"): _s(ALL5),
     ("GET", "/api/admin/consents/superseded"): _s(ALL5),
     ("GET", "/api/admin/consents/{voter_id}/explain"): _s(ALL5),
-    ("PUT", "/api/admin/consents/{voter_id}"): _s(EDIT, True),
+    # (0012) consent is entered per OWNER; the per-voter-unit PUT no longer exists
+    ("GET", "/api/admin/consents/owners/{owner_id}"): _s(ALL5),
+    ("PUT", "/api/admin/consents/owners/{owner_id}"): _s(EDIT, True),
     ("GET", "/api/admin/policies"): _s(ALL5),
     ("PUT", "/api/admin/policies"): _s(ADMIN_SET, True),
     ("POST", "/api/admin/policies/{version}/approve"): _s(SUPER_ONLY, True),

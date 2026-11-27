@@ -35,7 +35,6 @@ from app.models import (
     Building,
     BuildingParcel,
     BuildingUnit,
-    ConsentRecord,
     District,
     DistrictBoundary,
     DistrictParcel,
@@ -516,10 +515,9 @@ class LinkedUnit:
     voter_id: str
     owner_ids: tuple[str, ...]
     excluded: bool
+    # (0012) the DERIVED unit result stored by the last recalculation (UNKNOWN until then)
     intent: str
-    document_submitted: bool
-    document_verified: bool
-    version: int
+    population: str
 
 
 def _chunks(seq, n=_CHUNK):
@@ -554,17 +552,15 @@ def linked_units(db: Session, parcel_ids: list[uuid.UUID]) -> tuple[
             units_of_b.setdefault(b, []).append(u)
 
     by_asset: dict[str, list[LinkedUnit]] = {}
-    for vid, owner_ids, asset_ids, excluded, intent, sub, ver, version in db.execute(
+    for vid, owner_ids, asset_ids, excluded, result, population in db.execute(
         select(
             VoterUnitRow.voter_id, VoterUnitRow.owner_ids, VoterUnitRow.asset_ids,
-            VoterUnitRow.excluded, ConsentRecord.intent, ConsentRecord.document_submitted,
-            ConsentRecord.document_verified, ConsentRecord.version,
+            VoterUnitRow.excluded, VoterUnitRow.result, VoterUnitRow.population,
         )
-        .join(ConsentRecord, ConsentRecord.voter_id == VoterUnitRow.voter_id)
-        .where(VoterUnitRow.active.is_(True))
+        .where(VoterUnitRow.active.is_(True), VoterUnitRow.population.is_not(None))
     ):
-        lu = LinkedUnit(
-            vid, tuple(owner_ids), bool(excluded), Intent(intent).value, sub, ver, version)
+        lu = LinkedUnit(vid, tuple(owner_ids), bool(excluded),
+                        Intent(result or Intent.UNKNOWN.value).value, population)
         for k in asset_ids:
             by_asset.setdefault(k, []).append(lu)
 
@@ -690,14 +686,23 @@ def parcel_detail(db: Session, pnu: str, district_id: uuid.UUID | None) -> dict 
         "area_m2": None if p.area_m2 is None else str(p.area_m2),
         "has_geometry": bool(has_geom), "status": parcel_status(units), "partial": partial,
         "buildings": buildings,
-        "voter_units": [
-            {
-                "voter_id": u.voter_id, "intent": u.intent,
-                "document_submitted": u.document_submitted,
-                "document_verified": u.document_verified, "excluded": u.excluded,
-                "version": u.version,
-                "owners": [names[o] for o in u.owner_ids if o in names],
-            }
-            for u in units
-        ],
+        # (0012) every linked unit of BOTH populations, in the consent screen's row shape:
+        # members with their own consent (edited per owner) and the derived unit result
+        "voter_units": _unit_rows(db, [u.voter_id for u in units], names),
     }
+
+
+def _unit_rows(db: Session, voter_ids: list[str], names: dict[str, str]) -> list[dict]:
+    from fastapi.encoders import jsonable_encoder
+
+    from app.api.admin_consents import unit_rows  # same row shape as /api/admin/consents
+
+    if not voter_ids:
+        return []
+    rows = list(db.scalars(select(VoterUnitRow).where(VoterUnitRow.voter_id.in_(voter_ids))
+                           .order_by(VoterUnitRow.population, VoterUnitRow.voter_id)))
+    out = []
+    for r in jsonable_encoder(unit_rows(db, rows)):
+        r["owners"] = [m["display_name"] for m in r["members"] if m["display_name"]]
+        out.append(r)
+    return out

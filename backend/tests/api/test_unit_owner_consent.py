@@ -5,13 +5,14 @@ Listing never creates owners."""
 import pytest
 from sqlalchemy import func, select
 
-from app.models import AssetType, Owner
+from app.models import AssetType, BuildingParcel, Owner, Ownership
 from app.security import crypto
 from tests import factories as f
 from tests.leaks import has_phone, has_token, json_keys
 
 H = "X-CSRF-Token"
 BASE = "/api/admin/assets"
+C_LAND = "/api/admin/consents?population=LAND"
 
 
 @pytest.fixture
@@ -64,12 +65,75 @@ def test_assigning_an_owner_enables_consent_through_the_existing_put(sclient, lo
     row = _units(sclient, b)["101"]
     assert row["owners"] == [{"owner_id": o["id"], "display_name": "김소유", "is_provisional": False}]
     c = row["consent"]
-    assert c["intent"] == "UNKNOWN" and c["voter_id"].startswith("V-") and c["owner_count"] == 1
-    r = sclient.put(f"/api/admin/consents/{c['voter_id']}",
-                    json={"intent": "AGREE", "version": c["version"]}, headers={H: csrf})
+    assert c["result"] == "UNKNOWN" and c["voter_id"].startswith("B-") and c["owner_count"] == 1
+    (m,) = c["members"]
+    assert m["owner_id"] == o["id"] and m["intent"] == "UNKNOWN"
+    # (0012) the 호 owner also got an UNVERIFIED 대지권 share of the building's lot
+    r = sclient.get(C_LAND)
+    (land,) = r.json()["items"]
+    assert [mm["owner_id"] for mm in land["members"]] == [o["id"]]
+    r = sclient.put(f"/api/admin/consents/owners/{o['id']}",
+                    json={"intent": "AGREE", "version": m["version"]}, headers={H: csrf})
     assert r.status_code == 200, r.text
-    assert _units(sclient, b)["101"]["consent"]["intent"] == "AGREE"
+    s = r.json()["summary"]
+    # entered once, counted in both rates
+    assert s["building_rate"]["intent_agree"] == 1 and s["land_rate"]["intent_agree"] == 1
+    assert _units(sclient, b)["101"]["consent"]["result"] == "AGREE"
     assert _units(sclient, b)["102"]["consent"] is None
+
+
+def test_several_ho_owners_are_several_building_units_and_one_land_unit(
+    sclient, login_as, world
+):
+    """User decision (d): the 호 owners of a 다세대 are the 대지권 holders of its lot — co-owners of
+    that parcel -> ONE 토지 unit (공유 대표 rule), while each 호 stays its own 건물 unit."""
+    b, u1, u2 = world
+    csrf = login_as()
+    ids = []
+    for name, u in (("가소유", u1), ("나소유", u2)):
+        o = sclient.post("/api/admin/people/owners",
+                         json={"kind": "PRIVATE", "display_name": name}, headers={H: csrf}).json()
+        r = sclient.post("/api/admin/people/ownerships",
+                         json={"owner_id": o["id"], "asset_type": "UNIT", "asset_id": str(u.id),
+                               "verified": True}, headers={H: csrf})
+        assert r.status_code == 201, r.text
+        ids.append(o["id"])
+    r = sclient.get("/api/admin/consents")
+    assert r.json()["counts"] == {"BUILDING": 2, "LAND": 1}
+    (land,) = sclient.get(C_LAND).json()["items"]
+    assert sorted(m["owner_id"] for m in land["members"]) == sorted(ids)
+    assert land["threshold"] == "3/4"
+    r = sclient.put(f"/api/admin/consents/owners/{ids[0]}", json={"intent": "AGREE", "version": 1},
+                    headers={H: csrf})
+    s = r.json()["summary"]
+    assert s["building_rate"]["intent_agree"] == 1  # 1 of 2 호
+    assert s["land_rate"]["intent_agree"] == 0      # 1 of 2 co-owners < 3/4
+    r = sclient.put(f"/api/admin/consents/owners/{ids[1]}", json={"intent": "AGREE", "version": 1},
+                    headers={H: csrf})
+    s = r.json()["summary"]
+    assert s["building_rate"]["intent_agree"] == 2 and s["land_rate"]["intent_agree"] == 1
+    # the 대지권 shares are unverified: both rates stay 잠정
+    assert s["land_rate"]["provisional"] and "UNVERIFIED_ASSETS" in s["land_rate"]["reasons"]
+
+
+def test_land_share_is_not_duplicated_when_the_owner_already_holds_the_lot(
+    sclient, login_as, world, db_session
+):
+    b, u1, _u2 = world
+    csrf = login_as()
+    o = f.owner(db_session, "땅주인")
+    lot = db_session.scalars(select(BuildingParcel.parcel_id).where(
+        BuildingParcel.building_id == b.id)).one()
+    db_session.add(Ownership(owner_id=o.id, asset_type=AssetType.LAND, asset_id=lot,
+                             share_num=1, share_den=1, verified=True))
+    db_session.commit()
+    r = sclient.post("/api/admin/people/ownerships",
+                     json={"owner_id": str(o.id), "asset_type": "UNIT", "asset_id": str(u1.id),
+                           "verified": True}, headers={H: csrf})
+    assert r.status_code == 201, r.text
+    lands = db_session.scalars(select(Ownership).where(
+        Ownership.owner_id == o.id, Ownership.asset_type == AssetType.LAND)).all()
+    assert len(lands) == 1 and lands[0].verified is True
 
 
 def test_read_only_sees_owner_names_but_never_contact(sclient, login_as, world, db_session):

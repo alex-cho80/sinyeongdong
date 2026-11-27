@@ -23,29 +23,28 @@ from app.schemas.public import PublicSummary
 from app.security import ratelimit
 from app.services.consent_service import (
     KST,
-    agree_incomplete_joint_of,
+    RATE_KEYS,
+    SNAPSHOT_OUTDATED,
     effective_result,
     latest_snapshot,
 )
+from app.engine.types import Population
 from app.services.data_checks import household_units
 from app.services.scope import scope_sql
 
 router = APIRouter(prefix="/api/public")
 
 TREND_DAYS = 90
-# Public count cells. "agree" is the rate numerator (AGREE units whose co-owner consent is
-# established); AGREE units of multi-owner units whose co-owner consent is NOT established
-# (counts missing / stale / below threshold) are their own cell, "agree_incomplete_joint"
-# (shown as 공유자 동의 확인 중). Together the cells always sum to the denominator.
-CELLS = ("agree", "agree_incomplete_joint", "disagree", "pending", "unknown")
+# Public count cells of ONE population (0012): the DERIVED unit results. "agree" is the rate
+# numerator; a multi-owner unit whose members' agreement has not reached the joint threshold is
+# 미확인/보류 (or 비동의 once unreachable), never 동의. The cells always sum to the denominator.
+CELLS = ("agree", "disagree", "pending", "unknown")
 
 
-def public_cells(res: dict) -> dict[str, int]:
-    raw = res.get("counts_by_intent") or {}
-    incomplete = agree_incomplete_joint_of(res)
+def public_cells(rate: dict | None) -> dict[str, int]:
+    raw = (rate or {}).get("counts_by_result") or {}
     return {
-        "agree": max(0, int(raw.get("AGREE", 0)) - incomplete),
-        "agree_incomplete_joint": incomplete,
+        "agree": int(raw.get("AGREE", 0)),
         "disagree": int(raw.get("DISAGREE", 0)),
         "pending": int(raw.get("PENDING", 0)),
         "unknown": int(raw.get("UNKNOWN", 0)),
@@ -63,6 +62,8 @@ HOUSING_LABELS = {
 }
 
 BASIS_NOTE = (
+    "건물 동의율(건물·호 소유자)과 토지 동의율(토지 소유자 수)을 따로 산정합니다. "
+    "한 사람의 동의는 한 번 입력되어 그 사람이 속한 두 동의율에 모두 반영됩니다. "
     "의사 확인 기준 동의율 = 동의 의사가 확인된 대상 ÷ 전체 산정 대상"
     "(미확인·보류·비동의 포함). "
     "공식(잠정) 동의율 = 승인된 정책과 검증된 동의서 기준으로 산정하며, "
@@ -76,6 +77,7 @@ PROVISIONAL_REASON_TEXT = {
     "MOCK_DATA_PRESENT": "시험 데이터 포함 (잠정)",
     "AREA_RULE_NOT_IMPLEMENTED": "면적 요건 판정 미구현 (잠정)",
     "SNAPSHOT_OUTDATED": "재계산 전 이전 결과 (잠정)",
+    "LAND_TARGET_NOT_SET": "토지 목표 동의율 미설정 (잠정)",
 }
 SUPPRESSION_NOTE = " 일부 집계는 개인 식별 방지를 위해 표시하지 않습니다."
 
@@ -131,18 +133,18 @@ def _small(v: int, m: int) -> bool:
     return 0 < v < m
 
 
-def rate_withheld(res: dict, m: int, num_key: str) -> bool:
-    """Single rule for the latest summary and every trend day: True when the
-    rate (num_key = intent_agree | official_agree) could reveal a small count."""
-    den = int(res.get("denominator") or 0)
+def rate_withheld(rate: dict | None, m: int, num_key: str) -> bool:
+    """Single rule for the latest summary and every trend day, applied PER POPULATION: True
+    when the rate (num_key = intent_agree | official_agree) could reveal a small count."""
+    rate = rate or {}
+    den = int(rate.get("denominator") or 0)
     if den < m:
         return True
-    # every public cell, the incomplete-joint one included (AGREE - intent_agree)
-    if any(_small(v, m) for v in public_cells(res).values()):
+    if any(_small(v, m) for v in public_cells(rate).values()):
         return True
-    if res.get(num_key) is None:
+    if rate.get(num_key) is None:
         return True
-    num = int(res[num_key])
+    num = int(rate[num_key])
     if _small(num, m) or _small(den - num, m):
         return True
     return False
@@ -189,18 +191,18 @@ def intent_rate_band(counts: dict, min_cell: int) -> int | None:
     return band if band >= 5 else None
 
 
-def policy_target(res: dict) -> dict | None:
-    """(M) The snapshot's APPROVED policy target {num, den, op}; None without one. The target
-    is policy (entered and approved by a SUPER_ADMIN), never a hard-coded default."""
+
+def policy_target(rate: dict | None, res: dict) -> dict | None:
+    """(M) The APPROVED policy target {num, den, op} of ONE population; None without one. The
+    target is policy (entered and approved by a SUPER_ADMIN), never a hard-coded default."""
     pol = res.get("policy") or {}
-    frac = pol.get("target_ratio")
-    op = pol.get("target_op")
-    if pol.get("approved") is not True or not frac or not frac.get("den") or op not in ("GTE", "GT"):
+    t = (rate or {}).get("target") or {}
+    if pol.get("approved") is not True or not t.get("den") or t.get("op") not in ("GTE", "GT"):
         return None
-    return {"num": int(frac["num"]), "den": int(frac["den"]), "op": op}
+    return {"num": int(t["num"]), "den": int(t["den"]), "op": t["op"]}
 
 
-def _trend(db: Session, m: int) -> list[dict]:
+def _trend(db: Session, m: int, key: str) -> list[dict]:
     since = datetime.now(UTC) - timedelta(days=TREND_DAYS)
     rows = db.execute(
         select(CalculationSnapshot.created_at, CalculationSnapshot.result)
@@ -210,11 +212,15 @@ def _trend(db: Session, m: int) -> list[dict]:
     per_day: dict[date, dict] = {}
     for created, result in rows:  # ascending: last write per day wins
         per_day[created.astimezone(KST).date()] = result
-    return [
-        {"date": d, "intent_rate": r.get("intent_rate_float")}
-        for d, r in sorted(per_day.items())
-        if r.get("intent_rate_float") is not None and not rate_withheld(r, m, "intent_agree")
-    ]
+    out = []
+    for d, r in sorted(per_day.items()):
+        rate = (r or {}).get(key)  # pre-0012 snapshots have no population rate: skipped
+        if not isinstance(rate, dict) or rate.get("intent_rate_float") is None:
+            continue
+        if rate_withheld(rate, m, "intent_agree"):
+            continue
+        out.append({"date": d, "intent_rate": rate["intent_rate_float"]})
+    return out
 
 
 def _ratio_float(frac: dict | None) -> float | None:
@@ -223,49 +229,81 @@ def _ratio_float(frac: dict | None) -> float | None:
     return frac["num"] / frac["den"]
 
 
-def build_summary(db: Session) -> dict:
-    min_cell = get_settings().public_min_cell
-    snap = latest_snapshot(db)
-    # legacy snapshots (no `blockers` key) are read as provisional, never OFFICIAL (R3)
-    res = effective_result(snap.result) if snap is not None else {}
-
-    cells = public_cells(res)
+def population_summary(db: Session, res: dict, population: Population, has_snap: bool,
+                       min_cell: int) -> tuple[dict, bool]:
+    """One population's public block (the same small-cell rules as before 0012, applied to this
+    population's own cells). Returns (block, suppressed)."""
+    rate = res.get(RATE_KEYS[population])
+    cells = public_cells(rate)
     hidden = hidden_cells(cells, min_cell)
     counts = {k: (_suppressed(min_cell) if k in hidden else v) for k, v in cells.items()}
 
-    denominator = int(res.get("denominator") or 0)
-    if snap is None or denominator == 0:
+    denominator = int((rate or {}).get("denominator") or 0)
+    if not has_snap or rate is None or denominator == 0:
         status = "UNAVAILABLE"
-    elif res.get("provisional"):
+    elif rate.get("provisional"):
         status = "PROVISIONAL"
     else:
         status = "OFFICIAL"
 
     available = status != "UNAVAILABLE"
-    intent_rate = res.get("intent_rate_float") if available else None
-    official_rate = res.get("official_rate_float") if available else None
-    if rate_withheld(res, min_cell, "intent_agree"):
+    intent_rate = rate.get("intent_rate_float") if available else None
+    official_rate = rate.get("official_rate_float") if available else None
+    if rate_withheld(rate, min_cell, "intent_agree"):
         intent_rate = None
-    official_withheld = rate_withheld(res, min_cell, "official_agree")
+    official_withheld = rate_withheld(rate, min_cell, "official_agree")
     if official_withheld:
         official_rate = None
     official = status == "OFFICIAL"
-    target_ratio = _ratio_float((res.get("policy") or {}).get("target_ratio")) if official else None
-    additional = res.get("additional_needed") if official else None
-    if official_withheld or _small(int(res.get("official_agree") or 0), min_cell):
+    target = policy_target(rate, res)
+    target_ratio = (target["num"] / target["den"]) if (official and target) else None
+    additional = rate.get("additional_needed") if official else None
+    if official_withheld or _small(int((rate or {}).get("official_agree") or 0), min_cell):
         additional = None
-    trend = _trend(db, min_cell) if snap is not None else []
-    voter_units = sum(cells.values()) if snap is not None else None
-    note = BASIS_NOTE
+    trend = _trend(db, min_cell, RATE_KEYS[population]) if has_snap else []
+    voter_units = sum(cells.values()) if (has_snap and rate is not None) else None
 
     band = None
     if hidden:
         voter_units = None
         intent_rate = official_rate = additional = None
         trend = []
-        note += SUPPRESSION_NOTE
         if available and get_settings().public_rate_band_enabled:
             band = intent_rate_band(counts, min_cell)
+
+    reasons: list[str] = []
+    if status == "PROVISIONAL":
+        for b in [*(res.get("blockers") or []), *((rate or {}).get("reasons") or [])]:
+            text_ = PROVISIONAL_REASON_TEXT.get(b)
+            if text_ and text_ not in reasons:
+                reasons.append(text_)
+    elif status == "UNAVAILABLE" and SNAPSHOT_OUTDATED in (res.get("blockers") or []):
+        reasons.append(PROVISIONAL_REASON_TEXT[SNAPSHOT_OUTDATED])
+    return {
+        "population": population.value,
+        "voter_units": voter_units,
+        "counts": counts,
+        "intent_rate": intent_rate,
+        "official_rate": official_rate,
+        "status": status,
+        "target_ratio": target_ratio,
+        "target": target,
+        "additional_needed": additional,
+        "intent_rate_band": band,
+        "trend": trend,
+        "provisional_reasons": reasons,
+        "suppressed": bool(hidden),
+    }, bool(hidden)
+
+
+def build_summary(db: Session) -> dict:
+    min_cell = get_settings().public_min_cell
+    snap = latest_snapshot(db)
+    # pre-0012 snapshots (one combined rate) are read as outdated: both rates unavailable
+    res = effective_result(snap.result) if snap is not None else {}
+    building, hid_b = population_summary(db, res, Population.BUILDING, snap is not None, min_cell)
+    land, hid_l = population_summary(db, res, Population.LAND, snap is not None, min_cell)
+    note = BASIS_NOTE + (SUPPRESSION_NOTE if (hid_b or hid_l) else "")
 
     # Asset counts follow the calculation scope (official 편입 필지 list once it exists).
     scope = scope_sql(db)
@@ -301,23 +339,14 @@ def build_summary(db: Session) -> dict:
         households_zero_buildings=int(hh_zero),
         exclusive_units=units,
         exclusive_units_buildings=unit_buildings,
-        voter_units=voter_units,
-        counts=counts,
-        intent_rate=intent_rate,
-        official_rate=official_rate,
-        official_status=status,
-        target_ratio=target_ratio,
-        target=policy_target(res),
-        additional_needed=additional,
-        intent_rate_band=band,
-        trend=trend,
+        building=building,
+        land=land,
         by_housing_type=_housing(db, min_cell),
         data_source=_data_source(db),
         basis_note=note,
         min_cell=min_cell,
-        provisional_reasons=[PROVISIONAL_REASON_TEXT[b] for b in (res.get("blockers") or [])
-                             if b in PROVISIONAL_REASON_TEXT] if status == "PROVISIONAL" else [],
     ).model_dump(mode="json")
+
 
 
 def _client_key(request: Request) -> str:

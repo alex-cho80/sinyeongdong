@@ -16,12 +16,12 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.models import ConsentRecord, ImportBatch, User, VoterUnitRow
+from app.models import ImportBatch, OwnerConsent, User
 from app.services import consent_service as svc
 from app.services import import_service
 from tests import factories as f
 
-TABLES = ("consent_histories, consent_records, calculation_snapshots, voter_unit_rows, "
+TABLES = ("consent_histories, owner_consents, consent_records, calculation_snapshots, voter_unit_rows, "
           "ownerships, ownership_history, owners, parcels, audit_logs, import_batches, users")
 
 
@@ -36,11 +36,11 @@ def world(engine):
         f.parcel(s, "7" * 19, o)
         svc.rebuild_voter_units(s)
         svc.recalculate(s)
-        vid = s.scalars(select(VoterUnitRow.voter_id)).one()
-        data = f"voter_id,intent\n{vid},AGREE\n".encode()
+        oid = o.id  # (0012) the consent import names owners
+        data = f"owner_id,intent\n{oid},AGREE\n".encode()
         batch = import_service.create_preview(s, u, "consents", "c.csv", data, None, True)
         s.commit()
-        yield u, vid, batch.id
+        yield u, oid, batch.id
     finally:
         s.close()
         with engine.begin() as c:
@@ -67,7 +67,7 @@ def _race(engine, action) -> dict:
         assert t.is_alive(), "the import must wait for the advisory lock held by B"
         b.execute(text("SET LOCAL lock_timeout = '2s'"))
         try:
-            b.scalars(select(ConsentRecord).with_for_update()).all()  # the one record
+            b.scalars(select(OwnerConsent).with_for_update()).all()  # the one record
             out["b_row_lock"] = True
         except OperationalError:
             out["b_row_lock"] = False
@@ -86,7 +86,7 @@ def test_approve_takes_advisory_lock_before_consent_row_lock(engine, world):
     assert out["b_row_lock"] is True, "import held the record row while waiting for the advisory lock"
     assert out.get("ok"), out
     with Session(engine) as s:
-        assert s.scalars(select(ConsentRecord.intent).where(ConsentRecord.voter_id == vid)).one().value == "AGREE"
+        assert s.scalars(select(OwnerConsent.intent).where(OwnerConsent.owner_id == vid)).one().value == "AGREE"
 
 
 def test_rollback_takes_advisory_lock_before_consent_row_lock(engine, world):
@@ -97,5 +97,5 @@ def test_rollback_takes_advisory_lock_before_consent_row_lock(engine, world):
     assert out["b_row_lock"] is True, "rollback held the record row while waiting for the advisory lock"
     assert out.get("ok"), out
     with Session(engine) as s:
-        assert s.scalars(select(ConsentRecord.intent).where(ConsentRecord.voter_id == vid)).one().value == "UNKNOWN"
+        assert s.scalars(select(OwnerConsent.intent).where(OwnerConsent.owner_id == vid)).one().value == "UNKNOWN"
         assert s.get(ImportBatch, batch_id).status.value == "ROLLED_BACK"

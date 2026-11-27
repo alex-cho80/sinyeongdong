@@ -1,3 +1,4 @@
+"""Per-owner consent edits (0012): atomicity, optimistic locking, rebuild/supersede, hashing."""
 import threading
 import time
 from datetime import date
@@ -11,8 +12,8 @@ from app.models import (
     AssetType,
     CalculationSnapshot,
     ConsentHistory,
-    ConsentRecord,
     Owner,
+    OwnerConsent,
     Ownership,
     Parcel,
     User,
@@ -24,7 +25,7 @@ from app.services.consent_service import (
     StaleVersion,
     rebuild_voter_units,
     recalculate,
-    set_consent,
+    set_owner_consent,
     unverified_asset_count,
 )
 
@@ -54,6 +55,10 @@ def _vid(db, owner):
     )
 
 
+def _rec(db, owner_id):
+    return db.scalar(select(OwnerConsent).where(OwnerConsent.owner_id == owner_id))
+
+
 def _count(db, model):
     return db.scalar(select(func.count()).select_from(model))
 
@@ -68,7 +73,6 @@ def test_failure_mid_transaction_leaves_no_history_or_snapshot(db_session, monke
     o, _ = _owner_with_land(db, "갑", "1" * 19)
     rebuild_voter_units(db)
     recalculate(db)
-    vid = _vid(db, o)
     hist0, snap0 = _count(db, ConsentHistory), _count(db, CalculationSnapshot)
 
     def boom(db, as_of=None):
@@ -76,11 +80,11 @@ def test_failure_mid_transaction_leaves_no_history_or_snapshot(db_session, monke
 
     monkeypatch.setattr(consent_service, "recalculate", boom)
     with pytest.raises(RuntimeError):
-        set_consent(db, vid, _patch(Intent.AGREE, 1), 1, u.id)
+        set_owner_consent(db, o.id, _patch(Intent.AGREE, 1), 1, u.id)
     db.expire_all()
     assert _count(db, ConsentHistory) == hist0
     assert _count(db, CalculationSnapshot) == snap0
-    rec = db.scalar(select(ConsentRecord).where(ConsentRecord.voter_id == vid))
+    rec = _rec(db, o.id)
     assert rec.intent == Intent.UNKNOWN and rec.version == 1 and rec.agreed_on is None
 
 
@@ -89,10 +93,9 @@ def test_stale_expected_version_raises(db_session):
     u = _user(db)
     o, _ = _owner_with_land(db, "갑", "1" * 19)
     rebuild_voter_units(db)
-    vid = _vid(db, o)
-    set_consent(db, vid, _patch(Intent.AGREE, 1), 1, u.id)
+    set_owner_consent(db, o.id, _patch(Intent.AGREE, 1), 1, u.id)
     with pytest.raises(StaleVersion) as ei:
-        set_consent(db, vid, _patch(Intent.DISAGREE, 1), 1, u.id)
+        set_owner_consent(db, o.id, _patch(Intent.DISAGREE, 1), 1, u.id)
     assert ei.value.current_version == 2
 
 
@@ -114,12 +117,17 @@ def test_input_hash_is_deterministic_and_input_sensitive(db_session):
     s1, s2 = recalculate(db, d), recalculate(db, d)
     assert s1.input_hash == s2.input_hash and len(s1.input_hash) == 64
     assert recalculate(db, date(2026, 11, 27)).input_hash != s1.input_hash
-    set_consent(db, _vid(db, o), _patch(Intent.AGREE, 1), 1, u.id)
+    set_owner_consent(db, o.id, _patch(Intent.AGREE, 1), 1, u.id)
     assert recalculate(db, d).input_hash != s1.input_hash
     r = s1.result
     assert r["provisional"] is True and r["policy_version"] == 0
-    assert r["intent_rate"] == {"num": 0, "den": 1} and r["intent_rate_float"] == 0.0
-    assert r["official_rate"] is None and r["target_reached"] is None
+    land = r["land_rate"]
+    assert land["intent_rate"] == {"num": 0, "den": 1} and land["intent_rate_float"] == 0.0
+    assert land["official_rate"] is None and land["target_reached"] is None
+    # no building in the data: the building rate has a zero denominator, never 0%
+    b = r["building_rate"]
+    assert b["denominator"] == 0 and b["intent_rate"] is None
+    assert "denominator" not in r and "intent_rate" not in r  # no combined rate
 
 
 def test_rebuild_upserts_and_supersedes_without_deleting(db_session):
@@ -129,7 +137,8 @@ def test_rebuild_upserts_and_supersedes_without_deleting(db_session):
     b, _ = _owner_with_land(db, "을", "2" * 19)
     rebuild_voter_units(db)
     va, vb = _vid(db, a), _vid(db, b)
-    set_consent(db, va, _patch(Intent.AGREE, 1), 1, u.id)
+    assert va.startswith("L-") and vb.startswith("L-")
+    set_owner_consent(db, a.id, _patch(Intent.AGREE, 1), 1, u.id)
     first_ids = {r.voter_id: r.id for r in db.scalars(select(VoterUnitRow))}
     rebuild_voter_units(db)  # idempotent
     assert {r.voter_id: r.id for r in db.scalars(select(VoterUnitRow))} == first_ids
@@ -140,26 +149,36 @@ def test_rebuild_upserts_and_supersedes_without_deleting(db_session):
     assert len(active) == 1 and set(active[0].owner_ids) == {str(a.id), str(b.id)}
     rows = {r.voter_id: r for r in db.scalars(select(VoterUnitRow))}
     assert len(rows) == 3 and not rows[va].active and not rows[vb].active
-    rec_a = db.scalar(select(ConsentRecord).where(ConsentRecord.voter_id == va))
-    assert rec_a.intent == Intent.AGREE
-    sup = db.scalars(select(ConsentHistory).where(ConsentHistory.voter_id == va)
-                     .order_by(ConsentHistory.created_at, ConsentHistory.id)).all()
-    assert sup[-1].after["superseded"] is True
-    assert sup[-1].after["superseded_by"] == [active[0].voter_id]
+    # the consent lives on the OWNER: merging units never loses it
+    assert _rec(db, a.id).intent == Intent.AGREE
     snap = recalculate(db)
-    assert snap.result["denominator"] == 1 and snap.result["intent_agree"] == 0
-    # split again -> old units come back active with their records intact
+    land = snap.result["land_rate"]
+    # 1 of 2 co-owners = 1/2 < 3/4 (provisional policy joint threshold): not yet AGREE
+    assert land["denominator"] == 1 and land["intent_agree"] == 0 and land["joint_partial"] == 1
+    # split again -> old units come back active; a's consent counts again
     db.execute(Ownership.__table__.delete().where(
         (Ownership.owner_id == b.id) & (Ownership.asset_id == pa.id)))
     rebuild_voter_units(db)
     rows = {r.voter_id: r for r in db.scalars(select(VoterUnitRow))}
     assert rows[va].active and rows[vb].active and not rows[active[0].voter_id].active
-    assert recalculate(db).result["intent_agree"] == 1
+    assert recalculate(db).result["land_rate"]["intent_agree"] == 1
+
+
+def test_owner_not_in_any_unit_is_a_conflict(db_session):
+    db = db_session
+    u = _user(db)
+    o, p = _owner_with_land(db, "갑", "1" * 19)
+    rebuild_voter_units(db)
+    db.execute(Ownership.__table__.delete().where(Ownership.owner_id == o.id))
+    rebuild_voter_units(db)
+    with pytest.raises(consent_service.ConsentConflict) as ei:
+        set_owner_consent(db, o.id, _patch(Intent.AGREE, 1), 1, u.id)
+    assert ei.value.code == "OWNER_NOT_IN_ANY_UNIT"
 
 
 # ---- real concurrency: separate connections with commits ----------------------
-TABLES = ("consent_histories, consent_records, calculation_snapshots, voter_unit_rows, "
-          "ownerships, ownership_history, owners, parcels, audit_logs, sessions, "
+TABLES = ("consent_histories, owner_consents, consent_records, calculation_snapshots, "
+          "voter_unit_rows, ownerships, ownership_history, owners, parcels, audit_logs, sessions, "
           "consent_policies, users")
 
 
@@ -172,7 +191,7 @@ def committed(engine):
         rebuild_voter_units(s)
         recalculate(s)
         s.commit()
-        yield u.id, _vid(s, o)
+        yield u.id, o.id
     finally:
         s.close()
         with engine.begin() as c:
@@ -180,35 +199,34 @@ def committed(engine):
 
 
 def test_concurrent_edit_loses_on_version(engine, committed):
-    uid, vid = committed
+    uid, oid = committed
     a, b = Session(engine), Session(engine)
     try:
-        # A reads the row (version 1) inside its own open transaction.
-        assert a.scalar(select(ConsentRecord).where(ConsentRecord.voter_id == vid)).version == 1
-        set_consent(b, vid, _patch(Intent.AGREE, 1), 1, uid)
+        assert _rec(a, oid).version == 1
+        set_owner_consent(b, oid, _patch(Intent.AGREE, 1), 1, uid)
         b.commit()
         with pytest.raises(StaleVersion) as ei:
-            set_consent(a, vid, _patch(Intent.DISAGREE, 1), 1, uid)
+            set_owner_consent(a, oid, _patch(Intent.DISAGREE, 1), 1, uid)
         assert ei.value.current_version == 2
         a.rollback()
     finally:
         a.close()
         b.close()
     with Session(engine) as s:
-        rec = s.scalar(select(ConsentRecord).where(ConsentRecord.voter_id == vid))
+        rec = _rec(s, oid)
         assert rec.intent == Intent.AGREE and rec.version == 2
         assert _count(s, ConsentHistory) == 1
 
 
 def test_concurrent_edit_blocks_then_detects_stale(engine, committed):
     """B holds the row (uncommitted); A blocks, then sees B's commit and gets StaleVersion."""
-    uid, vid = committed
+    uid, oid = committed
     a, b = Session(engine), Session(engine)
     outcome: dict = {}
 
     def run_a():
         try:
-            set_consent(a, vid, _patch(Intent.DISAGREE, 1), 1, uid)
+            set_owner_consent(a, oid, _patch(Intent.DISAGREE, 1), 1, uid)
             a.commit()
             outcome["ok"] = True
         except Exception as e:  # noqa: BLE001 - recorded for the assertion below
@@ -216,11 +234,11 @@ def test_concurrent_edit_blocks_then_detects_stale(engine, committed):
             a.rollback()
 
     try:
-        set_consent(b, vid, _patch(Intent.AGREE, 1), 1, uid)
+        set_owner_consent(b, oid, _patch(Intent.AGREE, 1), 1, uid)
         t = threading.Thread(target=run_a)
         t.start()
         time.sleep(0.5)
-        assert t.is_alive(), "A should be blocked on B's row lock"
+        assert t.is_alive(), "A should be blocked on B's lock"
         b.commit()
         t.join(timeout=10)
         assert not t.is_alive()
@@ -230,5 +248,5 @@ def test_concurrent_edit_blocks_then_detects_stale(engine, committed):
     assert isinstance(outcome.get("err"), StaleVersion), outcome
     assert outcome["err"].current_version == 2
     with Session(engine) as s:
-        rec = s.scalar(select(ConsentRecord).where(ConsentRecord.voter_id == vid))
+        rec = _rec(s, oid)
         assert rec.intent == Intent.AGREE and rec.version == 2

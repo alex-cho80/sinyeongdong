@@ -118,7 +118,12 @@ def test_dashboard_reports_connection_status_and_counts(sclient, login_as, db_se
     assert body["boundary"] == "UNAVAILABLE"
     snap = body["latest_snapshot"]
     assert snap is not None and snap["provisional"] is True
-    assert set(snap) >= {"as_of", "provisional", "denominator", "intent_rate", "official_rate"}
+    # (0012) two rates side by side, never a combined one
+    assert set(snap) >= {"as_of", "provisional", "building_rate", "land_rate"}
+    assert not {"denominator", "intent_rate", "official_rate"} & set(snap)
+    for k in ("building_rate", "land_rate"):
+        assert set(snap[k]) >= {"denominator", "intent_rate", "official_rate", "provisional",
+                                "reasons", "target", "target_reached", "counts_by_result"}
     assert KEY not in r.text
 
 

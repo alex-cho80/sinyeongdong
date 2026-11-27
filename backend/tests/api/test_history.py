@@ -62,16 +62,17 @@ def world(sclient, db_session, as_role):
     assert sclient.delete(f"/api/admin/people/ownerships/{ids[1]}", headers={H: csrf}).status_code == 204
     vid = db_session.scalars(
         select(VoterUnitRow.voter_id).where(VoterUnitRow.active.is_(True))).one()
+    url = f"/api/admin/consents/owners/{o.id}"  # (0012) consent is per owner
     csrf = as_role("ADMIN")
-    r = sclient.put(f"/api/admin/consents/{vid}", headers={H: csrf}, json={
+    r = sclient.put(url, headers={H: csrf}, json={
         "intent": "AGREE", "document_submitted": True, "version": 1, "note": NAME})
     assert r.status_code == 200, r.text
     csrf = as_role("SUPER_ADMIN")
-    r = sclient.put(f"/api/admin/consents/{vid}", headers={H: csrf},
+    r = sclient.put(url, headers={H: csrf},
                     json={"document_verified": True, "version": 2})
     assert r.status_code == 200, r.text
     # changing the intent voids the verification automatically
-    r = sclient.put(f"/api/admin/consents/{vid}", headers={H: csrf},
+    r = sclient.put(url, headers={H: csrf},
                     json={"intent": "DISAGREE", "version": 3})
     assert r.status_code == 200, r.text
     return dict(p=p, b=b, u=u, o=o, vid=vid, ownerships=ids)
@@ -97,7 +98,7 @@ def test_consent_history_rows_diffs_and_emails(sclient, as_role, world):
     items = d["items"]
     assert d["total"] == len(items) == 3
     newest = items[0]  # changed_at desc
-    assert newest["voter_id"] == world["vid"]
+    assert newest["owner_id"] == str(world["o"].id) and newest["voter_id"] is None
     assert newest["changed_by"] == "super_admin@example.com"
     assert newest["before"]["intent"] == "AGREE" and newest["after"]["intent"] == "DISAGREE"
     assert newest["before"]["document_verified"] is True
@@ -128,8 +129,10 @@ def test_consent_history_filters_and_paging(sclient, as_role, world):
     assert sclient.get(CH, params={"intent": "AGREE"}).json()["total"] == 2
     assert sclient.get(CH, params={"changed_by": "ADMIN@example.com"}).json()["total"] == 1
     assert sclient.get(CH, params={"changed_by": "nobody@example.com"}).json()["total"] == 0
-    assert sclient.get(CH, params={"voter_id": world["vid"]}).json()["total"] == 3
+    assert sclient.get(CH, params={"owner_id": str(world["o"].id)}).json()["total"] == 3
+    assert sclient.get(CH, params={"voter_id": world["vid"]}).json()["total"] == 0  # per owner now
     assert sclient.get(CH, params={"voter_id": "nope"}).json()["total"] == 0
+    assert sclient.get(CH, params={"owner_id": "not-a-uuid"}).status_code == 422
     assert sclient.get(CH, params={"date_from": "2000-01-01", "date_to": "2000-01-02"}).json()["total"] == 0
     assert sclient.get(CH, params={"date_from": "2000-01-01"}).json()["total"] == 3
     p1 = sclient.get(CH, params={"page": 1, "page_size": 2}).json()
@@ -140,14 +143,14 @@ def test_consent_history_filters_and_paging(sclient, as_role, world):
     assert sclient.get(CH, params={"page_size": 500}).status_code == 422
 
 
-def test_superseded_history_row_is_flagged(sclient, as_role, world, db_session):
+def test_deactivating_the_unit_keeps_the_owner_history(sclient, as_role, world, db_session):
+    """(0012) deleting the last ownership deactivates the unit; the consent and its history stay
+    with the OWNER (no superseded row: nothing has to be re-entered)."""
     csrf = as_role("ADMIN")
-    # deleting the last ownership supersedes the voter unit
     r = sclient.delete(f"/api/admin/people/ownerships/{world['ownerships'][0]}", headers={H: csrf})
     assert r.status_code == 204
-    rows = sclient.get(CH, params={"voter_id": world["vid"]}).json()["items"]
-    assert rows[0]["superseded"] is True and rows[0]["changed_by"] is None
-    assert all(r["superseded"] is False for r in rows[1:])
+    rows = sclient.get(CH, params={"owner_id": str(world["o"].id)}).json()["items"]
+    assert len(rows) == 3 and all(r["superseded"] is False for r in rows)
     assert db_session.scalars(select(ConsentHistory)).all()
 
 

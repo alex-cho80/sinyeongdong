@@ -12,7 +12,7 @@ from app.models import (
     Building,
     BuildingUnit,
     ConsentHistory,
-    ConsentRecord,
+    OwnerConsent,
     ImportBatch,
     Owner,
     Ownership,
@@ -411,7 +411,7 @@ def test_contact_encrypted_for_admin_and_never_echoed(sclient, login_as, up, db_
 # ---- consents ----------------------------------------------------------------
 @pytest.fixture
 def voters(db_session, make_user):
-    """Two voter units with consent records; returns (voter_ids, record)."""
+    """Two owners with land (one consent record each, 0012); returns their owner ids."""
     p1, p2 = Parcel(pnu=pnu(1)), Parcel(pnu=pnu(2))
     o1, o2 = Owner(kind="PRIVATE", display_name="Owner A"), Owner(kind="PRIVATE", display_name="Owner B")
     db_session.add_all([p1, p2, o1, o2])
@@ -422,16 +422,16 @@ def voters(db_session, make_user):
     ])
     db_session.flush()
     svc.rebuild_voter_units(db_session)
-    return [r.voter_id for r in db_session.scalars(select(VoterUnitRow).order_by(VoterUnitRow.voter_id))]
+    return [str(o1.id), str(o2.id)]
 
 
-def consents_csv(rows, header=("voter_id", "intent", "document_submitted", "confirmed_on", "method", "note")):
+def consents_csv(rows, header=("owner_id", "intent", "document_submitted", "confirmed_on", "method", "note")):
     return csv_bytes(list(header), rows)
 
 
-def rec(db, vid):
+def rec(db, oid):
     return db.scalars(
-        select(ConsentRecord).where(ConsentRecord.voter_id == vid)
+        select(OwnerConsent).where(OwnerConsent.owner_id == oid)
         .execution_options(populate_existing=True)
     ).one()
 
@@ -455,7 +455,7 @@ def test_consents_import_updates_and_resets_verification(
     assert b.intent.value == "AGREE" and b.document_submitted and not b.document_verified
     assert b.agreed_on is not None
     hist = db_session.scalars(
-        select(ConsentHistory).where(ConsentHistory.voter_id == v1, ConsentHistory.changed_by == admin.id)
+        select(ConsentHistory).where(ConsentHistory.owner_id == v1, ConsentHistory.changed_by == admin.id)
     ).all()
     assert len(hist) == 1
     assert spy_recalc["recalc"] == 1  # once for the whole batch, not per row
@@ -467,7 +467,7 @@ def test_consents_import_cannot_set_verified_or_withdrawn(
     csrf, _ = login_as("ADMIN")
     v1, _ = voters
     for col in ("document_verified", "withdrawn"):
-        c = consents_csv([[v1, "AGREE", "true", "true"]], header=("voter_id", "intent", "document_submitted", col))
+        c = consents_csv([[v1, "AGREE", "true", "true"]], header=("owner_id", "intent", "document_submitted", col))
         r = up(csrf, "consents", c)
         s = r.json()["summary"]
         assert s["valid"] == 0 and {e["field"] for e in s["errors"]} == {col}
@@ -478,7 +478,12 @@ def test_consents_import_cannot_set_verified_or_withdrawn(
 def test_consents_unknown_voter_is_row_error_and_roles(sclient, login_as, up, make_user, full_login):
     csrf, _ = login_as("ADMIN")
     s = up(csrf, "consents", consents_csv([["V-NOPE", "AGREE", "", "", "", ""]])).json()["summary"]
-    assert s["valid"] == 0 and s["errors"][0]["field"] == "voter_id"
+    assert s["valid"] == 0 and s["errors"][0]["field"] == "owner_id"
+    zero = "00000000-0000-0000-0000-000000000000"
+    s = up(csrf, "consents", consents_csv([[zero, "AGREE", "", "", "", ""]])).json()["summary"]
+    assert s["valid"] == 0 and s["errors"][0]["field"] == "owner_id"
+    s = up(csrf, "consents", consents_csv([["AGREE"]], header=("intent",))).json()["summary"]
+    assert s["valid"] == 0 and s["errors"][0]["field"] == "owner_key"
     de = full_login(make_user("de2@example.com", role="DATA_ENTRY"))
     assert up(de, "consents", consents_csv([["V-1", "AGREE", "", "", "", ""]])).status_code == 403
     assert up(de, "parcels", parcels_csv()).status_code == 201
@@ -507,7 +512,7 @@ def test_consents_rollback_restores_previous_values(sclient, login_as, up, db_se
     assert a.confirmed_on is None and a.note is None
     assert rec(db_session, v2).intent.value == "UNKNOWN"
     hist = db_session.scalars(
-        select(ConsentHistory).where(ConsentHistory.voter_id == v1).order_by(ConsentHistory.created_at.desc())
+        select(ConsentHistory).where(ConsentHistory.owner_id == v1).order_by(ConsentHistory.created_at.desc())
     ).first()
     assert hist.after.get("rollback_of_batch") == bid and hist.changed_by == admin.id
     assert spy_recalc["recalc"] == 1
@@ -519,7 +524,7 @@ def test_consents_rollback_conflict_when_edited_since(sclient, login_as, up, db_
     bid = up(csrf, "consents", consents_csv([[v1, "AGREE", "", "", "", ""], [v2, "AGREE", "", "", "", ""]])).json()["id"]
     approve(sclient, csrf, bid)
     version = rec(db_session, v1).version
-    r = sclient.put(f"/api/admin/consents/{v1}", json={"intent": "DISAGREE", "version": version}, headers={H: csrf})
+    r = sclient.put(f"/api/admin/consents/owners/{v1}", json={"intent": "DISAGREE", "version": version}, headers={H: csrf})
     assert r.status_code == 200, r.text
     assert rollback(sclient, csrf, bid).status_code == 409
     assert rec(db_session, v2).intent.value == "AGREE"
@@ -822,3 +827,17 @@ def test_rollback_integrity_error_maps_to_409(sclient, login_as, up, db_session,
     assert r.status_code == 409 and r.json()["detail"] == "rollback_conflict"
     assert count(db_session, Parcel) == 2
     assert db_session.get(ImportBatch, bid).status.value == "APPROVED"
+
+
+def test_a_consent_batch_from_before_0012_cannot_be_rolled_back(sclient, login_as, db_session):
+    """Its undo entries name voter units whose records no longer drive the rates (Ruling)."""
+    from app.models import BatchStatus
+
+    csrf, admin = login_as("ADMIN")
+    b = ImportBatch(kind="consents", filename="old.csv", status=BatchStatus.APPROVED,
+                    summary={"rows": 1}, created_by=admin.id,
+                    undo={"consents": [{"voter_id": "V-old", "before": {}, "after_version": 2}]})
+    db_session.add(b)
+    db_session.commit()
+    r = rollback(sclient, csrf, str(b.id))
+    assert r.status_code == 409 and "0012" in r.text

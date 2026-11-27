@@ -23,11 +23,13 @@ def test_recalc_rebuilds_recalculates_audits_and_prints(db_session, capsys):
     out = capsys.readouterr().out
     assert "active voter units: 3" in out
     assert "superseded: 1" in out
-    assert "denominator: 3" in out and "provisional: True" in out
+    assert "building denominator: 0" in out and "land denominator: 3" in out
+    assert "provisional: True" in out
     assert db.get(VoterUnitRow, db.scalar(select(VoterUnitRow.id).where(
         VoterUnitRow.voter_id == "V-stale"))).active is False
     snap = db.scalars(select(CalculationSnapshot)).one()
-    assert snap.result["denominator"] == 3
+    assert snap.result["land_rate"]["denominator"] == 3
+    assert snap.result["building_rate"]["denominator"] == 0
     (a,) = db.scalars(select(AuditLog).where(AuditLog.action == "calc.recalc")).all()
     assert a.actor_id is None and a.detail["active_units"] == 3 and a.detail["via"] == "cli"
 

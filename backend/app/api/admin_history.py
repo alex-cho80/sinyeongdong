@@ -44,6 +44,7 @@ def _actor_filter(db: Session, column, email: str | None):
 @router.get("/consents")
 def consent_history(
     voter_id: str | None = Query(default=None, max_length=64),
+    owner_id: uuid.UUID | None = None,
     intent: Intent | None = None,
     changed_by: str | None = Query(default=None, max_length=320),
     date_from: date | None = None,
@@ -56,6 +57,8 @@ def consent_history(
     stmt = select(ConsentHistory)
     if voter_id:
         stmt = stmt.where(ConsentHistory.voter_id == voter_id)
+    if owner_id is not None:  # (0012) per-owner consent history
+        stmt = stmt.where(ConsentHistory.owner_id == owner_id)
     if intent is not None:
         stmt = stmt.where(ConsentHistory.after["intent"].astext == intent.value)
     if (cond := _actor_filter(db, ConsentHistory.changed_by, changed_by)) is not None:
@@ -72,7 +75,12 @@ def consent_history(
         after = r.after or {}
         items.append({
             "id": str(r.id),
+            # (0012) owner_id: a per-owner consent row; voter_id alone: a legacy unit row; both:
+            # the 0012 migration copy of a legacy record to the owner
             "voter_id": r.voter_id,
+            "owner_id": str(r.owner_id) if r.owner_id else None,
+            "migrated_from": after.get("migrated_from_voter_id"),
+            "removed": bool(after.get("removed")),
             "changed_at": r.changed_at.isoformat(),
             "changed_by": who.get(r.changed_by),
             "before": _consent_state(r.before),

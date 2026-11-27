@@ -132,9 +132,9 @@ def seed_world(db, sclient, make_user, full_login) -> World:
     w.user_id = admin.id
     # consent edit (writes history rows) + ownership edit (ownership history)
     r = sclient.get("/api/admin/consents", headers={H: csrf})
-    item = r.json()["items"][0]
-    r = sclient.put(f"/api/admin/consents/{item['voter_id']}",
-                    json={"intent": "AGREE", "note": "확인함", "version": item["version"]},
+    member = r.json()["items"][0]["members"][0]  # (0012) consent is per owner
+    r = sclient.put(f"/api/admin/consents/owners/{member['owner_id']}",
+                    json={"intent": "AGREE", "note": "확인함", "version": member["version"]},
                     headers={H: csrf})
     assert r.status_code == 200, r.text
     r = sclient.put(f"/api/admin/people/ownerships/{own_a.id}",

@@ -8,7 +8,7 @@ Design notes
   column is reduced to ``[{row, errors}]`` so no personal data is retained.
 - parcels/buildings/owners/ownerships are create-only (existing keys are
   reported as duplicates and skipped). consents update existing records through
-  ``set_consent`` and can never set ``document_verified`` (a ``withdrawn`` column is
+  ``set_owner_consent`` (per owner, 0012) and can never set ``document_verified`` (a ``withdrawn`` column is
   refused too: withdrawal is an ordinary intent change, there is no such field).
 - approve runs in ONE transaction: all rows, the batch status, the audit row and
   a single ``hooks.after_data_change`` (rebuild + recalculate). Any failure rolls
@@ -45,11 +45,11 @@ from app.models import (
     BuildingParcel,
     BuildingUnit,
     ConsentHistory,
-    ConsentRecord,
     District,
     DistrictParcel,
     ImportBatch,
     Owner,
+    OwnerConsent,
     Ownership,
     OwnershipHistory,
     Parcel,
@@ -112,9 +112,12 @@ SPEC: dict[str, dict[str, set[str]]] = {
     },
     # district_id is NOT a column: the batch gets it from the upload form field.
     "district_parcels": {"required": {"pnu"}, "optional": {"included_area_m2"}},
+    # (0012) consent is per OWNER: each row names the owner by owner_key (the imported owner's
+    # external key) or owner_id (exactly one of the two per row)
     "consents": {
-        "required": {"voter_id"},
-        "optional": {"intent", "document_submitted", "confirmed_on", "method", "note"},
+        "required": set(),
+        "optional": {"owner_key", "owner_id", "intent", "document_submitted", "confirmed_on",
+                     "method", "note"},
     },
 }
 # Columns that are rejected (row error) whatever the file says.
@@ -431,16 +434,26 @@ def _validate_ownership(rec):
 
 
 def _validate_consent(rec):
-    vid = rec.get("voter_id", "")
-    if not vid or len(vid) > 64:
-        raise _Errors([["voter_id", "voter_id is required (max 64 characters)"]])
-    fields = {k: v for k, v in rec.items() if k != "voter_id"}
+    key, oid = rec.get("owner_key", ""), rec.get("owner_id", "")
+    if bool(key) == bool(oid):
+        raise _Errors([["owner_key", "exactly one of owner_key or owner_id is required"]])
+    if key and len(key) > 100:
+        raise _Errors([["owner_key", "owner_key is too long (max 100 characters)"]])
+    if oid:
+        try:
+            oid = str(uuid.UUID(oid))
+        except ValueError:
+            raise _Errors([["owner_id", "owner_id must be a UUID"]]) from None
+    fields = {k: v for k, v in rec.items() if k not in ("owner_key", "owner_id")}
     try:
         p = ConsentPatch.model_validate({**fields, "version": 1})
     except ValidationError as e:
         raise _Errors(_pyd_errors(e)) from None
     data = p.model_dump(mode="json", exclude_unset=True, exclude={"version"})
-    data["voter_id"] = vid
+    if key:
+        data["owner_key"] = key
+    else:
+        data["owner_id"] = oid
     return data, None
 
 
@@ -483,7 +496,7 @@ def _row_key(kind: str, data: dict):
     if kind == "owners":
         return data["owner_key"]
     if kind == "consents":
-        return data["voter_id"]
+        return data.get("owner_key") or data.get("owner_id")
     return (data["owner_key"], data["asset_type"], data.get("pnu"), data.get("register_id"),
             data.get("dong"), data.get("ho"))
 
@@ -679,25 +692,23 @@ def _check_against_db(
                 seen.add(r)
             else:
                 seen.add(r)
-    else:  # consents
-        active: dict[str, bool] = {}
-        for chunk in _chunked({e["data"]["voter_id"] for e in live}):
-            active.update({v: a for v, a in db.execute(
-                select(ConsentRecord.voter_id, VoterUnitRow.active)
-                .join(VoterUnitRow, VoterUnitRow.voter_id == ConsentRecord.voter_id)
-                .where(ConsentRecord.voter_id.in_(chunk)))})
+    else:  # consents (per owner, 0012)
+        resolved = resolve_consent_owners(db, [e["data"] for e in live])
+        counted = _owners_in_units(db, {o for o in resolved.values() if o})
         seen = set()
         for e in live:
-            vid = e["data"]["voter_id"]
-            if vid not in active:
-                e["errors"].append(["voter_id", "unknown voter_id"])
-            elif not active[vid]:
-                e["errors"].append(["voter_id", "voter unit is no longer active"])
+            ref = e["data"].get("owner_key") or e["data"].get("owner_id")
+            oid = resolved.get(ref)
+            col = "owner_key" if "owner_key" in e["data"] else "owner_id"
+            if oid is None:
+                e["errors"].append([col, "unknown owner"])
+            elif oid not in counted:
+                e["errors"].append([col, "owner has no consent target (no in-scope ownership)"])
                 e["conflict"] = True
-            elif vid in seen:
-                e["errors"].append(["voter_id", "voter_id appears more than once in the file"])
+            elif oid in seen:
+                e["errors"].append([col, "owner appears more than once in the file"])
                 e["conflict"] = True
-            seen.add(vid)
+            seen.add(oid)
 
 
 SOURCE_MAX = 500
@@ -1000,29 +1011,57 @@ def _restore_parcel_list(db: Session, undo_list: dict | None) -> str:
     return outcome
 
 
+def resolve_consent_owners(db: Session, rows: list[dict]) -> dict[str, str | None]:
+    """owner_key / owner_id reference -> owner id (str) or None when unknown."""
+    keys = {r["owner_key"] for r in rows if r.get("owner_key")}
+    ids = {r["owner_id"] for r in rows if r.get("owner_id")}
+    out: dict[str, str | None] = {k: None for k in keys | ids}
+    for chunk in _chunked(keys):
+        for k, i in db.execute(select(Owner.external_key, Owner.id).where(Owner.external_key.in_(chunk))):
+            out[k] = str(i)
+    for chunk in _chunked(ids):
+        for (i,) in db.execute(select(Owner.id).where(Owner.id.in_([uuid.UUID(x) for x in chunk]))):
+            out[str(i)] = str(i)
+    return out
+
+
+def _owners_in_units(db: Session, owner_ids: set[str]) -> set[str]:
+    """Owners that belong to an ACTIVE population unit (their consent counts somewhere)."""
+    if not owner_ids:
+        return set()
+    found: set[str] = set()
+    for owners in db.scalars(select(VoterUnitRow.owner_ids).where(
+            VoterUnitRow.active.is_(True), VoterUnitRow.population.is_not(None))):
+        found.update(o for o in owners if o in owner_ids)
+    return found
+
+
 def _apply_consents(db, batch, actor, rows, undo: dict):
     entries = []
     applied = unchanged = skipped = 0
+    resolved = resolve_consent_owners(db, [r["data"] for r in rows])
     for r in rows:
         data = dict(r["data"])
-        vid = data.pop("voter_id")
+        ref = data.pop("owner_key", None) or data.pop("owner_id", None)
+        data.pop("owner_id", None)
+        oid = resolved.get(ref)
         if not data:
             unchanged += 1
             continue
-        rec = svc._lock_record(db, vid)
+        rec = svc._lock_owner_consent(db, uuid.UUID(oid)) if oid else None
         if rec is None:
             skipped += 1
             continue
-        before = svc.record_state(rec)
+        before = svc.owner_consent_state(rec)
         try:
             patch = ConsentPatch.model_validate({**data, "version": rec.version})
             # Same rules as the interactive path (history, audit, verification reset),
             # but the single recalculation happens once for the whole batch.
-            svc.set_consent(db, vid, patch, rec.version, actor.id, recalc=False)
+            svc.set_owner_consent(db, uuid.UUID(oid), patch, rec.version, actor.id, recalc=False)
         except (svc.ConsentConflict, svc.ConsentInvalid, svc.StaleVersion):
             skipped += 1
             continue
-        entries.append({"voter_id": vid, "before": before, "after_version": rec.version})
+        entries.append({"owner_id": oid, "before": before, "after_version": rec.version})
         applied += 1
     undo["consents"] = entries
     return {"applied": applied, "skipped_unresolved": skipped, "unchanged": unchanged}
@@ -1164,13 +1203,19 @@ def approve_batch(db: Session, batch_id: uuid.UUID, actor: User, skip_error_rows
 
 # ---- rollback -----------------------------------------------------------------------------------
 def _human_consent_owner_ids(db: Session) -> set[str]:
+    """Owners with a consent edit made by a person: per-owner history (0012) or, for legacy
+    rows, the owners of a voter unit with such history."""
     rows = db.scalars(
         select(VoterUnitRow.owner_ids)
         .join(ConsentHistory, ConsentHistory.voter_id == VoterUnitRow.voter_id)
         .where(ConsentHistory.changed_by.is_not(None))
         .distinct()
     )
-    return {str(o) for ids in rows for o in ids}
+    out = {str(o) for ids in rows for o in ids}
+    out |= {str(o) for o in db.scalars(
+        select(ConsentHistory.owner_id).where(ConsentHistory.owner_id.is_not(None),
+                                              ConsentHistory.changed_by.is_not(None)).distinct())}
+    return out
 
 
 def _referenced(db: Session, model_col, ids: list, extra=None) -> set:
@@ -1247,6 +1292,11 @@ def _rollback_created(db, batch, actor, rows, removable) -> int:
                 ownership_id=o.id, before=_own_snapshot(o), after=None, changed_by=actor.id))
         db.flush()
     model = _MODELS[kind]
+    if kind == "owners":
+        # (0012) the rebuild gave each owner an UNKNOWN consent record; owners with a human
+        # consent edit are refused above (has_consent_history), so these are untouched defaults
+        for chunk in _chunked(ids):
+            db.execute(delete(OwnerConsent).where(OwnerConsent.owner_id.in_(chunk)))
     for chunk in _chunked(ids):
         db.execute(delete(model).where(model.id.in_(chunk)))
     db.flush()
@@ -1306,30 +1356,23 @@ def _rollback_district_parcels(db: Session, batch: ImportBatch) -> tuple[list[di
     return conflicts, removable_links, removable_stubs
 
 
-def _joint_before(b: dict) -> tuple[int | None, int | None]:
-    """Co-owner counts from a stored before-state. Batches approved before migration 0003
-    stored ``joint_agree_ratio`` (6-decimal string): converted like the migration did."""
-    if "joint_total_count" in b:
-        return b.get("joint_agree_count"), b.get("joint_total_count")
-    raw = b.get("joint_agree_ratio")
-    if raw is None:
-        return None, None
-    f = Fraction(Decimal(raw)).limit_denominator(1000)
-    return f.numerator, f.denominator
+LEGACY_CONSENT_BATCH = (
+    "this consent batch was approved before per-owner consent (migration 0012) and changed "
+    "voter-unit records that no longer drive the rates; it cannot be rolled back")
 
 
 def _restore_consents(db, batch, actor) -> tuple[int, list[dict]]:
     restored, conflicts = 0, []
     for entry in (batch.undo or {}).get("consents", []):
-        vid = entry["voter_id"]
-        rec = svc._lock_record(db, vid)
+        oid = uuid.UUID(entry["owner_id"])
+        rec = svc._lock_owner_consent(db, oid)
         if rec is None:
             continue
         if rec.version != entry["after_version"]:
-            conflicts.append({"table": "consents", "id": vid, "reason": "edited_since_import"})
+            conflicts.append({"table": "consents", "id": str(oid), "reason": "edited_since_import"})
             continue
         b = entry["before"]
-        now = svc.record_state(rec)
+        now = svc.owner_consent_state(rec)
         rec.intent = Intent(b["intent"])
         rec.document_submitted = b["document_submitted"]
         rec.document_verified = b["document_verified"]
@@ -1337,11 +1380,11 @@ def _restore_consents(db, batch, actor) -> tuple[int, list[dict]]:
         rec.method = b["method"]
         rec.note = b["note"]
         rec.agreed_on = date.fromisoformat(b["agreed_on"]) if b["agreed_on"] else None
-        rec.joint_agree_count, rec.joint_total_count = _joint_before(b)
         rec.updated_by = actor.id
         db.flush()
-        svc._history(
-            db, vid, now, {**svc.record_state(rec), "rollback_of_batch": str(batch.id)}, actor.id)
+        svc.owner_history(
+            db, oid, now, {**svc.owner_consent_state(rec), "rollback_of_batch": str(batch.id)},
+            actor.id)
         restored += 1
     return restored, conflicts
 
@@ -1353,12 +1396,15 @@ def rollback_batch(db: Session, batch_id: uuid.UUID, actor: User, force_partial:
         if batch.status != BatchStatus.APPROVED:
             raise ImportConflict("only an APPROVED batch can be rolled back")
         if batch.kind == "consents":
+            entries = (batch.undo or {}).get("consents", [])
+            if any("owner_id" not in e for e in entries):
+                raise ImportConflict(LEGACY_CONSENT_BATCH)
             # Conflicts are detected before anything is restored.
             conflicts = [
-                {"table": "consents", "id": e["voter_id"], "reason": "edited_since_import"}
-                for e in (batch.undo or {}).get("consents", [])
-                if (rec := db.scalar(select(ConsentRecord.version).where(
-                    ConsentRecord.voter_id == e["voter_id"]))) is not None
+                {"table": "consents", "id": e["owner_id"], "reason": "edited_since_import"}
+                for e in entries
+                if (rec := db.scalar(select(OwnerConsent.version).where(
+                    OwnerConsent.owner_id == uuid.UUID(e["owner_id"])))) is not None
                 and rec != e["after_version"]
             ]
             if conflicts and not force_partial:

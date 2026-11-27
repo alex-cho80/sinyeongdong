@@ -40,7 +40,7 @@ def official(db_session):
     owners = [f.owner(db, f"소유자{i}") for i in range(5)]
     parcels = [f.parcel(db, f"{i + 1}" * 19, o) for i, o in enumerate(owners)]
     f.official_list(db, *parcels)
-    f.approve_policy(db)
+    f.approve_policy_land(db, land=(1, 2))  # (0012) these owners hold land: a land target too
     f.rebuild_and_recalc(db)
     f.agree_all_verified(db)
     snap = svc.recalculate(db)
@@ -62,7 +62,7 @@ def _public(sclient):
 
 def test_creating_a_building_on_a_listed_parcel_makes_the_result_provisional(
         sclient, csrf, official, db_session):
-    assert _public(sclient)["official_status"] == "OFFICIAL"
+    assert _public(sclient)["land"]["status"] == "OFFICIAL"
     r = sclient.post(f"{A}/buildings", headers={H: csrf}, json={
         "register_id": "R-NEW", "parcel_ids": [str(official["parcels"][0].id)]})
     assert r.status_code == 201, r.text
@@ -70,7 +70,7 @@ def test_creating_a_building_on_a_listed_parcel_makes_the_result_provisional(
     assert snap.id != official["snap"].id
     assert snap.result["provisional"] is True
     assert snap.result["unverified_breakdown"]["buildings_without_ownership"] == 1
-    assert _public(sclient)["official_status"] == "PROVISIONAL"
+    assert _public(sclient)["land"]["status"] == "PROVISIONAL"
 
 
 def test_creating_a_unit_makes_the_result_provisional(sclient, csrf, official, db_session):
@@ -82,7 +82,7 @@ def test_creating_a_unit_makes_the_result_provisional(sclient, csrf, official, d
     snap = svc.latest_snapshot(db_session)
     assert snap.result["provisional"] is True
     assert snap.result["unverified_breakdown"]["units_without_ownership"] == 1
-    assert _public(sclient)["official_status"] == "PROVISIONAL"
+    assert _public(sclient)["land"]["status"] == "PROVISIONAL"
 
 
 def test_linking_a_building_to_a_listed_parcel_recalculates(sclient, csrf, official, db_session):
@@ -152,7 +152,7 @@ ALLOW: dict[tuple[str, str], str] = {
 
 # Service functions that call the hook on behalf of a route (checked below too).
 DELEGATES = {
-    "set_consent": "app.services.consent_service",  # consent edit: recalculate (units unchanged)
+    "set_owner_consent": "app.services.consent_service",  # consent edit: recalculate (units unchanged)
     "approve_batch": "app.services.import_service",
     "rollback_batch": "app.services.import_service",
     "run_sync": "app.integrations.runner",
@@ -191,7 +191,7 @@ def test_delegates_call_the_hook():
     for name, mod in DELEGATES.items():
         fn = getattr(importlib.import_module(mod), name)
         src = inspect.getsource(fn)
-        if name == "set_consent":
+        if name == "set_owner_consent":
             assert "recalculate(db)" in src, name
         else:
             assert _calls_hook(fn), f"{mod}.{name} must call hooks.after_data_change"

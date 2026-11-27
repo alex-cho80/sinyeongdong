@@ -50,43 +50,43 @@ def _world(db):
 def test_no_official_list_forces_provisional_even_when_everything_is_verified(db_session):
     db = db_session
     _world(db)
-    f.approve_policy(db)
+    f.approve_policy_land(db)
     f.rebuild_and_recalc(db)
     f.agree_all_verified(db)
     snap = svc.recalculate(db)
     r = snap.result
-    assert r["denominator"] == 5 and r["official_agree"] == 5
+    assert r["land_rate"]["denominator"] == 5 and r["land_rate"]["official_agree"] == 5
     assert r["provisional"] is True
     assert "OFFICIAL_LIST_MISSING" in r["reasons"]
     assert "OFFICIAL_LIST_MISSING" in r["blockers"]
-    assert r["official_rate"] is None and r["target_reached"] is None
+    assert r["land_rate"]["official_rate"] is None and r["land_rate"]["target_reached"] is None
 
 
 def test_with_the_list_the_same_world_becomes_official(db_session):
     db = db_session
     _owners, parcels = _world(db)
     f.official_list(db, *parcels)
-    f.approve_policy(db)
+    f.approve_policy_land(db)
     f.rebuild_and_recalc(db)
     f.agree_all_verified(db)
     r = svc.recalculate(db).result
     assert r["provisional"] is False, r["reasons"]
     assert r["blockers"] == []
-    assert r["official_rate"] == {"num": 1, "den": 1}
+    assert r["land_rate"]["official_rate"] == {"num": 1, "den": 1}
 
 
 def test_off_list_owner_does_not_change_the_denominator(db_session):
     db = db_session
     _owners, parcels = _world(db)
     f.official_list(db, *parcels)
-    f.approve_policy(db)
-    before = f.rebuild_and_recalc(db).result["denominator"]
+    f.approve_policy_land(db)
+    before = f.rebuild_and_recalc(db).result["land_rate"]["denominator"]
     outsider = f.owner(db, "구역밖")
     off = f.parcel(db, "9" * 19, outsider)
     # unverified ownership outside the list must not block either
     f.own(db, outsider, AssetType.LAND, f.parcel(db, "8" * 19), verified=False)
     r = f.rebuild_and_recalc(db).result
-    assert r["denominator"] == before == 5
+    assert r["land_rate"]["denominator"] == before == 5
     assert r["unverified_breakdown"]["unverified_ownerships"] == 0
     assert r["unverified_breakdown"]["parcels_without_ownership"] == 0
     assert r["data_source"]["ownerships_outside_scope"] == 2
@@ -121,8 +121,8 @@ def test_building_with_one_listed_parcel_is_in_scope(db_session):
     r = f.rebuild_and_recalc(db).result
     scope = in_scope_assets(db)
     assert b.id in scope.building_ids and u.id in scope.unit_ids
-    # owner 0 (listed lot) + unit owner; owners 1..4 own off-list lots now
-    assert r["denominator"] == 2
+    # owner 0 (listed lot) -> 토지; the unit owner -> 건물; owners 1..4 own off-list lots now
+    assert r["land_rate"]["denominator"] == 1 and r["building_rate"]["denominator"] == 1
     assert r["unverified_breakdown"]["parcels_without_ownership"] == 0
 
 

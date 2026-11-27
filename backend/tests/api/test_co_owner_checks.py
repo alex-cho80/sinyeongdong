@@ -47,8 +47,8 @@ def test_co_owner_count_mismatch_is_a_warning_and_never_changes_a_rate(sclient, 
     before = _recalc(db_session).result
     _ref(db_session, p, 2, "INDIVIDUAL")
     after = _recalc(db_session).result
-    for k in ("intent_agree", "denominator", "agree_incomplete_joint", "counts_by_intent"):
-        assert before.get(k) == after.get(k), k
+    for k in ("building_rate", "land_rate"):
+        assert before[k] == after[k], k
     s = _summary(sclient)["co_owner_count_mismatch"]
     assert s["severity"] == "warning" and s["count"] == 1
     (row,) = sclient.get(f"{V}/co_owner_count_mismatch").json()["items"]
@@ -59,20 +59,19 @@ def test_co_owner_count_mismatch_is_a_warning_and_never_changes_a_rate(sclient, 
     assert item["parcel_co_owner_counts"] == [2]
 
 
-def test_matching_count_but_stale_joint_total_is_listed_and_match_is_not(sclient, admin, db_session):
+def test_matching_count_is_not_listed_and_a_changed_register_count_is(sclient, admin, db_session):
     owners, p = _co_owned(db_session, 3)
     f.official_list(db_session, p)
     _ref(db_session, p, 3, "INDIVIDUAL")
     _recalc(db_session)
     assert _summary(sclient)["co_owner_count_mismatch"]["count"] == 0
-    vid = _vid_of(db_session, owners[0])
-    r = sclient.put(f"/api/admin/consents/{vid}", headers={H: admin},
-                    json={"intent": "AGREE", "joint_agree_count": 3, "joint_total_count": 3, "version": 1})
+    r = sclient.put(f"/api/admin/consents/owners/{owners[0].id}", headers={H: admin},
+                    json={"intent": "AGREE", "version": 1})
     assert r.status_code == 200, r.text
     _ref(db_session, p, 4, "INDIVIDUAL")  # the register now says 4 공유인
     db_session.commit()
     (row,) = sclient.get(f"{V}/co_owner_count_mismatch").json()["items"]
-    assert (row["owner_count"], row["joint_total_count"], row["co_owner_count"]) == (3, 3, 4)
+    assert (row["owner_count"], row["parcel_owner_count"], row["co_owner_count"]) == (3, 3, 4)
 
 
 def test_no_reference_or_no_data_never_warns(sclient, admin, db_session):

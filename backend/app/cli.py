@@ -71,7 +71,9 @@ def recalc(db: Session) -> int:
         "superseded": len(active_before - active_after),
         "inactive_total": int(db.scalar(select(func.count()).select_from(VoterUnitRow)
                                         .where(VoterUnitRow.active.is_(False))) or 0),
-        "denominator": r.get("denominator"),
+        # (0012) two populations, never a combined denominator
+        "building_denominator": (r.get("building_rate") or {}).get("denominator"),
+        "land_denominator": (r.get("land_rate") or {}).get("denominator"),
         "provisional": r.get("provisional"),
         "reasons": r.get("reasons"),
     }
@@ -80,7 +82,8 @@ def recalc(db: Session) -> int:
     print("Recalculated.")
     print(f"active voter units: {detail['active_units']} (new: {detail['new_units']}, "
           f"superseded: {detail['superseded']}, inactive total: {detail['inactive_total']})")
-    print(f"denominator: {detail['denominator']}  provisional: {detail['provisional']}")
+    print(f"building denominator: {detail['building_denominator']}  "
+          f"land denominator: {detail['land_denominator']}  provisional: {detail['provisional']}")
     print(f"reasons: {', '.join(detail['reasons'] or []) or '-'}")
     return 0
 

@@ -90,7 +90,8 @@ def _approve(db, target="0.5"):
     db.add(ConsentPolicy(
         version=1, approved=True, target_num=t.numerator, target_den=t.denominator,
         target_op="GTE", joint_num=3, joint_den=4, area_requirement_applies=False,
-        law_refs=["test"],
+        law_refs=["test"], land_target_num=t.numerator, land_target_den=t.denominator,
+        land_target_op="GTE",
     ))
     db.flush()
 
@@ -159,12 +160,12 @@ def test_snapshot_records_the_breakdown(db_session):
 
 # ---- API / public summary ------------------------------------------------------
 def _agree_all(sclient, csrf, db):
-    from app.models import VoterUnitRow
+    from app.models import OwnerConsent
     from sqlalchemy import select
 
     last = None
-    for vid in db.scalars(select(VoterUnitRow.voter_id).where(VoterUnitRow.active.is_(True))):
-        last = sclient.put(f"/api/admin/consents/{vid}", headers={H: csrf}, json={
+    for oid in db.scalars(select(OwnerConsent.owner_id)):  # (0012) per owner
+        last = sclient.put(f"/api/admin/consents/owners/{oid}", headers={H: csrf}, json={
             "intent": "AGREE", "document_submitted": True, "document_verified": True,
             "version": 1})
         assert last.status_code == 200, last.text
@@ -184,10 +185,11 @@ def test_building_gap_keeps_public_summary_provisional(sclient, login_as, db_ses
     csrf = login_as("SUPER_ADMIN")
     s = _agree_all(sclient, csrf, db_session)
     assert s["provisional"] is True and "UNVERIFIED_ASSETS" in s["reasons"]
-    assert s["target_reached"] is None and s["additional_needed"] is None
+    for k in ("building_rate", "land_rate"):
+        assert s[k]["target_reached"] is None and s[k]["additional_needed"] is None
     assert s["unverified_breakdown"]["buildings_without_ownership"] == 1
-    pub = sclient.get("/api/public/summary").json()
-    assert pub["official_status"] == "PROVISIONAL"
+    pub = sclient.get("/api/public/summary").json()["land"]
+    assert pub["status"] == "PROVISIONAL"
     assert pub["target_ratio"] is None and pub["additional_needed"] is None
 
     # recording the building's ownership resolves the gap -> official
@@ -201,7 +203,9 @@ def test_building_gap_keeps_public_summary_provisional(sclient, login_as, db_ses
     snap = svc.latest_snapshot(db_session)
     assert snap.result["unverified_breakdown"]["buildings_without_ownership"] == 0
     assert snap.result["provisional"] is False
-    assert sclient.get("/api/public/summary").json()["official_status"] == "OFFICIAL"
+    pub = sclient.get("/api/public/summary").json()
+    # the same person now counts in BOTH rates, with the one consent entered before
+    assert pub["land"]["status"] == "OFFICIAL" and pub["building"]["status"] == "OFFICIAL"
 
 
 def test_zero_denominator_stays_unavailable_even_with_gaps(sclient, db_session):
@@ -209,5 +213,6 @@ def test_zero_denominator_stays_unavailable_even_with_gaps(sclient, db_session):
     _approve(db_session)
     svc.recalculate(db_session)
     pub = sclient.get("/api/public/summary").json()
-    assert pub["official_status"] == "UNAVAILABLE"
-    assert pub["target_ratio"] is None
+    for k in ("building", "land"):
+        assert pub[k]["status"] == "UNAVAILABLE"
+        assert pub[k]["target_ratio"] is None

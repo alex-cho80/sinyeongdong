@@ -57,7 +57,7 @@ def test_lists_every_unit_across_buildings_with_building_label_and_counts(sclien
     assert body["summary"] == {"units": 5, "owner_missing": 4, "agree": 0}
     row = next(i for i in body["items"] if i["id"] == str(ua[0].id))
     assert (row["building_id"], row["building_name"], row["building_register_id"]) == (str(a.id), "가빌라", "R-A")
-    assert row["owners"][0]["display_name"] == "김소유" and row["consent"]["intent"] == "UNKNOWN"
+    assert row["owners"][0]["display_name"] == "김소유" and row["consent"]["result"] == "UNKNOWN"
     nameless = next(i for i in body["items"] if i["building_id"] == str(b.id))
     assert nameless["building_name"] is None and nameless["building_parcel_address"].endswith("214-40")
     # no contact leaked: no such key anywhere, and neither the value nor any phone shape in the text
@@ -80,9 +80,9 @@ def test_filters_paging_and_sorting(sclient, login_as, world):
     assert desc["items"][0]["building_id"] == str(b.id)  # R-B after R-A by register id
     assert _get(sclient, q="203")["total"] == 1
     # consent filter: set 동의 on the owned unit
-    c = assigned["items"][0]["consent"]
-    r = sclient.put(f"/api/admin/consents/{c['voter_id']}", json={"intent": "AGREE", "version": c["version"]},
-                    headers={H: csrf})
+    (m,) = assigned["items"][0]["consent"]["members"]  # (0012) per-owner consent
+    r = sclient.put(f"/api/admin/consents/owners/{m['owner_id']}",
+                    json={"intent": "AGREE", "version": m["version"]}, headers={H: csrf})
     assert r.status_code == 200, r.text
     agree = _get(sclient, intent="AGREE")
     assert [i["id"] for i in agree["items"]] == [str(ua[0].id)] and agree["summary"]["agree"] == 1

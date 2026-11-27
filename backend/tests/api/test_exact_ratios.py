@@ -8,7 +8,7 @@ from fractions import Fraction
 import pytest
 from sqlalchemy import select
 
-from app.engine.rates import ConsentInput, compute_rates
+from app.engine.rates import OwnerConsentInput, compute_rates
 from app.engine.types import Intent, OwnerKind, Policy, VoterUnit
 from app.models import AssetType, ConsentPolicy, VoterUnitRow
 from app.schemas.consent import parse_ratio
@@ -32,8 +32,7 @@ def _body(target="2/3", joint="3/4", **kw):
 def test_engine_two_thirds_of_three_needs_two():
     units = [VoterUnit(f"V{i}", (f"o{i}",), (f"a{i}",), OwnerKind.PRIVATE, False, ())
              for i in range(3)]
-    consents = [ConsentInput(voter_id=f"V{i}", intent=Intent.AGREE, document_verified=True,
-                             agreed_on=None, joint_agree_ratio=None)
+    consents = [OwnerConsentInput(owner_id=f"o{i}", intent=Intent.AGREE, document_verified=True)
                 for i in range(2)]
     exact = Policy(1, True, Fraction(2, 3), "GTE", Fraction(3, 4), False)
     r = compute_rates(units, consents, exact, 0)
@@ -85,16 +84,39 @@ def test_two_thirds_target_reached_with_two_of_three(sclient, superadmin, db_ses
     f.rebuild_and_recalc(db)
     r = sclient.put(POL, json=_body("2/3", approved=True), headers={H: superadmin})
     assert r.status_code == 201, r.text
-    vids = list(db.scalars(select(VoterUnitRow.voter_id).where(VoterUnitRow.active.is_(True))))
-    for vid in vids[:2]:
-        r = sclient.put(f"/api/admin/consents/{vid}", headers={H: superadmin}, json={
+    for o in owners[:2]:  # per-owner consent (0012); these owners hold land only
+        r = sclient.put(f"/api/admin/consents/owners/{o.id}", headers={H: superadmin}, json={
             "intent": "AGREE", "document_submitted": True, "document_verified": True,
             "version": 1})
         assert r.status_code == 200, r.text
     s = r.json()["summary"]
-    assert s["provisional"] is False, s["reasons"]
-    assert s["official_agree"] == 2 and s["additional_needed"] == 0
-    assert s["target_reached"] is True
+    # the 토지 rate: no land target in this policy -> provisional (LAND_TARGET_NOT_SET)
+    land = s["land_rate"]
+    assert land["official_agree"] == 0 or land["official_rate"] is None
+    assert "LAND_TARGET_NOT_SET" in land["reasons"]
+    assert land["intent_agree"] == 2 and land["denominator"] == 3
+
+
+def test_two_thirds_land_target_reached_with_two_of_three(sclient, superadmin, db_session):
+    db = db_session
+    owners = [f.owner(db, f"갑{i}") for i in range(3)]
+    parcels = [f.parcel(db, f"{i + 1}" * 19, o) for i, o in enumerate(owners)]
+    f.official_list(db, *parcels)
+    f.rebuild_and_recalc(db)
+    r = sclient.put(POL, json=_body("3/4", approved=True, land_target_ratio="2/3",
+                                    land_target_op="GTE"), headers={H: superadmin})
+    assert r.status_code == 201, r.text
+    assert r.json()["land_target_ratio"] == "2/3"
+    for o in owners[:2]:
+        r = sclient.put(f"/api/admin/consents/owners/{o.id}", headers={H: superadmin}, json={
+            "intent": "AGREE", "document_submitted": True, "document_verified": True,
+            "version": 1})
+        assert r.status_code == 200, r.text
+    land = r.json()["summary"]["land_rate"]
+    assert land["provisional"] is False, land["reasons"]
+    assert land["official_agree"] == 2 and land["additional_needed"] == 0
+    assert land["target_reached"] is True
+    assert land["target"] == {"num": 2, "den": 3, "op": "GTE"}
 
 
 def _co_owned_unit(db):
@@ -104,36 +126,36 @@ def _co_owned_unit(db):
     f.own(db, c, AssetType.LAND, p)
     f.official_list(db, p)
     f.rebuild_and_recalc(db)
-    (vid,) = db.scalars(select(VoterUnitRow.voter_id).where(VoterUnitRow.active.is_(True)))
-    return vid
+    (vid,) = db.scalars(select(VoterUnitRow.voter_id).where(VoterUnitRow.active.is_(True),
+                                                             VoterUnitRow.population == "LAND"))
+    return vid, (a, b, c)
 
 
 def test_joint_two_of_three_meets_a_two_thirds_threshold_exactly(sclient, superadmin, db_session):
-    vid = _co_owned_unit(db_session)
-    r = sclient.put(POL, json=_body("1/2", "2/3", approved=True), headers={H: superadmin})
+    vid, (a, b, _c) = _co_owned_unit(db_session)
+    r = sclient.put(POL, json=_body("1/2", "2/3", approved=True, land_target_ratio="1/2",
+                                    land_target_op="GTE"), headers={H: superadmin})
     assert r.status_code == 201, r.text
-    r = sclient.put(f"/api/admin/consents/{vid}", headers={H: superadmin}, json={
-        "intent": "AGREE", "document_submitted": True, "document_verified": True,
-        "joint_agree_count": 2, "joint_total_count": 3, "version": 1})
-    assert r.status_code == 200, r.text
-    row = r.json()["row"]
-    assert (row["joint_agree_count"], row["joint_total_count"]) == (2, 3)
-    assert r.json()["summary"]["official_agree"] == 1
+    for o in (a, b):  # 2 of the 3 co-owners agree (verified)
+        r = sclient.put(f"/api/admin/consents/owners/{o.id}", headers={H: superadmin}, json={
+            "intent": "AGREE", "document_submitted": True, "document_verified": True,
+            "version": 1})
+        assert r.status_code == 200, r.text
+    (unit,) = r.json()["units"]
+    assert (unit["agree_count"], unit["owner_count"], unit["threshold"]) == (2, 3, "2/3")
+    assert unit["result"] == "AGREE"
+    assert r.json()["summary"]["land_rate"]["official_agree"] == 1
     explain = sclient.get(f"/api/admin/consents/{vid}/explain").json()
     assert explain["reasons"] == ["INCLUDED"]
 
 
-def test_joint_counts_validation(sclient, superadmin, db_session):
-    vid = _co_owned_unit(db_session)
-    url = f"/api/admin/consents/{vid}"
-    for body in ({"joint_agree_count": 2}, {"joint_total_count": 3},
-                 {"joint_agree_count": 4, "joint_total_count": 3},
-                 {"joint_agree_count": 1, "joint_total_count": 0},
-                 {"joint_agree_count": "0.5", "joint_total_count": 1}):
+def test_joint_counts_are_no_longer_accepted(sclient, superadmin, db_session):
+    """0012: there are no co-owner counts to enter (each co-owner's own intent is entered)."""
+    _vid, (a, _b, _c) = _co_owned_unit(db_session)
+    url = f"/api/admin/consents/owners/{a.id}"
+    for body in ({"joint_agree_count": 2, "joint_total_count": 3},
+                 {"joint_agree_count": None, "joint_total_count": None}):
         assert sclient.put(url, headers={H: superadmin}, json={**body, "version": 1}).status_code == 422
-    r = sclient.put(url, headers={H: superadmin},
-                    json={"joint_agree_count": None, "joint_total_count": None, "version": 1})
-    assert r.status_code == 200, r.text
 
 
 def test_current_policy_uses_exact_fraction(db_session):
