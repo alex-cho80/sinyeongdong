@@ -41,8 +41,10 @@ services:
   # proxied to the backend (next.config.ts rewrites), so cookies/CSRF are same-origin and no CORS.
   frontend:
     build: ./frontend
+    restart: unless-stopped   # `next dev` can exhaust its heap after hours of hot reloads: come back by itself
     environment:
       BACKEND_URL: http://backend:8000   # server-side only, never exposed to the browser bundle
+      NODE_OPTIONS: --max-old-space-size=3072   # dev server only (default heap is ~2 GB and ran out)
     depends_on:
       - backend
     volumes:
