@@ -116,13 +116,24 @@ class DistrictParcel(IdTimestampMixin, Base):
     included_area_m2: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
 
 
+NAME_SOURCES = ("REGISTER", "API_ADDRESS", "MANUAL", "IMPORT")
+
+
 class Building(IdTimestampMixin, SourceMixin, Base):
     __tablename__ = "buildings"
-    __table_args__ = (enum_check("housing_type", HousingType), source_check())
+    __table_args__ = (
+        enum_check("housing_type", HousingType), source_check(),
+        CheckConstraint(
+            "name_source IS NULL OR name_source IN ('REGISTER', 'API_ADDRESS', 'MANUAL', 'IMPORT')",
+            name="name_source"),
+    )
 
     register_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     mgmt_bld_no: Mapped[str | None] = mapped_column(String(64))
     name: Mapped[str | None] = mapped_column(String(200))
+    # where ``name`` came from (migration 0007): REGISTER (건축물대장), API_ADDRESS (주소 API, exact
+    # management number only), MANUAL (admin; never overwritten), IMPORT. NULL = no name.
+    name_source: Mapped[str | None] = mapped_column(String(20))
     main_use_name: Mapped[str | None] = mapped_column(String(100))
     etc_use_text: Mapped[str | None] = mapped_column(Text)
     floors: Mapped[int | None] = mapped_column(Integer)

@@ -145,8 +145,21 @@ def _parcel_ids(db: Session, building_ids: list[uuid.UUID]) -> dict[uuid.UUID, l
     return out
 
 
-def _building_out(b: Building, parcel_ids: list[uuid.UUID]) -> BuildingOut:
+def _addresses(db: Session, parcel_ids) -> dict[uuid.UUID, str]:
+    ids = list({p for p in parcel_ids})
+    if not ids:
+        return {}
+    return {i: a for i, a in db.execute(
+        select(Parcel.id, Parcel.address).where(Parcel.id.in_(ids), Parcel.address.is_not(None)))}
+
+
+def _first_address(parcel_ids: list[uuid.UUID], addresses: dict[uuid.UUID, str]) -> str | None:
+    return next((addresses[p] for p in parcel_ids if p in addresses), None)
+
+
+def _building_out(b: Building, parcel_ids: list[uuid.UUID], address: str | None = None) -> BuildingOut:
     return BuildingOut(
+        name_source=b.name_source, parcel_address=address,
         id=b.id, register_id=b.register_id, mgmt_bld_no=b.mgmt_bld_no, name=b.name,
         main_use_name=b.main_use_name, etc_use_text=b.etc_use_text, floors=b.floors,
         total_floor_area_m2=b.total_floor_area_m2, household_count=b.household_count,
@@ -183,7 +196,9 @@ def list_buildings(
         default_sort=Building.created_at.desc(), page=page, page_size=page_size,
     )
     pids = _parcel_ids(db, [b.id for b in rows])
-    return {"items": [_building_out(b, pids[b.id]) for b in rows], "total": total}
+    addrs = _addresses(db, [p for ps in pids.values() for p in ps])
+    return {"items": [_building_out(b, pids[b.id], _first_address(pids[b.id], addrs)) for b in rows],
+            "total": total}
 
 
 @router.post("/buildings", response_model=BuildingOut, status_code=201)
@@ -194,6 +209,7 @@ def create_building(
         raise HTTPException(status_code=409, detail="register_id already exists")
     parcel_ids = _check_parcels_exist(db, body.parcel_ids)
     building = Building(**body.model_dump(exclude={"parcel_ids"}), source=Source.MANUAL)
+    building.name_source = "MANUAL" if building.name else None
     apply_suggestion(building, *suggest_for_building(building))
     db.add(building)
     try:
@@ -208,7 +224,7 @@ def create_building(
     )
     hooks.after_data_change(db)
     db.commit()
-    return _building_out(building, parcel_ids)
+    return _building_out(building, parcel_ids, _first_address(parcel_ids, _addresses(db, parcel_ids)))
 
 
 def _get_building(db: Session, building_id: uuid.UUID) -> Building:
@@ -223,7 +239,8 @@ def get_building(
     building_id: uuid.UUID, _: User = Depends(READ), db: Session = Depends(get_session)
 ):
     b = _get_building(db, building_id)
-    return _building_out(b, _parcel_ids(db, [b.id])[b.id])
+    pids = _parcel_ids(db, [b.id])[b.id]
+    return _building_out(b, pids, _first_address(pids, _addresses(db, pids)))
 
 
 @router.put("/buildings/{building_id}", response_model=BuildingOut)
@@ -242,13 +259,16 @@ def update_building(
         db.add_all([BuildingParcel(building_id=b.id, parcel_id=p) for p in new_parcels])
     for k, v in changes.items():
         setattr(b, k, v)
+    if "name" in changes:  # typed by an admin: no sync may overwrite it
+        b.name_source = "MANUAL" if (b.name or "").strip() else None
     apply_suggestion(b, *suggest_for_building(b))
     db.flush()
     fields = sorted(changes) + (["parcel_ids"] if new_parcels is not None else [])
     write_audit(db, actor.id, "building.update", f"building:{b.id}", {"fields": fields})
     hooks.after_data_change(db)
     db.commit()
-    return _building_out(b, _parcel_ids(db, [b.id])[b.id])
+    pids = _parcel_ids(db, [b.id])[b.id]
+    return _building_out(b, pids, _first_address(pids, _addresses(db, pids)))
 
 
 # ---- units ------------------------------------------------------------------

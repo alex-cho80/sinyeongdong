@@ -845,6 +845,7 @@ def _apply_buildings(db, batch, actor, rows):
         b = Building(
             **BuildingCreate.model_validate(r["data"]).model_dump(exclude={"parcel_ids"}),
             source=Source.IMPORT, import_batch_id=batch.id)
+        b.name_source = "IMPORT" if b.name else None
         # Suggestion only: housing_type / housing_type_confirmed_* stay untouched.
         apply_suggestion(b, *suggest_for_building(b))
         db.add(b)

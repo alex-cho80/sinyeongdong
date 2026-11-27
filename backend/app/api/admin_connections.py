@@ -26,7 +26,7 @@ from app.integrations.redact import describe_error, scrub
 from app.integrations.registry import get_adapter
 from app.integrations.runner import SyncInProgressError, run_sync, sync_guard
 from app.integrations.templates import EXTRA_PARAM_KEYS, VERIFIED_TEMPLATES, connection_params
-from app.models import ApiConnection, ApiSyncLog, ServiceKind, User
+from app.models import ApiConnection, ApiSyncLog, Building, BuildingParcel, ServiceKind, User
 from app.services.sync_service import district_sync_lock_id, sync_district
 from app.schemas.connections import (
     ConnectionCreate,
@@ -338,6 +338,33 @@ def sync_district_endpoint(
     try:
         with sync_guard(db, district_sync_lock_id()):
             report = sync_district(db, district_id, actor.id)
+    except SyncInProgressError:
+        raise _err(409, "sync_in_progress") from None
+    except LookupError:
+        raise _err(404, "district_not_found") from None
+    return report.to_dict()
+
+
+@router.post("/fill-building-names/{district_id}")
+def fill_building_names_endpoint(
+    district_id: uuid.UUID,
+    building_id: uuid.UUID | None = None,
+    actor: User = Depends(OPERATE),
+    db: Session = Depends(get_session),
+) -> dict:
+    """Re-run only the building-name step (ADDRESS connection): a BLANK, non-manual name is
+    filled when a 주소 API result's building management number equals the building's exactly.
+    ``building_id`` limits it to that building's listed parcels. Same lock as the sync."""
+    parcel_ids = None
+    if building_id is not None:
+        if db.get(Building, building_id) is None:
+            raise _err(404, "building_not_found")
+        parcel_ids = set(db.scalars(
+            select(BuildingParcel.parcel_id).where(BuildingParcel.building_id == building_id)))
+    try:
+        with sync_guard(db, district_sync_lock_id()):
+            report = sync_district(db, district_id, actor.id, steps={"names"},
+                                   parcel_ids=parcel_ids)
     except SyncInProgressError:
         raise _err(409, "sync_in_progress") from None
     except LookupError:

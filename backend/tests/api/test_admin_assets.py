@@ -204,3 +204,18 @@ def test_page_size_cap_and_paging(sclient, login_as):
     r = sclient.get(f"{BASE}/parcels?page_size=2&page=3&sort=pnu").json()
     assert r["total"] == 5 and [i["pnu"] for i in r["items"]] == ["4" * 19]
     assert len(sclient.get(f"{BASE}/parcels").json()["items"]) == 5
+
+
+# ---- building name source (migration 0007) + neutral label input ---------------------------
+def test_admin_typed_name_is_marked_manual_and_carries_the_parcel_address(sclient, login_as):
+    csrf = login_as()
+    p = _parcel(sclient, csrf, pnu="1111018600102140039", address="서울특별시 종로구 신영동 214-39").json()["id"]
+    r = sclient.post(f"{BASE}/buildings", json={"register_id": "R-NS", "parcel_ids": [p]},
+                     headers={H: csrf})
+    b = r.json()
+    assert b["name"] is None and b["name_source"] is None
+    assert b["parcel_address"] == "서울특별시 종로구 신영동 214-39"
+    r = sclient.put(f"{BASE}/buildings/{b['id']}", json={"name": "신영빌라"}, headers={H: csrf})
+    assert r.json()["name_source"] == "MANUAL"
+    r = sclient.put(f"{BASE}/buildings/{b['id']}", json={"name": None}, headers={H: csrf})
+    assert r.json()["name"] is None and r.json()["name_source"] is None

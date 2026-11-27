@@ -161,3 +161,25 @@ def test_0006_existing_lists_become_unconfirmed_and_downgrade_is_clean(mig_db):
             assert c.execute(text("SELECT count(*) FROM district_parcels")).scalar() == 1
     finally:
         eng.dispose()
+
+
+# ---- 0007: building name source ----------------------------------------------------------------
+def test_0007_backfills_name_source_from_row_source_and_downgrades(mig_db):
+    cfg = _cfg(mig_db)
+    command.upgrade(cfg, "0006")
+    eng = create_engine(mig_db)
+    try:
+        with eng.begin() as c:
+            for rid, name, src in (("R1", "등기빌라", "API"), ("R2", "직접입력", "MANUAL"),
+                                   ("R3", "파일", "IMPORT"), ("R4", None, "API"), ("R5", "  ", "API")):
+                c.execute(text("INSERT INTO buildings (id, register_id, name, source) "
+                               "VALUES (gen_random_uuid(), :r, :n, :s)"), {"r": rid, "n": name, "s": src})
+        command.upgrade(cfg, "0007")
+        with eng.connect() as c:
+            got = dict(c.execute(text("SELECT register_id, name_source FROM buildings")).all())
+        assert got == {"R1": "REGISTER", "R2": "MANUAL", "R3": "IMPORT", "R4": None, "R5": None}
+        command.downgrade(cfg, "0006")
+        cols = {c["name"] for c in inspect(eng).get_columns("buildings")}
+        assert "name_source" not in cols
+    finally:
+        eng.dispose()

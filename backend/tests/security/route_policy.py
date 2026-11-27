@@ -131,7 +131,8 @@ POLICY: dict[tuple[str, str], Policy] = {
     ("PATCH", "/api/admin/connections/{connection_id}/enabled"): _s(ADMIN_SET, True),
     ("POST", "/api/admin/connections/{connection_id}/test"): _s(ADMIN_SET, True),
     ("POST", "/api/admin/connections/{connection_id}/sync"): _s(ADMIN_SET, True),
-    ("POST", "/api/admin/connections/sync-district/{district_id}"): _s(ADMIN_SET, True),
+    ("POST", "/api/admin/connections/fill-building-names/{district_id}"): _s(ADMIN_SET, True),
+("POST", "/api/admin/connections/sync-district/{district_id}"): _s(ADMIN_SET, True),
 }
 
 # Routes that exist but are not part of the OpenAPI schema. Each needs an explicit decision.

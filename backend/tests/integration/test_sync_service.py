@@ -43,6 +43,9 @@ from tests.integration.apifakes import (
     title_page,
 )
 
+# the address-step tests count 주소 API calls: exclude the (separate) building-name step
+NO_NAMES = {"land", "buildings", "units", "address"}
+
 KEYS = {
     ServiceKind.ADDRESS: "JUSO-KEY-aaaa1111bbbb",
     ServiceKind.BUILDING_REGISTER: "BLD+KEY/cccc2222dddd==",
@@ -433,12 +436,12 @@ def test_address_step_fills_address_when_land_had_none(db_session, actor):
         return body
 
     srv.route("ladfrlList", land)
-    _sync(db_session, d, actor, srv)
+    _sync(db_session, d, actor, srv, steps=NO_NAMES)
     p = _parcel(db_session, PNU_A)
     assert p.jimok == "대" and p.address == "가상시 모의구 시험동 12"
     srv2 = _server()
     srv2.route("ladfrlList", land)
-    rep2 = _sync(db_session, d, actor, srv2)
+    rep2 = _sync(db_session, d, actor, srv2, steps=NO_NAMES)
     assert srv2.calls("addrLinkApi.do") == 0
     assert rep2.diff["created"] == 0 and rep2.diff["updated"] == 0
 
@@ -476,14 +479,14 @@ def test_address_api_used_only_when_address_missing(db_session, actor):
     d = _district(db_session, [PNU_A])
     d2 = _district(db_session, [PNU_B], address="이미 있는 주소")
     srv = _server()
-    rep = _sync(db_session, d, actor, srv)
+    rep = _sync(db_session, d, actor, srv, steps=NO_NAMES)
     assert rep.missing_connection == ["LAND_REGISTER"]
     assert srv.calls("addrLinkApi.do") == 1
     kw = srv.params([i for i, r in enumerate(srv.requests) if r.url.path.endswith("addrLinkApi.do")][0])
     assert kw["keyword"] == "가상시 모의구 시험동 12번지"  # from the register's 대지위치
     assert _parcel(db_session, PNU_A).address == "가상시 모의구 시험동 12"
     srv2 = _server()
-    _sync(db_session, d2, actor, srv2)
+    _sync(db_session, d2, actor, srv2, steps=NO_NAMES)
     assert srv2.calls("addrLinkApi.do") == 0
     assert _parcel(db_session, PNU_B).address == "이미 있는 주소"
 

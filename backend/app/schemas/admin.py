@@ -98,6 +98,11 @@ class BuildingOut(BaseModel):
     source: str
     created_at: datetime
     updated_at: datetime
+    # REGISTER | API_ADDRESS | MANUAL | IMPORT | None (no name)
+    name_source: str | None = None
+    # jibun address of a linked parcel: the UI's neutral label for a nameless building
+    # ("이름 없음 · 신영동 214-39"), never a made-up name
+    parcel_address: str | None = None
 
 
 # ---- units ------------------------------------------------------------------

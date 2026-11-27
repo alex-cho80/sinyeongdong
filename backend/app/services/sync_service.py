@@ -6,6 +6,14 @@ Per target PNU (in PNU order):
   2. 건축HUB 표제부 + 부속지번   -> Building rows (source API) linked to every lot they stand on
   3. 주소 (ADDRESS)              -> only when the Parcel still has no address; accepted only if
                                     exactly one result is this PNU's lot
+  2b. 건축HUB 전유공용면적        -> the 호 (BuildingUnit) of 집합 buildings on the lot: only 전유
+                                    rows, keyed by the 전유부 register PK (idempotent), mapped to
+                                    the lot's single 집합 building or by exact 동명칭; never owners.
+                                    세대수 is never changed from the unit count (difference reported)
+  4. 건물명 (names)              -> a BLANK, non-manual Building.name is filled from the 주소 API
+                                    only when a result's building management number equals the
+                                    building's mgmt_bld_no exactly (one distinct name)
+``steps`` limits a run (e.g. {"names"} re-runs only the name fill, ADDRESS connection only).
 The system never discovers zone parcels by address search or radius: no DistrictParcel
 rows -> ``no_target_parcels`` and zero outbound calls.
 
@@ -23,7 +31,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 from app.audit import write_audit
@@ -38,6 +46,7 @@ from app.integrations.base import (
     TransientAdapterError,
     UnsafeEndpointError,
 )
+from app.domain.housing import apply_suggestion, suggest_for_building
 from app.integrations.bld_hub import pnu_to_query
 from app.integrations.juso import match_address
 from app.integrations.redact import describe_error
@@ -47,7 +56,9 @@ from app.integrations.templates import connection_params
 from app.models import (
     ApiConnection,
     ApiSyncLog,
+    Building,
     BuildingParcel,
+    BuildingUnit,
     District,
     DistrictParcel,
     Parcel,
@@ -60,6 +71,12 @@ from app.services import hooks
 logger = logging.getLogger(__name__)
 
 KINDS = (ServiceKind.LAND_REGISTER, ServiceKind.BUILDING_REGISTER, ServiceKind.ADDRESS)
+ALL_STEPS = frozenset({"land", "buildings", "units", "address", "names"})
+_STEP_KINDS = {
+    "land": ServiceKind.LAND_REGISTER, "buildings": ServiceKind.BUILDING_REGISTER,
+    "units": ServiceKind.BUILDING_REGISTER, "address": ServiceKind.ADDRESS,
+    "names": ServiceKind.ADDRESS,
+}
 PAGE_SIZE = 100
 MAX_PAGES = 50  # per lookup; hitting it is reported as ``truncated`` (never silent)
 BREAKER_THRESHOLD = 5  # consecutive failed calls -> connection unusable for the run
@@ -87,6 +104,17 @@ class SyncReport:
     errors: list[dict] = field(default_factory=list)  # {pnu, step, error} (scrubbed)
     diff: dict = field(default_factory=dict)
     recalculated: bool = False
+    steps: list[str] = field(default_factory=lambda: sorted(ALL_STEPS))
+    # (B) 호 (전유부) of 집합 buildings
+    units: dict = field(default_factory=lambda: {
+        "created": 0, "updated": 0, "unchanged": 0, "unmatched": 0, "lots_queried": 0})
+    # register 세대수 that differs from the imported 호 count (세대수 is never changed)
+    unit_count_mismatch: list[dict] = field(default_factory=list)
+    # (A) blank building names filled from the 주소 API (exact management number only).
+    # lot_unique_candidates: diagnostic only (never written) — buildings that are the only
+    # building on a lot whose exact-lot results carry exactly one name.
+    names: dict = field(default_factory=lambda: {
+        "filled": 0, "unmatched": 0, "lot_unique_candidates": 0})
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -130,14 +158,21 @@ def sync_district(
     base_delay_s: float = 0.5,
     timeout_s: float = 10,
     max_runtime_s: float = 1800,
+    steps: set[str] | frozenset[str] | None = None,
+    parcel_ids: set[uuid.UUID] | None = None,
 ) -> SyncReport:
     if db.get(District, district_id) is None:
         raise LookupError("district not found")
-    rep = SyncReport(district_id=str(district_id))
+    steps = frozenset(steps or ALL_STEPS)
+    if not steps <= ALL_STEPS:
+        raise ValueError("unknown sync step")
+    needed = {_STEP_KINDS[s] for s in steps}
+    rep = SyncReport(district_id=str(district_id), steps=sorted(steps))
     targets = db.execute(
         select(Parcel.id, Parcel.pnu)
         .join(DistrictParcel, DistrictParcel.parcel_id == Parcel.id)
         .where(DistrictParcel.district_id == district_id)
+        .where(Parcel.id.in_(parcel_ids) if parcel_ids is not None else True)
         .order_by(Parcel.pnu)
     ).all()
     rep.targets = len(targets)
@@ -148,6 +183,8 @@ def sync_district(
     secrets: list[str] = []
     conns: dict[ServiceKind, _Conn] = {}
     for kind in KINDS:
+        if kind not in needed:
+            continue
         row = _pick_connection(db, kind)
         if row is None:
             rep.missing_connection.append(kind.value)
@@ -231,6 +268,10 @@ def sync_district(
         return items
 
     bare_candidates: list[str] = []  # title lookup succeeded with zero own registers
+    units_seen: set[str] = set()  # 전유부 PKs handled this run (a lot may be reached twice)
+    mismatch: dict[str, dict] = {}
+    names_tried: set[uuid.UUID] = set()
+    names_filled: set[uuid.UUID] = set()
     for _parcel_id, pnu in targets:
         if conns and all(c.disabled for c in conns.values()):
             rep.stopped_early = True  # nothing usable left: account for the rest, no calls
@@ -246,7 +287,9 @@ def sync_district(
 
         # 1. land register
         c = conns.get(ServiceKind.LAND_REGISTER)
-        if c and not c.disabled:
+        if "land" not in steps:
+            pass
+        elif c and not c.disabled:
             try:
                 land_dto = call(c, c.adapter.fetch_land, pnu)
                 if land_dto is None:
@@ -263,7 +306,10 @@ def sync_district(
 
         # 2. building register (표제부 + 부속지번)
         c = conns.get(ServiceKind.BUILDING_REGISTER)
-        if c and not c.disabled:
+        titles: list[BuildingDTO] = []
+        if "buildings" not in steps:
+            pass
+        elif c and not c.disabled:
             try:
                 q = pnu_to_query(pnu)
                 args = (q["sigunguCd"], q["bjdongCd"], q["platGbCd"], q["bun"], q["ji"])
@@ -294,13 +340,32 @@ def sync_district(
                 {"pnu": pnu, "step": "BUILDING_REGISTER", "reason": "connection_disabled"}
             )
 
+        # 2b. 호 (전유부) of 집합 buildings on this lot
+        collective = [t for t in titles if t.collective]
+        if ("units" in steps and collective and c and not c.disabled
+                and hasattr(c.adapter, "fetch_expos_area")):
+            rep.units["lots_queried"] += 1
+            try:
+                q = pnu_to_query(pnu)
+                args = (q["sigunguCd"], q["bjdongCd"], q["platGbCd"], q["bun"], q["ji"])
+                rows = pages(c, c.adapter.fetch_expos_area, args, pnu)
+                c.fetched += len(rows)
+                _upsert_units(db, rows, collective, units_seen, rep, mismatch)
+                db.commit()
+            except Exception as e:  # noqa: BLE001
+                db.rollback()
+                fail(c, pnu, "UNITS", e)
+
         # 3. address, only when still missing
         c = conns.get(ServiceKind.ADDRESS)
         parcel = db.scalar(select(Parcel).where(Parcel.pnu == pnu))
         keyword = (land_dto.address if land_dto else None) or plat_plc
-        if c and not c.disabled and parcel is not None and parcel.address is None and keyword:
+        searched: dict[str, list] = {}  # keyword -> results, shared with the names step
+        if ("address" in steps and c and not c.disabled and parcel is not None
+                and parcel.address is None and keyword):
             try:
                 page = call(c, c.adapter.search, keyword, 1, 20)
+                searched[keyword] = page.items
                 c.fetched += len(page.items)
                 hit = match_address(page.items, pnu)
                 if hit is None or not hit.jibun_address:
@@ -317,9 +382,37 @@ def sync_district(
                 db.rollback()
                 fail(c, pnu, "ADDRESS", e)
 
+        # 4. blank building names (exact building management number only)
+        if "names" in steps and c and not c.disabled and parcel is not None:
+            nameless = [
+                b for b in db.scalars(
+                    select(Building).join(BuildingParcel, BuildingParcel.building_id == Building.id)
+                    .where(BuildingParcel.parcel_id == parcel.id).order_by(Building.register_id))
+                if not (b.name or "").strip() and b.name_source != "MANUAL"
+                and b.mgmt_bld_no and b.id not in names_filled
+            ]
+            term = parcel.address or keyword
+            if nameless and term:
+                try:
+                    items = searched.get(term)
+                    if items is None:
+                        items = call(c, c.adapter.search, term, 1, 20).items
+                        c.fetched += len(items)
+                    _fill_names(db, nameless, items, pnu, parcel.id, names_tried, names_filled, rep)
+                    db.commit()
+                except Exception as e:  # noqa: BLE001
+                    db.rollback()
+                    fail(c, pnu, "NAMES", e)
+            elif nameless:
+                names_tried.update(b.id for b in nameless)  # nothing to search with
+
+    rep.names["filled"] = len(names_filled)
+    rep.names["unmatched"] = len(names_tried - names_filled)
+    rep.unit_count_mismatch = sorted(mismatch.values(), key=lambda m: m["register_id"])
+
     # 나대지 marker: a successful lookup with no own register AND no building linked at all
     stamp = datetime.now(UTC)
-    for _parcel_id, pnu in targets:
+    for _parcel_id, pnu in (targets if "buildings" in steps else []):
         parcel = db.scalar(select(Parcel).where(Parcel.pnu == pnu))
         linked = db.scalar(select(exists().where(BuildingParcel.parcel_id == parcel.id)))
         if linked:
@@ -343,7 +436,10 @@ def sync_district(
     rep.diff["truncated"] = bool(rep.truncated)
     # Nothing (or no register) could be queried: the run did not do its job, never "ok". A missing
     # ADDRESS connection alone is fine (the address step only fills addresses that are absent).
-    registers_missing = {"BUILDING_REGISTER", "LAND_REGISTER"} & set(rep.missing_connection)
+    # (a names-only run needs just ADDRESS: missing it leaves `conns` empty -> partial)
+    registers_missing = (
+        {"BUILDING_REGISTER", "LAND_REGISTER"} & {k.value for k in needed}
+    ) & set(rep.missing_connection)
     if rep.status == "ok" and (rep.errors or rep.truncated or not conns or registers_missing or any(
         u["reason"] in ("lookup_failed", "connection_disabled") for u in rep.unmatched
     )):
@@ -368,6 +464,85 @@ def sync_district(
     write_audit(db, actor_id, "district.sync", f"district:{district_id}", summary)
     db.commit()
     return rep
+
+
+def _upsert_units(db: Session, rows: list, collective: list[BuildingDTO], seen: set[str],
+                  rep: SyncReport, mismatch: dict[str, dict]) -> None:
+    """전유 rows -> BuildingUnit (source API), keyed by the 전유부 register PK. A 호 is mapped
+    to the lot's only 집합 building, else to the one whose 동명칭 equals the row's exactly;
+    otherwise it is counted as unmatched (never guessed). Existing units are updated in place
+    (동/호 text), a manual unit with the same 동/호 is left alone, nothing is deleted."""
+    exclusive: dict[str, object] = {}
+    for r in rows:
+        if r.exclusive and r.register_unit_id not in exclusive:
+            exclusive[r.register_unit_id] = r
+    by_dong = {t.dong_name: t for t in collective if t.dong_name}
+    touched: dict[str, Building] = {}
+    for rid, r in exclusive.items():
+        if rid in seen:
+            continue
+        seen.add(rid)
+        target = collective[0] if len(collective) == 1 else by_dong.get(r.dong) if r.dong else None
+        b = target and db.scalar(select(Building).where(Building.register_id == target.register_id))
+        if b is None:
+            rep.units["unmatched"] += 1
+            continue
+        touched[b.register_id] = b
+        dong, ho = (r.dong or None), (r.ho or None)
+        u = db.scalar(select(BuildingUnit).where(
+            BuildingUnit.building_id == b.id, BuildingUnit.register_unit_id == rid))
+        if u is not None:
+            if (u.dong, u.ho) != (dong, ho):
+                u.dong, u.ho = dong, ho
+                rep.units["updated"] += 1
+            else:
+                rep.units["unchanged"] += 1
+            continue
+        manual = db.scalar(select(BuildingUnit.id).where(
+            BuildingUnit.building_id == b.id, BuildingUnit.register_unit_id.is_(None),
+            BuildingUnit.dong.is_not_distinct_from(dong), BuildingUnit.ho.is_not_distinct_from(ho)))
+        if manual is not None:
+            rep.units["unchanged"] += 1  # same 호 entered by hand: never duplicated
+            continue
+        db.add(BuildingUnit(building_id=b.id, dong=dong, ho=ho, register_unit_id=rid,
+                            source=Source.API))
+        rep.units["created"] += 1
+    db.flush()
+    for rid, b in touched.items():
+        n = int(db.scalar(select(func.count(BuildingUnit.id)).where(BuildingUnit.building_id == b.id)) or 0)
+        if b.household_count is not None and n != b.household_count:
+            mismatch[rid] = {"register_id": rid, "household_count": b.household_count, "units": n}
+        else:
+            mismatch.pop(rid, None)
+
+
+def _lot_hits(items: list, pnu: str) -> list:
+    """Results whose 지번 is exactly this PNU's lot (same rule as ``match_address``)."""
+    adm, mountain = pnu[:10], pnu[10] == "2"
+    main, sub = int(pnu[11:15]), int(pnu[15:19])
+    return [a for a in items if a.adm_cd == adm and a.mountain is mountain
+            and a.main_no == main and a.sub_no == sub]
+
+
+def _fill_names(db: Session, nameless: list[Building], items: list, pnu: str,
+                parcel_id: uuid.UUID, tried: set, filled: set, rep: SyncReport) -> None:
+    for b in nameless:
+        tried.add(b.id)
+        names = {a.building_name.strip() for a in items
+                 if a.building_mgmt_no and a.building_mgmt_no == b.mgmt_bld_no
+                 and a.building_name and a.building_name.strip()}
+        if len(names) == 1:
+            b.name = names.pop()[:200]
+            b.name_source = "API_ADDRESS"
+            apply_suggestion(b, *suggest_for_building(b))  # the name feeds the villa hint
+            filled.add(b.id)
+    # diagnostic only: the lot's single building and exactly one name among exact-lot results
+    on_lot = db.scalar(select(func.count(BuildingParcel.id)).where(BuildingParcel.parcel_id == parcel_id))
+    lot_names = {a.building_name.strip() for a in _lot_hits(items, pnu)
+                 if a.building_name and a.building_name.strip()}
+    if on_lot == 1 and len(nameless) == 1 and nameless[0].id not in filled and len(lot_names) == 1:
+        rep.names["lot_unique_candidates"] += 1
+    db.flush()
 
 
 def _all_pages(call, c: _Conn, fn, args: tuple) -> tuple[list, bool]:

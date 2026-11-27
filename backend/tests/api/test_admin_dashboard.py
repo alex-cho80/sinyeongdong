@@ -234,3 +234,24 @@ def test_plain_sync_rejected_for_district_only_adapters(sclient, login_as, db_se
     c = _conn(db_session, ServiceKind.BUILDING_REGISTER)
     r = sclient.post(f"/api/admin/connections/{c.id}/sync", headers={H: csrf})
     assert r.status_code == 422 and r.json()["detail"] == "use_district_sync"
+
+
+# ---- (A) re-runnable building-name fill (names step only) -----------------------------------
+def test_fill_building_names_endpoint_roles_scope_and_report(sclient, login_as, db_session):
+    d = _district(db_session, with_parcel=True)
+    url = f"/api/admin/connections/fill-building-names/{d.id}"
+    csrf = login_as("DATA_ENTRY")
+    assert sclient.post(url, headers={H: csrf}).status_code == 403
+    sclient.cookies.clear()
+    csrf = login_as("ADMIN")
+    r = sclient.post(url, headers={H: csrf})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["steps"] == ["names"]
+    assert body["missing_connection"] == ["ADDRESS"]  # only the 주소 API is needed
+    assert body["names"] == {"filled": 0, "unmatched": 0, "lot_unique_candidates": 0}
+    r = sclient.post(f"{url}?building_id=00000000-0000-0000-0000-000000000000", headers={H: csrf})
+    assert r.status_code == 404 and r.json()["detail"] == "building_not_found"
+    r = sclient.post("/api/admin/connections/fill-building-names/00000000-0000-0000-0000-000000000000",
+                     headers={H: csrf})
+    assert r.status_code == 404

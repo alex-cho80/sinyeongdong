@@ -21,6 +21,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -231,12 +232,17 @@ def _upsert_buildings(
                 register_id=dto.register_id, source=src,
                 **{f: _norm(getattr(dto, f)) for f in BUILDING_FIELDS},
             )
+            row.name_source = "REGISTER" if row.name else None
             db.add(row)
             db.flush()
             st.by_kind["buildings"]["created"] += 1
             st.record("buildings", dto.register_id, "created")
         else:
+            if row.name_source == "MANUAL":
+                dto = replace(dto, name=None)  # an admin-typed name is never overwritten
             changed, conflicts, protected = _merge(row, dto, BUILDING_FIELDS, src)
+            if "name" in changed:
+                row.name_source = "REGISTER"
             _tally(st, "buildings", dto.register_id, changed, conflicts)
         # Suggestion fields only (never the confirmed housing_type), from the row's
         # current values so MANUAL/IMPORT values win over conflicting API values.
