@@ -7,6 +7,7 @@ import { AssignOwnerDialog } from "@/components/admin/AssignOwnerDialog";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { ConfirmOwnerNameDialog } from "@/components/admin/ConfirmOwnerName";
 import { IntentSelect } from "@/components/admin/IntentSelect";
+import { MemberConsent, UnitResult } from "@/components/admin/MemberConsent";
 import { ListToolbar, Pager, STICKY_TD, TableFrame } from "@/components/admin/list-controls";
 import { useIsNarrow } from "@/components/admin/UnitsTable";
 import { Button } from "@/components/ui/button";
@@ -29,7 +30,7 @@ import {
   type OwnerState,
   type UnitOwner,
 } from "@/lib/assets";
-import { capabilitiesFor, useSetConsent, type ConsentRow, type Intent } from "@/lib/consents";
+import { capabilitiesFor, useSetConsent, type Intent, type UnitRow } from "@/lib/consents";
 import { invalidateAfterPeopleChange } from "@/lib/people";
 import { hasRole, useSession } from "@/lib/session";
 import {
@@ -50,7 +51,9 @@ interface Row {
   sub: string;
   figures: string;
   owners: UnitOwner[];
-  consent: ConsentRow | null;
+  consent: UnitRow | null;
+  /** (0012) the 토지 units of a building's lots */
+  landUnits: UnitRow[];
   lotOwners: { owner_id: string; display_name: string }[];
   hint: string | null;
 }
@@ -66,6 +69,7 @@ function buildingRow(b: StandaloneBuilding): Row {
     figures: `세대 ${fig(b.household_count)} · 가구 ${fig(b.dwelling_count)} (대장 기준)`,
     owners: b.owners,
     consent: b.consent,
+    landUnits: b.land_consents ?? [],
     lotOwners: b.lot_owners,
     hint: null,
   };
@@ -82,6 +86,7 @@ function parcelRow(p: LandOnlyParcel): Row {
     figures: p.pnu,
     owners: p.owners,
     consent: p.consent,
+    landUnits: [],
     lotOwners: [],
     hint: isPublicLandClass(cls) || p.jimok === "도로" ? PUBLIC_HINT : null,
   };
@@ -141,9 +146,11 @@ function AssetConsentTable({ kind }: { kind: Kind }) {
     setCreating((s) => new Set(s).add(row.id));
     try {
       const r = await createProvisional(kind, row.id);
-      if (r.consent) {
-        setChosen((m) => ({ ...m, [r.consent!.voter_id]: { intent, version: r.consent!.version } }));
-        editor.submit(r.consent, { intent });
+      const member = r.consent?.members.find((m) => m.owner_id === r.owner_id) ?? r.consent?.members[0];
+      if (member && member.version !== null) {
+        // (0012) one consent per OWNER: counted in the 건물 and the 토지 rate alike
+        setChosen((m) => ({ ...m, [member.owner_id]: { intent, version: member.version! } }));
+        editor.submit(member, { intent });
         toast.success(
           `임시 소유자 "${r.display_name}"를 만들고 동의 상태를 기록했습니다${r.lots_added ? ` (소유자 없던 필지 ${r.lots_added}개 포함)` : ""}.`,
         );
@@ -246,20 +253,26 @@ function AssetConsentTable({ kind }: { kind: Kind }) {
 
   const consentCell = (row: Row) => {
     const c = row.consent;
-    const pick = c && chosen[c.voter_id] && chosen[c.voter_id]!.version >= c.version ? chosen[c.voter_id]!.intent : null;
     const none = row.owners.length === 0;
+    if (!none && c)
+      return (
+        <div className="space-y-1">
+          <MemberConsent unit={c} editor={editor} caps={caps} label={row.title} mask={maskName} chosen={chosen}
+            onChosen={(ownerId, i, version) => setChosen((m) => ({ ...m, [ownerId]: { intent: i, version } }))} />
+          {row.landUnits.map((u) => (
+            <UnitResult key={u.voter_id} unit={u} className="text-muted-foreground" />
+          ))}
+        </div>
+      );
     return (
       <>
         <IntentSelect
           aria-label={`${row.title} 동의 상태`}
-          value={pick ?? c?.intent ?? "UNKNOWN"}
-          disabled={none ? !caps.data || creating.has(row.id) : !c || !caps.data}
-          busy={creating.has(row.id) || (!!c && editor.busy.has(`${c.voter_id}:intent`))}
+          value="UNKNOWN"
+          disabled={none ? !caps.data || creating.has(row.id) : true}
+          busy={creating.has(row.id)}
           onChange={(i) => {
-            if (none) return choose(row, i);
-            if (!c) return;
-            setChosen((m) => ({ ...m, [c.voter_id]: { intent: i, version: c.version } }));
-            editor.submit(c, { intent: i });
+            if (none) choose(row, i);
           }}
         />
         {none ? (
@@ -436,7 +449,7 @@ function AssetConsentTable({ kind }: { kind: Kind }) {
       >
         <p>
           이 {word}에는 아직 소유자가 없습니다. &ldquo;{pending?.row.title} 소유자(미확인)&rdquo; 임시 소유자를 만들고 동의를 기록합니다.
-          {kind === "buildings" && " 아직 소유자가 없는 이 건물의 필지도 같은 임시 소유자로 묶어 한 명의 동의 대상이 됩니다(이미 소유자가 있는 필지는 바꾸지 않음)."}{" "}
+          {kind === "buildings" && " 아직 소유자가 없는 이 건물의 필지도 같은 임시 소유자에게 주므로, 한 번 입력한 동의가 건물 동의율과 토지 동의율에 함께 반영됩니다(이미 소유자가 있는 필지는 바꾸지 않음)."}{" "}
           소유자 명부를 확보하면 이름을 확정하세요. 동의율은 계속 잠정입니다.
         </p>
         {pending?.row.hint && <p className="mt-2 text-sm text-consent-pending-text">{pending.row.hint}</p>}
@@ -487,7 +500,7 @@ export function StandaloneView() {
       <h1 className="text-2xl font-semibold">단독·건물 소유자/동의</h1>
       <p className="max-w-prose text-sm text-muted-foreground">
         호 목록이 없는 건축물(단독주택·다가구·근린생활시설 등)과 건축물이 없는 토지의 소유자와 동의를 입력합니다. 건물에 임시 소유자를 만들면, 아직 소유자가 없는 그
-        건물의 필지도 같은 임시 소유자로 묶여 한 명의 동의 대상이 됩니다. 건물과 토지의 소유자가 다르면 &lsquo;소유자 지정&rsquo;으로 각각 실제 소유자를 지정하세요.
+        건물의 필지도 같은 임시 소유자가 가지며, 그 사람의 동의 한 번이 건물·토지 동의율에 함께 반영됩니다. 건물과 토지의 소유자가 다르면 &lsquo;소유자 지정&rsquo;으로 각각 실제 소유자를 지정하세요.
       </p>
       <div role="tablist" aria-label="대상 종류" className="flex gap-2 border-b border-border">
         {(

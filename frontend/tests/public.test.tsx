@@ -8,12 +8,12 @@ import { PublicDashboard } from "@/components/public/PublicDashboard";
 import { RateBar } from "@/components/public/RateBar";
 import { TrendChart } from "@/components/public/TrendChart";
 import { TypeBreakdown } from "@/components/public/TypeBreakdown";
-import { publicSummaryOptions, type PublicSummary } from "@/lib/public";
+import { publicSummaryOptions, type PopulationSummary, type PublicSummary } from "@/lib/public";
 
 // ECharts needs a canvas; the chart shell is exercised in e2e. Tests cover the data/table layer.
 vi.mock("@/components/public/EChart", () => ({ default: () => <div data-testid="echart" /> }));
 
-const base: PublicSummary = {
+const base: Old = {
   as_of: "2026-11-20",
   updated_at: "2026-11-26T03:04:00Z",
   parcels: 120,
@@ -52,6 +52,32 @@ function mockFetch(body: unknown, status = 200) {
   vi.stubGlobal("fetch", fn);
   return fn;
 }
+
+
+// (0012) The fixtures below keep the pre-0012 flat shape (one population's fields at the top level);
+// S() turns one into the current response: those fields become the 건물 (BUILDING) block, and the
+// 토지 (LAND) block is a neutral "not determined" block unless `__land` overrides it.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Old = Record<string, any>;
+const POP_KEYS = ["voter_units", "counts", "intent_rate", "official_rate", "target_ratio", "target", "additional_needed",
+  "intent_rate_band", "trend", "provisional_reasons", "suppressed"];
+const LAND0: PopulationSummary = {
+  population: "LAND", voter_units: null, counts: { agree: 0, disagree: 0, pending: 0, unknown: 0 }, intent_rate: null,
+  official_rate: null, status: "UNAVAILABLE", target_ratio: null, target: null, additional_needed: null,
+  intent_rate_band: null, trend: [], provisional_reasons: [], suppressed: false,
+};
+function S(o: Old): PublicSummary {
+  const pop: Old = { population: "BUILDING", status: o.official_status ?? "UNAVAILABLE", provisional_reasons: [], trend: [],
+    target: null, intent_rate_band: null, suppressed: false };
+  const shared: Old = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (k === "official_status" || k === "__land") continue;
+    if (POP_KEYS.includes(k)) pop[k] = v;
+    else shared[k] = v;
+  }
+  return { ...shared, building: pop, land: { ...LAND0, ...(o.__land ?? {}) } } as PublicSummary;
+}
+const mockSummary = (o: Old) => mockFetch(S(o));
 
 function renderPage() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -106,9 +132,9 @@ describe("RateBar", () => {
   });
 
   it("I12/(M): an OFFICIAL result with a withheld official rate shows the 의사 확인 기준 figure, never as 공식", async () => {
-    mockFetch({ ...base, official_status: "OFFICIAL", official_rate: null, target_ratio: 0.75, additional_needed: 5 });
+    mockSummary({ ...base, official_status: "OFFICIAL", official_rate: null, target_ratio: 0.75, additional_needed: 5 });
     renderPage();
-    const hero = await screen.findByTestId("hero");
+    const hero = await screen.findByTestId("hero-BUILDING");
     expect(hero).toHaveTextContent("44.4%");
     expect(within(hero).getByTestId("achieved-basis")).toHaveTextContent(/^의사 확인 기준$/);
     expect(hero).toHaveTextContent("공식 동의율은 일부 집계 비공개로 표시하지 않습니다");
@@ -151,9 +177,9 @@ describe("KpiCards / ConsentComposition", () => {
   });
 
   it("null voter_units/additional_needed render — not 0", () => {
-    render(<KpiCards data={{ ...base, voter_units: null, additional_needed: null }} />);
-    const target = screen.getByText("전체 동의 대상").closest("li")!;
-    const extra = screen.getByText("추가 필요 동의").closest("li")!;
+    render(<KpiCards data={S({ ...base, voter_units: null, additional_needed: null })} />);
+    const target = screen.getByText("건물 동의 대상").closest("li")!;
+    const extra = screen.getByText("건물 추가 필요 동의").closest("li")!;
     for (const li of [target, extra]) {
       expect(within(li).getByText("—")).toHaveAccessibleName("표시하지 않음");
       expect(li).not.toHaveTextContent(/\b0\b/);
@@ -161,7 +187,7 @@ describe("KpiCards / ConsentComposition", () => {
   });
 
   it("shows the plain KPI numbers with separate 세대수 and 가구수 cards", () => {
-    render(<KpiCards data={base} />);
+    render(<KpiCards data={S(base)} />);
     expect(screen.getByText("전체 필지").parentElement).toHaveTextContent("120");
     expect(screen.getByText("전체 건축물").parentElement).toHaveTextContent("80");
     expect(screen.getByText("건축물대장 기준 세대수").parentElement).toHaveTextContent("150");
@@ -172,7 +198,7 @@ describe("KpiCards / ConsentComposition", () => {
   it('unknown 세대수/가구수 render "—" with the number of unconfirmed buildings, never 0', () => {
     render(
       <KpiCards
-        data={{ ...base, households: null, households_unknown_buildings: 3, dwellings: null, dwellings_unknown_buildings: 0 }}
+        data={S({ ...base, households: null, households_unknown_buildings: 3, dwellings: null, dwellings_unknown_buildings: 0 })}
       />,
     );
     // the value line itself (the ⓘ note below mentions "0 또는 빈 값" in words)
@@ -186,20 +212,20 @@ describe("KpiCards / ConsentComposition", () => {
   });
 
   it("a real 0 가구수 is shown as 0", () => {
-    render(<KpiCards data={{ ...base, dwellings: 0 }} />);
+    render(<KpiCards data={S({ ...base, dwellings: 0 })} />);
     expect(screen.getByText("건축물대장 기준 가구수").parentElement!.querySelector("p:nth-of-type(2)")).toHaveTextContent(/^0$/);
   });
 });
 
 describe("charts", () => {
   it("trend empty state", () => {
-    render(<TrendChart trend={[]} />);
+    render(<TrendChart trend={[]} population="BUILDING" />);
     expect(screen.getByText(/추이를 표시할 수 없습니다/)).toBeInTheDocument();
     expect(screen.queryByTestId("echart")).toBeNull();
   });
 
   it("trend with data has a table alternative", async () => {
-    render(<TrendChart trend={base.trend} />);
+    render(<TrendChart trend={base.trend} population="BUILDING" />);
     const table = screen.getByRole("table", { name: /추이/ });
     expect(within(table).getByText("44.4%")).toBeInTheDocument();
     expect(await screen.findByTestId("echart")).toBeInTheDocument();
@@ -217,37 +243,37 @@ describe("charts", () => {
 
 describe("PublicDashboard", () => {
   it("fetches only the public summary with a plain GET", async () => {
-    const fetchMock = mockFetch(base);
+    const fetchMock = mockSummary(base);
     renderPage();
-    await screen.findByRole("heading", { name: "달성 동의율" });
+    await screen.findByRole("heading", { name: "건물 동의율" });
     expect(fetchMock.mock.calls[0]![0]).toBe("/api/public/summary");
     expect((fetchMock.mock.calls[0]![1] as RequestInit).method).toBe("GET");
   });
 
   it("banner for MOCK and NONE data_source", async () => {
-    mockFetch({ ...base, data_source: "MOCK" });
+    mockSummary({ ...base, data_source: "MOCK" });
     const first = renderPage();
     expect(await screen.findByText("시험 데이터입니다 — 실제 현황이 아닙니다")).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "데이터 안내" })).toHaveTextContent("시험 데이터입니다");
     first.unmount();
-    mockFetch({ ...base, data_source: "NONE" });
+    mockSummary({ ...base, data_source: "NONE" });
     renderPage();
     expect(await screen.findByText("집계 대상 데이터가 아직 없습니다")).toBeInTheDocument();
   });
 
   it("no banner for REAL", async () => {
-    mockFetch(base);
+    mockSummary(base);
     renderPage();
-    await screen.findByRole("heading", { name: "달성 동의율" });
+    await screen.findByRole("heading", { name: "건물 동의율" });
     expect(screen.queryByText(/시험 데이터/)).toBeNull();
     expect(screen.queryByText(/집계 대상 데이터가 아직 없습니다/)).toBeNull();
   });
 
   it("(M) one hero: a provisional result shows the 의사 확인 기준 rate labelled 잠정, never the provisional official number", async () => {
-    mockFetch(base);
+    mockSummary(base);
     renderPage();
-    const hero = (await screen.findByRole("heading", { name: "달성 동의율" })).closest("section")!;
-    expect(hero).toBe(screen.getByTestId("hero"));
+    const hero = (await screen.findByRole("heading", { name: "건물 동의율" })).closest("section")!;
+    expect(hero).toBe(screen.getByTestId("hero-BUILDING"));
     expect(hero).toHaveTextContent("44.4%");
     expect(within(hero).getByTestId("achieved-basis")).toHaveTextContent("의사 확인 기준 · 잠정");
     // the provisional 공식(잠정) figure (30.0%) is not shown: no such card, not in the hero
@@ -257,7 +283,7 @@ describe("PublicDashboard", () => {
   });
 
   it("explains null rates when counts are suppressed, never 0%", async () => {
-    mockFetch({
+    mockSummary({
       ...base,
       intent_rate: null,
       official_rate: null,
@@ -265,7 +291,7 @@ describe("PublicDashboard", () => {
       counts: { ...base.counts, agree: { suppressed: true, lt: 5 }, pending: { suppressed: true, lt: 5 } },
     });
     renderPage();
-    await screen.findByRole("heading", { name: "달성 동의율" });
+    await screen.findByRole("heading", { name: "건물 동의율" });
     // (K) withheld (small cells), not "no data": the hero says 일부 집계 비공개 with the reason
     expect(screen.getAllByText("일부 집계 비공개").length).toBe(1);
     expect(screen.getAllByText(/5 미만 구간이 있어 비율을 표시하지 않습니다/).length).toBe(1);
@@ -275,21 +301,21 @@ describe("PublicDashboard", () => {
   });
 
   it("basis_note rendered", async () => {
-    mockFetch(base);
+    mockSummary(base);
     renderPage();
-    await screen.findByRole("heading", { name: "달성 동의율" });
+    await screen.findByRole("heading", { name: "건물 동의율" });
     expect(screen.getByText(/테스트 정의 문장/)).toBeInTheDocument();
     expect(screen.getByText("산정 기준 보기")).toBeInTheDocument();
   });
 
   it('dates formatted with "—" fallback', async () => {
-    mockFetch(base);
+    mockSummary(base);
     const first = renderPage();
     await screen.findByText("산정 기준일");
     expect(screen.getByText("산정 기준일").parentElement).toHaveTextContent("2026년 11월 20일");
     expect(screen.getByText("2026년 11월 26일 12:04")).toBeInTheDocument(); // 03:04Z = 12:04 KST
     first.unmount();
-    mockFetch({ ...base, as_of: null, updated_at: null });
+    mockSummary({ ...base, as_of: null, updated_at: null });
     renderPage();
     await screen.findByText("산정 기준일");
     expect(screen.getByText("산정 기준일").parentElement).toHaveTextContent("—");
@@ -297,9 +323,9 @@ describe("PublicDashboard", () => {
   });
 
   it("no mutate controls on the page (no form/input/button except retry)", async () => {
-    mockFetch(base);
+    mockSummary(base);
     const { container } = renderPage();
-    await screen.findByRole("heading", { name: "달성 동의율" });
+    await screen.findByRole("heading", { name: "건물 동의율" });
     expect(container.querySelector("form, input, textarea, select")).toBeNull();
     expect(screen.queryAllByRole("button")).toHaveLength(0);
     expect(container.querySelector('a[href*="admin"]')).toBeNull();
@@ -309,14 +335,14 @@ describe("PublicDashboard", () => {
     const fn = vi
       .fn()
       .mockImplementationOnce(() => Promise.resolve(json({ detail: "x" }, 500)))
-      .mockImplementation(() => Promise.resolve(json(base)));
+      .mockImplementation(() => Promise.resolve(json(S(base))));
     vi.stubGlobal("fetch", fn);
     renderPage();
     expect(await screen.findByRole("alert")).toHaveTextContent("불러오지 못했습니다");
     const buttons = screen.getAllByRole("button");
     expect(buttons).toHaveLength(1);
     await userEvent.click(buttons[0]!);
-    await waitFor(() => expect(screen.getByRole("heading", { name: "달성 동의율" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", { name: "건물 동의율" })).toBeInTheDocument());
   });
 
   it("429 asks to try again later", async () => {
@@ -335,9 +361,9 @@ describe("review fixes", () => {
   });
 
   it("UNAVAILABLE with stray rates never presents them (page)", async () => {
-    mockFetch({ ...base, official_status: "UNAVAILABLE", official_rate: 0.42, intent_rate: 0.5, voter_units: 3 });
+    mockSummary({ ...base, official_status: "UNAVAILABLE", official_rate: 0.42, intent_rate: 0.5, voter_units: 3 });
     renderPage();
-    const hero = await screen.findByTestId("hero");
+    const hero = await screen.findByTestId("hero-BUILDING");
     expect(hero).toHaveTextContent("산정 불가(검증 전)");
     expect(hero).not.toHaveTextContent("42.0%");
     expect(hero).not.toHaveTextContent("50.0%");
@@ -346,9 +372,9 @@ describe("review fixes", () => {
   });
 
   it("PROVISIONAL with a null rate (nothing hidden) shows 산정 불가(검증 전) and a reason", async () => {
-    mockFetch({ ...base, intent_rate: null, official_rate: null });
+    mockSummary({ ...base, intent_rate: null, official_rate: null });
     renderPage();
-    const hero = await screen.findByTestId("hero");
+    const hero = await screen.findByTestId("hero-BUILDING");
     expect(within(hero).getByText("산정 불가(검증 전)")).toBeInTheDocument(); // (K) the unverified state
     expect(within(hero).getByTestId("achieved-basis")).toHaveTextContent("의사 확인 기준 · 잠정");
     expect(hero).toHaveTextContent("현재 산정할 수 없습니다");
@@ -356,16 +382,16 @@ describe("review fixes", () => {
   });
 
   it("(M) OFFICIAL with a number: the 공식 rate is the 달성 figure, the 의사 확인 기준 rate beside it", async () => {
-    mockFetch({ ...base, official_status: "OFFICIAL", official_rate: 0.7, target_ratio: 0.75, additional_needed: 5 });
+    mockSummary({ ...base, official_status: "OFFICIAL", official_rate: 0.7, target_ratio: 0.75, additional_needed: 5 });
     renderPage();
-    const hero = await screen.findByTestId("hero");
+    const hero = await screen.findByTestId("hero-BUILDING");
     expect(hero).toHaveTextContent("70.0%");
     expect(within(hero).getByTestId("achieved-basis")).toHaveTextContent("공식 동의율 · 의사 확인 기준 44.4%");
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "70");
   });
 
   it("banner for MIXED data_source", async () => {
-    mockFetch({ ...base, data_source: "MIXED" });
+    mockSummary({ ...base, data_source: "MIXED" });
     renderPage();
     expect(await screen.findByText("시험 데이터입니다 — 실제 현황이 아닙니다")).toBeInTheDocument();
   });
@@ -377,15 +403,15 @@ describe("review fixes", () => {
     const region = screen.getByRole("status", { name: "데이터 안내" });
     expect(region).toBeEmptyDOMElement();
     expect(region).toHaveAttribute("aria-live", "polite");
-    resolve(json({ ...base, data_source: "MOCK" }));
+    resolve(json(S({ ...base, data_source: "MOCK" })));
     await screen.findByText("시험 데이터입니다 — 실제 현황이 아닙니다");
     expect(screen.getByRole("status", { name: "데이터 안내" })).toBe(region);
   });
 
   it("banner region stays empty for REAL", async () => {
-    mockFetch(base);
+    mockSummary(base);
     renderPage();
-    await screen.findByRole("heading", { name: "달성 동의율" });
+    await screen.findByRole("heading", { name: "건물 동의율" });
     expect(screen.getByRole("status", { name: "데이터 안내" })).toBeEmptyDOMElement();
   });
 
@@ -394,8 +420,8 @@ describe("review fixes", () => {
     const li = screen.getByText("보류").closest("li")!;
     expect(li).toHaveTextContent(/^보류0$/); // no share is shown for 0
     expect(li).not.toHaveTextContent("미만");
-    render(<KpiCards data={{ ...base, additional_needed: 0 }} />);
-    expect(screen.getByText("추가 필요 동의").closest("li")).toHaveTextContent(/^추가 필요 동의0$/);
+    render(<KpiCards data={S({ ...base, additional_needed: 0 })} />);
+    expect(screen.getByText("건물 추가 필요 동의").closest("li")).toHaveTextContent(/^건물 추가 필요 동의0$/);
   });
 
   it("query options poll every 30 s and refetch on window focus", () => {
@@ -415,14 +441,17 @@ describe("(H) public redesign", () => {
   });
 
   it("empty DB: a designed empty state, 산정 불가 and no 0%", async () => {
-    mockFetch({
+    mockSummary({
       ...base, voter_units: null, data_source: "NONE", intent_rate: null, official_rate: null, official_status: "UNAVAILABLE",
       target_ratio: null, counts: { agree: 0, agree_incomplete_joint: 0, disagree: 0, pending: 0, unknown: 0 }, trend: [], by_housing_type: [],
       households: null, households_unknown_buildings: 113, dwellings: null, dwellings_unknown_buildings: 113, parcels: 151, buildings: 113,
     });
     renderPage();
-    expect(await screen.findByTestId("empty-state")).toHaveTextContent("아직 집계할 자료가 없습니다");
-    expect(screen.getAllByText("아직 자료 없음").length).toBe(1); // (K) the empty state, not 산정 불가
+    // (0012) both rate cards are in the empty state (no data at all)
+    const empties = await screen.findAllByTestId("empty-state");
+    expect(empties).toHaveLength(2);
+    expect(empties[0]).toHaveTextContent("아직 집계할 자료가 없습니다");
+    expect(screen.getAllByText("아직 자료 없음").length).toBe(2); // (K) the empty state, not 산정 불가
     expect(screen.queryByText(/(^|\s)0(\.0)?%/)).toBeNull();
     expect(screen.queryByTestId("composition-bar")).toBeNull();
     expect(screen.getByText("전체 필지").parentElement).toHaveTextContent("151");
@@ -430,20 +459,20 @@ describe("(H) public redesign", () => {
   });
 
   it("(M) the 목표 marker appears only with an approved policy target and a 달성 figure", async () => {
-    mockFetch(base); // PROVISIONAL with the approved target 3/4
+    mockSummary(base); // PROVISIONAL with the approved target 3/4
     const first = renderPage();
     expect(await screen.findByTestId("target-marker")).toHaveTextContent("목표 75%");
     first.unmount();
-    mockFetch({ ...base, target: null, target_ratio: 0.5 }); // a stray float is never used as the target
+    mockSummary({ ...base, target: null, target_ratio: 0.5 }); // a stray float is never used as the target
     const second = renderPage();
-    await screen.findByRole("heading", { name: "달성 동의율" });
+    await screen.findByRole("heading", { name: "건물 동의율" });
     expect(screen.queryByTestId("target-marker")).toBeNull();
     second.unmount();
-    mockFetch({ ...base, official_status: "UNAVAILABLE", official_rate: null, intent_rate: null });
+    mockSummary({ ...base, official_status: "UNAVAILABLE", official_rate: null, intent_rate: null });
     renderPage();
-    await screen.findByRole("heading", { name: "달성 동의율" });
+    await screen.findByRole("heading", { name: "건물 동의율" });
     expect(screen.queryByTestId("target-marker")).toBeNull();
-    expect(screen.getByTestId("target-percent")).toHaveTextContent(/^75%$/); // the policy itself stays (percent only)
+    expect(screen.getByTestId("target-percent-BUILDING")).toHaveTextContent(/^75%$/); // the policy itself stays (percent only)
   });
 
   it("UNAVAILABLE official card shows a 미확정 chip (never 잠정/공식)", () => {
@@ -452,18 +481,18 @@ describe("(H) public redesign", () => {
   });
 
   it("provisional reasons are listed inside the hero", async () => {
-    mockFetch({ ...base, provisional_reasons: ["편입 필지 목록 미확인 (잠정)", "소유권 미확인 4건"] });
+    mockSummary({ ...base, provisional_reasons: ["편입 필지 목록 미확인 (잠정)", "소유권 미확인 4건"] });
     renderPage();
-    const b = await screen.findByTestId("hero");
+    const b = await screen.findByTestId("hero-BUILDING");
     const box = within(b).getByTestId("provisional-reasons");
     expect(box).toHaveTextContent("공식 동의율이 아닌 이유");
     expect(within(box).getAllByRole("listitem")).toHaveLength(2);
   });
 
   it("header: 주거환경개선지구 해제 동의현황, link-only note, and a reading guide", async () => {
-    mockFetch(base);
+    mockSummary(base);
     renderPage();
-    await screen.findByRole("heading", { name: "달성 동의율" });
+    await screen.findByRole("heading", { name: "건물 동의율" });
     expect(screen.getByText("주거환경개선지구 해제 동의현황")).toBeInTheDocument();
     expect(screen.queryByText(/정비구역 해제 동의현황/)).toBeNull();
     expect(screen.getByText(/링크로만 공개되는 현황/)).toBeInTheDocument();
@@ -474,7 +503,7 @@ describe("(H) public redesign", () => {
 
 describe("(I) honest household metrics", () => {
   it("register cards carry the ⓘ note (with the 0-valued building count) and never claim actual 세대수", () => {
-    render(<KpiCards data={{ ...base, households: 125, households_zero_buildings: 83, dwellings: 124 }} />);
+    render(<KpiCards data={S({ ...base, households: 125, households_zero_buildings: 83, dwellings: 124 })} />);
     const hh = screen.getByText("건축물대장 기준 세대수").parentElement!;
     expect(hh).toHaveTextContent("125");
     expect(hh).toHaveTextContent("대장에 0 또는 빈 값인 단독주택이 있어 실제 세대수와 다를 수 있습니다");
@@ -485,12 +514,12 @@ describe("(I) honest household metrics", () => {
   });
 
   it("전유부(호) 수: total imported 호 with the buildings it covers; — when none imported", () => {
-    const { unmount } = render(<KpiCards data={{ ...base, exclusive_units: 148, exclusive_units_buildings: 19 }} />);
+    const { unmount } = render(<KpiCards data={S({ ...base, exclusive_units: 148, exclusive_units_buildings: 19 })} />);
     const li = screen.getByText("전유부(호) 수").parentElement!;
     expect(li.querySelector("p:nth-of-type(2)")).toHaveTextContent(/^148$/);
     expect(li).toHaveTextContent("호 목록을 가져온 건축물 19개 기준 · 주거용이 아닌 호가 포함될 수 있음");
     unmount();
-    render(<KpiCards data={{ ...base, exclusive_units: null, exclusive_units_buildings: 0 }} />);
+    render(<KpiCards data={S({ ...base, exclusive_units: null, exclusive_units_buildings: 0 })} />);
     const none = screen.getByText("전유부(호) 수").parentElement!;
     expect(none.querySelector("p:nth-of-type(2)")).toHaveTextContent(/^—$/);
     expect(none).toHaveTextContent("호 목록을 아직 가져오지 않았습니다");
@@ -505,9 +534,9 @@ describe("(K) three headline states and the target row", () => {
   };
 
   it("withheld: '일부 집계 비공개' with the reason, the visible 동의 count prominent, no hidden cell, no 0%", async () => {
-    mockFetch(USER);
+    mockSummary(USER);
     renderPage();
-    const a = (await screen.findByRole("heading", { name: "달성 동의율" })).closest("section")!;
+    const a = (await screen.findByRole("heading", { name: "건물 동의율" })).closest("section")!;
     expect(within(a).getByText("일부 집계 비공개")).toBeInTheDocument();
     expect(within(a).getByTestId("achieved-basis")).toHaveTextContent("의사 확인 기준 · 잠정");
     expect(within(a).getByText(/5 미만 구간이 있어/)).toBeInTheDocument();
@@ -519,37 +548,37 @@ describe("(K) three headline states and the target row", () => {
   });
 
   it("(M) no target -> a quiet line in the hero, no 목표 block and no marker; a target -> both", async () => {
-    mockFetch({ ...USER, target: null });
+    mockSummary({ ...USER, target: null });
     const first = renderPage();
-    const hero = await screen.findByTestId("hero");
-    expect(within(hero).getByTestId("target-pending")).toHaveTextContent("목표 동의율은 정책 승인 후 표시됩니다");
+    const hero = await screen.findByTestId("hero-BUILDING");
+    expect(within(hero).getByTestId("target-pending-BUILDING")).toHaveTextContent("목표 동의율은 정책 승인 후 표시됩니다");
     expect(within(hero).queryByRole("heading", { name: "목표 동의율" })).toBeNull();
-    expect(screen.queryByTestId("target-block")).toBeNull();
+    expect(screen.queryByTestId("target-block-BUILDING")).toBeNull();
     expect(screen.queryByTestId("target-marker")).toBeNull();
     first.unmount();
-    mockFetch(base); // PROVISIONAL with the approved target and rates
+    mockSummary(base); // PROVISIONAL with the approved target and rates
     renderPage();
-    expect(await screen.findByTestId("target-percent")).toHaveTextContent(/^75%$/);
-    expect(screen.getByTestId("target-block")).not.toHaveTextContent(/분의|이상|초과/); // user decision: percent only
+    expect(await screen.findByTestId("target-percent-BUILDING")).toHaveTextContent(/^75%$/);
+    expect(screen.getByTestId("target-block-BUILDING")).not.toHaveTextContent(/분의|이상|초과/); // user decision: percent only
     expect(screen.getByTestId("target-marker")).toBeInTheDocument();
-    expect(screen.queryByTestId("target-pending")).toBeNull();
+    expect(screen.queryByTestId("target-pending-BUILDING")).toBeNull();
   });
 
   it("rateStates: rate / empty / withheld / unverified", async () => {
     const { rateStates } = await import("@/components/public/PublicDashboard");
-    expect(rateStates(base)).toEqual({ intent: "rate", official: "rate" });
-    expect(rateStates(USER)).toEqual({ intent: "withheld", official: "withheld" });
-    expect(rateStates({ ...base, official_rate: null })).toEqual({ intent: "rate", official: "unverified" });
-    expect(rateStates({ ...base, intent_rate: null, official_rate: null, voter_units: 0, counts: { agree: 0, agree_incomplete_joint: 0, disagree: 0, pending: 0, unknown: 0 } }))
+    expect(rateStates(S(base).building, "REAL")).toEqual({ intent: "rate", official: "rate" });
+    expect(rateStates(S(USER).building, "REAL")).toEqual({ intent: "withheld", official: "withheld" });
+    expect(rateStates(S({ ...base, official_rate: null }).building, "REAL")).toEqual({ intent: "rate", official: "unverified" });
+    expect(rateStates(S({ ...base, intent_rate: null, official_rate: null, voter_units: 0, counts: { agree: 0, agree_incomplete_joint: 0, disagree: 0, pending: 0, unknown: 0 } }).building, "REAL"))
       .toEqual({ intent: "empty", official: "empty" });
   });
 });
 
 describe("(M) one hero: 달성 동의율 and 목표 동의율", () => {
-  const OFFICIAL: PublicSummary = {
+  const OFFICIAL: Old = {
     ...base, official_status: "OFFICIAL", intent_rate: 172 / 268, official_rate: 0.612, target_ratio: 0.75, additional_needed: 37, provisional_reasons: [],
   };
-  const WITHHELD: PublicSummary = {
+  const WITHHELD: Old = {
     ...base, intent_rate: null, official_rate: null, voter_units: null,
     counts: { agree: 45, agree_incomplete_joint: 0, disagree: { suppressed: true, lt: 5 }, pending: { suppressed: true, lt: 5 }, unknown: 0 },
   };
@@ -567,9 +596,9 @@ describe("(M) one hero: 달성 동의율 and 목표 동의율", () => {
   });
 
   it("OFFICIAL with a target: the gap line 목표까지 n%p and the additional count", async () => {
-    mockFetch(OFFICIAL);
+    mockSummary(OFFICIAL);
     renderPage();
-    const hero = await screen.findByTestId("hero");
+    const hero = await screen.findByTestId("hero-BUILDING");
     expect(hero).toHaveTextContent("61.2%");
     expect(within(hero).getByTestId("target-gap")).toHaveTextContent("목표까지 13.8%p");
     expect(within(hero).getByTestId("target-gap")).toHaveTextContent("추가 동의 37건 필요");
@@ -577,31 +606,31 @@ describe("(M) one hero: 달성 동의율 and 목표 동의율", () => {
   });
 
   it("OFFICIAL at the target says 도달 (공식); a provisional number never gets a verdict", async () => {
-    mockFetch({ ...OFFICIAL, official_rate: 0.8, additional_needed: 0 });
+    mockSummary({ ...OFFICIAL, official_rate: 0.8, additional_needed: 0 });
     const first = renderPage();
     expect(await screen.findByTestId("target-gap")).toHaveTextContent("목표 동의율에 도달했습니다 (공식)");
     first.unmount();
-    mockFetch({ ...base, intent_rate: 0.9 }); // PROVISIONAL above the target
+    mockSummary({ ...base, intent_rate: 0.9 }); // PROVISIONAL above the target
     renderPage();
-    const hero = await screen.findByTestId("hero");
+    const hero = await screen.findByTestId("hero-BUILDING");
     expect(within(hero).queryByTestId("target-gap")).toBeNull();
     expect(within(hero).getByTestId("provisional-no-verdict")).toHaveTextContent("목표 도달 여부는 판단하지 않습니다");
     expect(hero).not.toHaveTextContent(/목표까지|도달했습니다|미달/);
   });
 
   it("GT target: 초과 wording and equality is not reached", async () => {
-    mockFetch({ ...OFFICIAL, official_rate: 0.5, additional_needed: null, target: { num: 1, den: 2, op: "GT" } });
+    mockSummary({ ...OFFICIAL, official_rate: 0.5, additional_needed: null, target: { num: 1, den: 2, op: "GT" } });
     renderPage();
-    const hero = await screen.findByTestId("hero");
-    expect(within(hero).getByTestId("target-percent")).toHaveTextContent(/^50%$/);
+    const hero = await screen.findByTestId("hero-BUILDING");
+    expect(within(hero).getByTestId("target-percent-BUILDING")).toHaveTextContent(/^50%$/);
     expect(within(hero).getByRole("progressbar")).toHaveAttribute("aria-valuetext", expect.stringContaining("목표 50% 초과")); // 초과 stays for screen readers
     expect(within(hero).getByTestId("target-gap")).toHaveTextContent("목표까지 0.1%p 미만");
   });
 
   it("withheld + band: '45% 이상' beside the visible count, never an exact rate and no bar", async () => {
-    mockFetch({ ...WITHHELD, intent_rate_band: 45 });
+    mockSummary({ ...WITHHELD, intent_rate_band: 45 });
     renderPage();
-    const hero = await screen.findByTestId("hero");
+    const hero = await screen.findByTestId("hero-BUILDING");
     expect(within(hero).getByText("일부 집계 비공개")).toBeInTheDocument();
     expect(within(hero).getByTestId("visible-agree")).toHaveTextContent("동의 확인 45건");
     expect(within(hero).getByTestId("rate-band")).toHaveTextContent("45% 이상");
@@ -613,18 +642,18 @@ describe("(M) one hero: 달성 동의율 and 목표 동의율", () => {
   });
 
   it("a band is shown only in the withheld state", async () => {
-    mockFetch({ ...base, intent_rate_band: 45 }); // a stray band next to a real rate is ignored
+    mockSummary({ ...base, intent_rate_band: 45 }); // a stray band next to a real rate is ignored
     renderPage();
-    await screen.findByTestId("hero");
+    await screen.findByTestId("hero-BUILDING");
     expect(screen.queryByTestId("rate-band")).toBeNull();
     expect(screen.queryByText("‘n% 이상’")).toBeNull();
   });
 
   it("everything else sits in a '자세한 현황 보기' disclosure below the hero, collapsed without a desktop match", async () => {
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: false, media: q, addEventListener: () => {}, removeEventListener: () => {} }));
-    mockFetch(base);
+    mockSummary(base);
     const { container } = renderPage();
-    const hero = await screen.findByTestId("hero");
+    const hero = await screen.findByTestId("hero-BUILDING");
     const details = screen.getByTestId("details") as HTMLDetailsElement;
     expect(details.tagName).toBe("DETAILS");
     expect(details.open).toBe(false);
@@ -632,10 +661,12 @@ describe("(M) one hero: 달성 동의율 and 목표 동의율", () => {
     // hero first, then the disclosure
     expect(hero.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     for (const inside of [
-      within(details).getByRole("heading", { name: "동의 현황", hidden: true }),
+      within(details).getByRole("heading", { name: "건물 동의율 동의 현황", hidden: true }),
+      within(details).getByRole("heading", { name: "토지 동의율 동의 현황", hidden: true }),
       within(details).getByText("건축물대장 기준 세대수"),
       within(details).getByText("전유부(호) 수"),
-      within(details).getByText("의사 확인 기준 동의율 추이"),
+      within(details).getByText("건물 동의율 — 의사 확인 기준 추이"),
+      within(details).getByText("토지 동의율 — 의사 확인 기준 추이"),
       within(details).getByRole("heading", { name: "현황 읽는 법", hidden: true }),
     ]) {
       expect(details.contains(inside)).toBe(true);
@@ -646,9 +677,9 @@ describe("(M) one hero: 달성 동의율 and 목표 동의율", () => {
 
   it("the disclosure starts open on desktop and the reader's toggle survives a re-render", async () => {
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("1024px"), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
-    mockFetch(base);
+    mockSummary(base);
     renderPage();
-    await screen.findByTestId("hero");
+    await screen.findByTestId("hero-BUILDING");
     const details = screen.getByTestId("details") as HTMLDetailsElement;
     expect(details.open).toBe(true);
     await userEvent.click(within(details).getByText("자세한 현황 보기"));
@@ -658,16 +689,83 @@ describe("(M) one hero: 달성 동의율 and 목표 동의율", () => {
 
 describe("operator decision: PUBLIC_MIN_CELL=1 (no small-cell hiding)", () => {
   it("shows the exact rate and small counts, and no stray '5 미만' wording anywhere", async () => {
-    mockFetch({
+    mockSummary({
       ...base, min_cell: 1, intent_rate: 0.9, voter_units: 50,
       counts: { agree: 45, agree_incomplete_joint: 0, disagree: 2, pending: 3, unknown: 0 },
       by_housing_type: [{ type: "단독주택", count: 83 }, { type: "기타", count: 2 }],
     });
     const { container } = renderPage();
-    await screen.findByRole("heading", { name: "달성 동의율" });
+    await screen.findByRole("heading", { name: "건물 동의율" });
     expect(container.textContent).not.toMatch(/\d+\s*미만/);
     expect(screen.queryByText(/일부 집계 비공개/)).toBeNull();
-    expect(screen.getByText("비동의").closest("li")).toHaveTextContent("2");
-    expect(screen.getByText("보류").closest("li")).toHaveTextContent("3");
+    const comp = screen.getByRole("heading", { name: "건물 동의율 동의 현황", hidden: true }).closest("section")!;
+    expect(within(comp).getByText("비동의").closest("li")).toHaveTextContent("2");
+    expect(within(comp).getByText("보류").closest("li")).toHaveTextContent("3");
+  });
+});
+
+
+describe("(0012) two rate cards: 건물 동의율 and 토지 동의율", () => {
+  it("both cards side by side, each with its own figure, status, target and reasons; never a combined rate", async () => {
+    mockSummary({
+      ...base,
+      __land: {
+        voter_units: 20, counts: { agree: 8, disagree: 4, pending: 4, unknown: 4 }, intent_rate: 0.4, official_rate: 0.4,
+        status: "OFFICIAL", target: { num: 3, den: 10, op: "GTE" }, target_ratio: 0.3, additional_needed: 0, provisional_reasons: [],
+      },
+    });
+    renderPage();
+    const b = await screen.findByTestId("hero-BUILDING");
+    const l = screen.getByTestId("hero-LAND");
+    expect(within(b).getByRole("heading", { level: 2 })).toHaveTextContent("건물 동의율");
+    expect(within(l).getByRole("heading", { level: 2 })).toHaveTextContent("토지 동의율");
+    expect(within(b).getByTestId("achieved-basis")).toHaveTextContent("의사 확인 기준 · 잠정");
+    expect(within(l).getByTestId("achieved-basis")).toHaveTextContent("공식 동의율");
+    expect(within(b).getByTestId("target-percent-BUILDING")).toHaveTextContent(/^75%$/);
+    expect(within(l).getByTestId("target-percent-LAND")).toHaveTextContent(/^30%$/);
+    // the marker per card: the building's 75% (provisional still shows its approved target), the land's 30%
+    expect(within(l).getByTestId("target-marker")).toHaveTextContent("목표 30%");
+    expect(within(l).getByTestId("target-gap")).toHaveTextContent("목표 동의율에 도달했습니다 (공식)");
+    expect(within(b).queryByTestId("target-gap")).toBeNull(); // provisional: no verdict
+    expect(within(b).getByRole("progressbar")).toHaveAccessibleName("건물 동의율");
+    expect(within(l).getByRole("progressbar")).toHaveAccessibleName("토지 동의율");
+  });
+
+  it("one target missing: the land card says so in words, no marker, and its reason is listed", async () => {
+    mockSummary({
+      ...base,
+      __land: { voter_units: 20, counts: { agree: 8, disagree: 4, pending: 4, unknown: 4 }, intent_rate: 0.4, status: "PROVISIONAL",
+        target: null, provisional_reasons: ["토지 목표 동의율 미설정 (잠정)"] },
+    });
+    renderPage();
+    const l = await screen.findByTestId("hero-LAND");
+    expect(within(l).getByTestId("target-pending-LAND")).toHaveTextContent("토지 목표 동의율은 정책에서 정해지면 표시됩니다");
+    expect(within(l).queryByTestId("target-marker")).toBeNull();
+    expect(within(l).getByTestId("provisional-reasons")).toHaveTextContent("토지 목표 동의율 미설정 (잠정)");
+    expect(within(screen.getByTestId("hero-BUILDING")).getByTestId("target-marker")).toBeInTheDocument();
+  });
+
+  it("an outdated result (before recalculation) is unavailable in both cards with the reason, never 0%", async () => {
+    const reasons = ["재계산 전 이전 결과 (잠정)"];
+    mockSummary({ ...base, voter_units: null, intent_rate: null, official_rate: null, official_status: "UNAVAILABLE", target: null,
+      provisional_reasons: reasons, __land: { provisional_reasons: reasons } });
+    renderPage();
+    for (const id of ["hero-BUILDING", "hero-LAND"]) {
+      const h = await screen.findByTestId(id);
+      expect(within(h).getByTestId("provisional-reasons")).toHaveTextContent("재계산 전 이전 결과 (잠정)");
+      expect(h).not.toHaveTextContent(/(^|\s)0(\.0)?%/);
+    }
+  });
+
+  it("a suppressed land block hides only the land figure", async () => {
+    mockSummary({
+      ...base,
+      __land: { voter_units: null, counts: { agree: { suppressed: true, lt: 5 }, disagree: 10, pending: { suppressed: true, lt: 5 }, unknown: 12 },
+        intent_rate: null, status: "PROVISIONAL", suppressed: true },
+    });
+    renderPage();
+    const l = await screen.findByTestId("hero-LAND");
+    expect(within(l).getByTestId("hero-headline")).toHaveTextContent("일부 집계 비공개");
+    expect(within(screen.getByTestId("hero-BUILDING")).getByTestId("hero-figure-BUILDING")).toHaveTextContent("44.4%");
   });
 });

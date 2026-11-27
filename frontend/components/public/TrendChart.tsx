@@ -3,12 +3,14 @@
 import dynamic from "next/dynamic";
 import { useMemo } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatDate, formatPercent, type PublicSummary } from "@/lib/public";
+import { POPULATION_TITLE, formatDate, formatPercent, type PopulationSummary, type Population } from "@/lib/public";
 import { publicPalette as palette } from "@/lib/theme";
 
 const EChart = dynamic(() => import("./EChart"), { ssr: false, loading: () => <Skeleton className="h-56 w-full" /> });
 
-export function TrendChart({ trend }: { trend: PublicSummary["trend"] }) {
+export function TrendChart({ trend, population }: { trend: PopulationSummary["trend"]; population: Population }) {
+  const title = `${POPULATION_TITLE[population]} — 의사 확인 기준 추이`;
+  const hid = `trend-h-${population}`;
   // never plot a missing rate as 0
   const points = useMemo(
     () => trend.filter((p): p is { date: string; intent_rate: number } => p.intent_rate !== null),
@@ -35,9 +37,9 @@ export function TrendChart({ trend }: { trend: PublicSummary["trend"] }) {
   );
 
   return (
-    <section aria-labelledby="trend-h" className="rounded-2xl border border-pub-border bg-pub-surface p-5 shadow-sm sm:p-6">
-      <h2 id="trend-h" className="text-base font-bold text-pub-ink sm:text-lg">
-        의사 확인 기준 동의율 추이
+    <section aria-labelledby={hid} data-testid={`trend-${population}`} className="rounded-2xl border border-pub-border bg-pub-surface p-5 shadow-sm sm:p-6">
+      <h2 id={hid} className="text-base font-bold text-pub-ink sm:text-lg">
+        {title}
       </h2>
       <p className="mt-1 text-sm text-pub-muted">날짜별 의사 확인 기준 동의율입니다(공식 동의율 아님).</p>
       {points.length === 0 ? (
@@ -50,7 +52,7 @@ export function TrendChart({ trend }: { trend: PublicSummary["trend"] }) {
             <EChart option={option} height={224} />
           </div>
           <table className="sr-only">
-            <caption>의사 확인 기준 동의율 추이 (표)</caption>
+            <caption>{title} (표)</caption>
             <thead>
               <tr>
                 <th scope="col">날짜</th>

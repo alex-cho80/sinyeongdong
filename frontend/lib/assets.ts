@@ -4,7 +4,7 @@
 import { keepPreviousData, useQuery, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ApiError, apiFetch } from "./api";
-import type { ConsentRow } from "./consents";
+import type { UnitRow } from "./consents";
 import { errorMessage } from "./errors";
 import { hasRole, type SessionUser } from "./session";
 
@@ -93,7 +93,7 @@ export interface ProvisionalCreated {
   owner_id: string;
   display_name: string;
   /** consent row of the new voter unit; null when the 호 is outside the calculation */
-  consent: ConsentRow | null;
+  consent: UnitRow | null;
 }
 
 export const createProvisionalOwner = (unitId: string) =>
@@ -103,7 +103,7 @@ export const createProvisionalOwners = (unitIds: string[]) =>
   apiFetch<{ created: number; skipped: number }>("/api/admin/assets/units/provisional-owners", { method: "POST", body: { unit_ids: unitIds } });
 
 export const replaceProvisionalOwner = (unitId: string, ownerId: string, verified: boolean) =>
-  apiFetch<{ old_voter_id: string | null; consent_reentry_required: boolean; consent: ConsentRow | null }>(
+  apiFetch<{ old_owner_id: string | null; consent_reentry_required: boolean; consent: UnitRow | null }>(
     `/api/admin/assets/units/${unitId}/replace-provisional-owner`,
     { method: "POST", body: { owner_id: ownerId, verified } },
   );
@@ -128,7 +128,7 @@ export interface Unit {
   /** UNIT owners of this 호 (list endpoint only; never contact) */
   owners?: UnitOwner[];
   /** consent row of the voter unit containing this 호; null = no owner or not in the calculation */
-  consent?: ConsentRow | null;
+  consent?: UnitRow | null;
 }
 
 // ---- list state -----------------------------------------------------------------

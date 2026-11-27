@@ -39,6 +39,28 @@ function row(over: Row): Row {
   };
 }
 
+/** (0012) a flat fixture row is ONE owner of a single-owner unit; owner_id = the row's voter_id. */
+function member(r: Row): Row {
+  return {
+    owner_id: r.voter_id, display_name: r.owner_display_name, is_provisional: false, whereabouts_unknown: false, kind: "PRIVATE",
+    intent: r.intent, document_submitted: r.document_submitted, document_verified: r.document_verified,
+    confirmed_on: r.confirmed_on, agreed_on: r.agreed_on, method: r.method, note: r.note, version: r.version,
+    updated_at: r.updated_at, updated_by: r.updated_by,
+  };
+}
+
+function asUnit(r: Row): Row {
+  if (r.members) return r;
+  const agree = r.intent === "AGREE";
+  return {
+    voter_id: r.voter_id, population: "BUILDING", jibun: r.jibun, building_name: r.building_name, housing_type: r.housing_type,
+    dong: r.dong, ho: r.ho, owner_display_name: r.owner_display_name, excluded: r.excluded, unit_reasons: r.unit_reasons,
+    owner_count: 1, active: r.active, result: r.intent, agree_count: agree ? 1 : 0,
+    verified_agree_count: agree && r.document_verified ? 1 : 0, official: agree && !!r.document_verified,
+    threshold: "1/1", threshold_num: 1, threshold_den: 1, members: [member(r)], parcel_co_owner_counts: r.parcel_co_owner_counts,
+  };
+}
+
 const A = () => row({});
 const B = () =>
   row({
@@ -52,16 +74,20 @@ const B = () =>
   });
 const C = () => row({ voter_id: "v-c", owner_display_name: "소유자 C", ho: "103", intent: "DISAGREE", version: 1 });
 
+const dashRate = (population: string, over: Row = {}): Row => ({
+  population, denominator: 3, counts_by_result: { AGREE: 1, DISAGREE: 1, PENDING: 0, UNKNOWN: 1 }, intent_agree: 1,
+  intent_rate: 0.3333, official_agree: 0, official_rate: null, provisional: true, reasons: [], target: null,
+  target_reached: null, additional_needed: null, joint_units: 0, joint_partial: 0, ...over,
+});
+
+/** (0012) dashboard latest_snapshot: two rates, never combined */
 const SNAP = {
   as_of: "2026-11-26",
   created_at: "2026-11-26T01:00:00Z",
   policy_version: 0,
   provisional: true,
-  denominator: 3,
-  intent_rate: 0.3333,
-  official_rate: 0.3333,
-  target_reached: null,
-  counts_by_intent: { AGREE: 1, DISAGREE: 1, PENDING: 0, UNKNOWN: 1 },
+  building_rate: dashRate("BUILDING"),
+  land_rate: dashRate("LAND", { denominator: 2, counts_by_result: { AGREE: 0, DISAGREE: 0, PENDING: 0, UNKNOWN: 2 }, intent_agree: 0, intent_rate: 0 }),
   unverified_asset_count: 0,
 };
 
@@ -70,16 +96,9 @@ const SERVER_SUMMARY = {
   policy_version: 0,
   provisional: true,
   reasons: [],
-  denominator: 3,
-  counts_by_intent: { AGREE: 5, DISAGREE: 1, PENDING: 0, UNKNOWN: 0 },
-  intent_agree: 5,
-  intent_rate: null,
-  intent_rate_float: 0.5,
-  official_agree: 0,
-  official_rate: null,
-  official_rate_float: null,
-  target_reached: null,
-  additional_needed: null,
+  blockers: [],
+  building_rate: { ...dashRate("BUILDING"), counts_by_result: { AGREE: 5, DISAGREE: 1, PENDING: 0, UNKNOWN: 0 }, intent_agree: 5, intent_rate: { num: 1, den: 2 }, intent_rate_float: 0.5 },
+  land_rate: dashRate("LAND"),
 };
 
 const json = (body: unknown, status = 200) =>
@@ -120,12 +139,12 @@ function setup(opts: Opts = {}) {
     if (path === "/api/admin/dashboard" && opts.dashboard) return opts.dashboard;
     if (path === "/api/admin/dashboard") return json({ latest_snapshot: opts.snapshot === undefined ? SNAP : opts.snapshot });
     if (path === "/api/admin/consents/superseded")
-      return json({ items: opts.superseded ?? [], total: (opts.superseded ?? []).length, reactivated: opts.reactivated ?? [] });
+      return json({ items: opts.superseded ?? [], total: (opts.superseded ?? []).length });
     if (path === "/api/admin/consents" && method === "GET")
-      return opts.list ? opts.list(url) : json({ items: rows(), total: rows().length });
+      return opts.list ? opts.list(url) : json({ items: rows().map(asUnit), total: rows().length });
     if (/^\/api\/admin\/consents\/[^/]+\/explain$/.test(path))
       return json(opts.explain ?? { voter_id: "x", active: true, reasons: ["INCLUDED"], unit_reasons: [] });
-    if (/^\/api\/admin\/consents\/[^/]+$/.test(path) && method === "PUT") {
+    if (/^\/api\/admin\/consents\/owners\/[^/]+$/.test(path) && method === "PUT") {
       puts += 1;
       const id = decodeURIComponent(path.split("/").pop()!);
       return (opts.put ?? (() => json({ detail: "no handler" }, 500)))(id, body!, puts);
@@ -167,7 +186,10 @@ function deferred() {
   return { promise, resolve };
 }
 
-const okRow = (r: Row, patch: Row, version: number) => json({ row: { ...r, ...patch, version }, summary: SERVER_SUMMARY });
+const okRow = (r: Row, patch: Row, version: number) => {
+  const next = { ...r, ...patch, version };
+  return json({ consent: member(next), units: [asUnit(next)], summary: SERVER_SUMMARY });
+};
 
 beforeEach(() => {
   setCsrfToken(null);
@@ -197,7 +219,7 @@ describe("consent table", () => {
     // not resolved yet, but the control already shows the new value
     expect(await intentBox("소유자 A")).toHaveTextContent("동의");
     await waitFor(() => expect(putCalls()).toHaveLength(1));
-    expect(putCalls()[0]!.url).toBe("/api/admin/consents/v-a");
+    expect(putCalls()[0]!.url).toBe("/api/admin/consents/owners/v-a");
     expect(putCalls()[0]!.body).toEqual({ intent: "AGREE", version: 3 });
 
     d.resolve(okRow(A(), { intent: "AGREE" }, 4));
@@ -244,13 +266,13 @@ describe("consent table", () => {
     await waitFor(async () => expect(await intentBox("소유자 A")).toHaveTextContent("비동의"));
   });
 
-  it("409 VOTER_UNIT_INACTIVE explains and refetches", async () => {
-    const { listCalls } = setup({ put: () => json({ detail: "VOTER_UNIT_INACTIVE" }, 409) });
+  it("409 OWNER_NOT_IN_ANY_UNIT explains and refetches", async () => {
+    const { listCalls } = setup({ put: () => json({ detail: "OWNER_NOT_IN_ANY_UNIT" }, 409) });
     const { user } = await renderView();
     await choose(user, "소유자 A", "동의");
 
     await waitFor(() => expect(toastMock.error).toHaveBeenCalled());
-    expect(String(toastMock.error.mock.calls[0]![0])).toContain("대체");
+    expect(String(toastMock.error.mock.calls[0]![0])).toContain("더 이상 동의 대상에 속하지 않습니다");
     await waitFor(() => expect(listCalls().length).toBeGreaterThanOrEqual(2));
     expect(await intentBox("소유자 A")).toHaveTextContent("미확인");
   });
@@ -263,20 +285,21 @@ describe("consent table", () => {
     expect(await intentBox("소유자 A")).toHaveTextContent("미확인");
   });
 
-  it("summary counts update optimistically and then use the server summary", async () => {
+  it("(0012) the summary changes only with the server's answer (a derived unit result is never guessed)", async () => {
     const d = deferred();
     setup({ put: () => d.promise });
     const { user } = await renderView();
 
-    await waitFor(() => expect(screen.getByTestId("summary-AGREE")).toHaveTextContent("1"));
-    expect(screen.getByTestId("summary-UNKNOWN")).toHaveTextContent("1");
+    await waitFor(() => expect(screen.getByTestId("summary-BUILDING-AGREE")).toHaveTextContent("1"));
+    expect(screen.getByTestId("summary-BUILDING-UNKNOWN")).toHaveTextContent("1");
 
     await choose(user, "소유자 A", "동의");
-    expect(screen.getByTestId("summary-AGREE")).toHaveTextContent("2");
-    expect(screen.getByTestId("summary-UNKNOWN")).toHaveTextContent("0");
+    expect(screen.getByTestId("summary-BUILDING-AGREE")).toHaveTextContent(/^1$/); // no optimistic arithmetic
 
     d.resolve(okRow(A(), { intent: "AGREE" }, 4));
-    await waitFor(() => expect(screen.getByTestId("summary-AGREE")).toHaveTextContent("5"));
+    await waitFor(() => expect(screen.getByTestId("summary-BUILDING-AGREE")).toHaveTextContent("5"));
+    // the 토지 rate is its own block
+    expect(screen.getByTestId("summary-LAND-UNKNOWN")).toHaveTextContent("1");
   });
 
   it("a summary that arrives while a change is in flight is not corrupted by the later rollback", async () => {
@@ -284,28 +307,30 @@ describe("consent table", () => {
     const put = deferred();
     setup({ dashboard: dash.promise, put: () => put.promise });
     const { user } = await renderView();
-    expect(screen.getByTestId("summary-AGREE")).toHaveTextContent("—"); // not loaded: unknown, never 0
+    // not loaded: no counts at all (unknown, never 0)
+    expect(screen.queryByTestId("summary-BUILDING-AGREE")).toBeNull();
+    expect(screen.getByRole("region", { name: "건물 동의율" })).not.toHaveTextContent(/\b0\b/);
 
-    await choose(user, "소유자 A", "동의"); // optimistic change while there is no summary yet
-    expect(screen.getByTestId("summary-AGREE")).toHaveTextContent("—");
+    await choose(user, "소유자 A", "동의"); // a change while there is no summary yet
+    expect(screen.queryByTestId("summary-BUILDING-AGREE")).toBeNull();
 
     dash.resolve(json({ latest_snapshot: SNAP })); // server counts: AGREE 1, UNKNOWN 1 (no knowledge of the change)
-    await waitFor(() => expect(screen.getByTestId("summary-AGREE")).not.toHaveTextContent("—"));
+    await waitFor(() => expect(screen.getByTestId("summary-BUILDING-AGREE")).toHaveTextContent("1"));
 
     put.resolve(json({ detail: "x" }, 500));
     await waitFor(() => expect(toastMock.error).toHaveBeenCalled());
-    expect(screen.getByTestId("summary-AGREE")).toHaveTextContent(/^1$/);
-    expect(screen.getByTestId("summary-UNKNOWN")).toHaveTextContent(/^1$/);
+    expect(screen.getByTestId("summary-BUILDING-AGREE")).toHaveTextContent(/^1$/);
+    expect(screen.getByTestId("summary-BUILDING-UNKNOWN")).toHaveTextContent(/^1$/);
   });
 
   it("summary rolls back when the save fails", async () => {
     setup({ put: () => json({ detail: "x" }, 500) });
     const { user } = await renderView();
-    await waitFor(() => expect(screen.getByTestId("summary-AGREE")).toHaveTextContent("1"));
+    await waitFor(() => expect(screen.getByTestId("summary-BUILDING-AGREE")).toHaveTextContent("1"));
     await choose(user, "소유자 A", "동의");
     await waitFor(() => expect(toastMock.error).toHaveBeenCalled());
-    expect(screen.getByTestId("summary-AGREE")).toHaveTextContent("1");
-    expect(screen.getByTestId("summary-UNKNOWN")).toHaveTextContent("1");
+    expect(screen.getByTestId("summary-BUILDING-AGREE")).toHaveTextContent("1");
+    expect(screen.getByTestId("summary-BUILDING-UNKNOWN")).toHaveTextContent("1");
   });
 
   it("a second change to the same control while its save is in flight is queued, not dropped", async () => {
@@ -363,7 +388,7 @@ describe("consent table", () => {
     const { user } = await renderView();
     await intentBox("소유자 A");
     // the unfiltered page stays cached while the user looks at a filtered one
-    await user.selectOptions(screen.getByLabelText("동의 상태"), "UNKNOWN");
+    await user.selectOptions(screen.getByLabelText("단위 결과"), "UNKNOWN");
     await waitFor(() => expect(listCalls().some((c) => c.url.includes("intent=UNKNOWN"))).toBe(true));
     await intentBox("소유자 A");
 
@@ -543,24 +568,36 @@ describe("verification reset", () => {
   });
 });
 
-describe("summary strip", () => {
+describe("summary strip (0012: two rates side by side)", () => {
   it("null official_rate renders 산정 불가 not 0%, with the provisional badge and no goal message", async () => {
-    setup({ snapshot: { ...SNAP, official_rate: null, intent_rate: 0.4, provisional: true, target_reached: true } });
+    setup({ snapshot: { ...SNAP, building_rate: dashRate("BUILDING", { official_rate: null, intent_rate: 0.4, provisional: true, target_reached: true }) } });
     await renderView();
-    const official = await screen.findByRole("region", { name: /공식\(잠정\) 동의율/ });
-    expect(within(official).getByText("산정 불가")).toBeInTheDocument();
-    expect(official).not.toHaveTextContent("0%");
-    expect(within(official).getByText("잠정")).toBeInTheDocument();
+    const b = await screen.findByRole("region", { name: "건물 동의율" });
+    expect(within(b).getByTestId("official-rate-BUILDING")).toHaveTextContent("산정 불가");
+    expect(within(b).getByTestId("official-rate-BUILDING")).not.toHaveTextContent("0%");
+    expect(within(b).getByText("잠정")).toBeInTheDocument();
     expect(screen.queryByText(/목표 달성/)).toBeNull();
-    const intent = screen.getByRole("region", { name: /의사 확인 기준 동의율/ });
-    expect(intent).toHaveTextContent("40.0%");
+    expect(within(b).getByTestId("intent-rate-BUILDING")).toHaveTextContent("40.0%");
+    expect(screen.getByRole("region", { name: "토지 동의율" })).toBeInTheDocument();
+  });
+
+  it("an OFFICIAL land rate with its own target; the building stays provisional", async () => {
+    setup({ snapshot: { ...SNAP, land_rate: dashRate("LAND", { provisional: false, official_rate: 0.5, intent_rate: 0.5,
+      target: { num: 3, den: 10, op: "GTE" }, target_reached: true, additional_needed: 0 }) } });
+    await renderView();
+    const l = await screen.findByRole("region", { name: "토지 동의율" });
+    expect(within(l).getByText("공식")).toBeInTheDocument();
+    expect(l).toHaveTextContent("목표 30% 이상");
+    expect(l).toHaveTextContent("목표 달성");
+    expect(within(screen.getByRole("region", { name: "건물 동의율" })).getByText("잠정")).toBeInTheDocument();
   });
 
   it("shows 산정 불가 when there is no snapshot at all", async () => {
     setup({ snapshot: null });
     await renderView();
-    const official = await screen.findByRole("region", { name: /공식\(잠정\) 동의율/ });
-    expect(within(official).getByText("산정 불가")).toBeInTheDocument();
+    const b = await screen.findByRole("region", { name: "건물 동의율" });
+    expect(b).toHaveTextContent("산정할 수 없습니다");
+    expect(b).not.toHaveTextContent("0%");
   });
 });
 
@@ -568,20 +605,22 @@ describe("explain dialog", () => {
   it("explain dialog maps reason codes to Korean", async () => {
     setup({ explain: { voter_id: "v-b", active: true, reasons: ["INTENT_ONLY", "DOCUMENT_NOT_VERIFIED"], unit_reasons: [] } });
     const { user } = await renderView();
-    await user.click(await screen.findByRole("button", { name: "소유자 B 근거 보기" }));
+    await user.click(await screen.findByRole("button", { name: /가 102 근거 보기/ }));
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByText(/의사 확인 기준 동의율에는 포함/)).toBeInTheDocument();
     expect(within(dialog).getByText(/검증이 끝나지 않아 공식/)).toBeInTheDocument();
     expect(dialog).not.toHaveTextContent("DOCUMENT_NOT_VERIFIED");
   });
 
-  it("pre-merge fix 3/6: missing and stale co-owner counts are explained", async () => {
-    setup({ explain: { voter_id: "v-b", active: true, reasons: ["JOINT_COUNT_STALE"], unit_reasons: [] } });
+  it("(0012) a partly agreed 공유 unit is explained with its counts and threshold", async () => {
+    setup({ explain: { voter_id: "v-b", active: true, reasons: ["JOINT_BELOW_THRESHOLD"], unit_reasons: [], result: "UNKNOWN",
+      agree_count: 1, owner_count: 3, verified_agree_count: 0, threshold: "3/4" } });
     const { user } = await renderView();
-    await user.click(await screen.findByRole("button", { name: "소유자 B 근거 보기" }));
+    await user.click(await screen.findByRole("button", { name: /가 102 근거 보기/ }));
     const dialog = await screen.findByRole("dialog");
-    expect(await within(dialog).findByText(/현재 소유자 수와 달라/)).toBeInTheDocument();
-    expect(dialog).not.toHaveTextContent("JOINT_COUNT_STALE");
+    expect(await within(dialog).findByText(/공유자 일부가 동의했지만/)).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("3명 중 1명 동의");
+    expect(dialog).not.toHaveTextContent("JOINT_BELOW_THRESHOLD");
   });
 });
 
@@ -621,27 +660,17 @@ describe("superseded", () => {
   it("superseded section lists rows with an explanation", async () => {
     setup({
       superseded: [
-        row({ voter_id: "v-old", owner_display_name: "소유자 Z", active: false, intent: "AGREE", superseded_by: ["v-new-1234567890"] }),
+        row({ voter_id: "v-old", owner_display_name: "소유자 Z", active: false, intent: "AGREE", owner_count: 2,
+          joint_agree_count: 1, joint_total_count: 2, migrated_to_owners: false, superseded_by: ["B-new-1234567890"] }),
       ],
     });
     const { user } = await renderView();
-    await user.click(await screen.findByRole("tab", { name: /재검토 필요/ }));
+    await user.click(await screen.findByRole("tab", { name: /재입력 필요/ }));
     expect(await screen.findByText("소유자 Z")).toBeInTheDocument();
-    expect(screen.getByText(/병합되거나 대체/)).toBeInTheDocument();
+    expect(screen.getByText(/소유자별로 옮기지 못한/)).toBeInTheDocument();
+    expect(screen.getByText("1/2")).toBeInTheDocument();
     // read-only: no editing controls in this section
     expect(screen.queryByRole("combobox", { name: /소유자 Z/ })).toBeNull();
-  });
-});
-
-describe("reactivated (T7)", () => {
-  it("units that came back with a prior consent are flagged for re-check and counted in the tab", async () => {
-    setup({ reactivated: [row({ voter_id: "v-back", owner_display_name: "소유자 R", intent: "AGREE", document_verified: true })] });
-    const { user } = await renderView();
-    await user.click(await screen.findByRole("tab", { name: /재검토 필요 \(대체된 대상\) 1건/ }));
-    const box = await screen.findByTestId("reactivated");
-    expect(box).toHaveTextContent("다시 활성화된 대상");
-    expect(box).toHaveTextContent("소유자 R");
-    expect(box).toHaveTextContent("동의서 검증됨");
   });
 });
 
@@ -660,16 +689,16 @@ describe("I11: optimistic edits never cancel the first fetch of a newly selected
   it("switch filter, edit a row at once: the new filter's rows still load", async () => {
     const held = deferred();
     const { putCalls } = setup({
-      list: (url) => (url.includes("intent=DISAGREE") ? held.promise : json({ items: [A(), B(), C()], total: 3 })),
+      list: (url) => (url.includes("intent=DISAGREE") ? held.promise : json({ items: [A(), B(), C()].map(asUnit), total: 3 })),
       put: (_id, body) => okRow(A(), body, 4),
     });
     const { user } = await renderView();
     await intentBox("소유자 A");
-    await user.selectOptions(screen.getByLabelText("동의 상태"), "DISAGREE");
+    await user.selectOptions(screen.getByLabelText("단위 결과"), "DISAGREE");
     // the previous page is still shown as placeholder while the DISAGREE page loads; edit it now
     await choose(user, "소유자 A", "동의");
     await waitFor(() => expect(putCalls()).toHaveLength(1));
-    held.resolve(json({ items: [C()], total: 1 }));
+    held.resolve(json({ items: [C()].map(asUnit), total: 1 }));
     await waitFor(() => expect(screen.queryByRole("combobox", { name: "소유자 A 동의 상태" })).toBeNull());
     expect(await intentBox("소유자 C")).toHaveTextContent("비동의");
   });
@@ -689,60 +718,49 @@ describe("I11: optimistic edits never cancel the first fetch of a newly selected
   });
 });
 
-describe("co-owner consent counts (I2: exact, never a decimal)", () => {
-  const J = (over: Row = {}) =>
-    row({ voter_id: "v-j", owner_display_name: "공유자 갑 외 2", unit_reasons: ["CO_OWNERSHIP_MERGED"], owner_count: 3, version: 2, ...over });
-  const CELL = "공유자 갑 외 2 공유자 동의 (동의 인원/전체 인원)";
+describe("(0012) 공유 units: one row per co-owner, the derived result beside them", () => {
+  const J = (over: Row = {}): Row => {
+    const base = row({ voter_id: "v-j", owner_display_name: "공유자 갑, 공유자 을, 공유자 병", unit_reasons: ["CO_OWNERSHIP_MERGED"] });
+    const members = [
+      member(row({ voter_id: "o-1", owner_display_name: "공유자 갑", intent: "AGREE", version: 2 })),
+      member(row({ voter_id: "o-2", owner_display_name: "공유자 을", version: 1 })),
+      member(row({ voter_id: "o-3", owner_display_name: "공유자 병", version: 1 })),
+    ];
+    return { ...asUnit(base), owner_count: 3, result: "UNKNOWN", agree_count: 1, threshold: "3/4", threshold_num: 3, threshold_den: 4, members, ...over };
+  };
 
-  it("only multi-owner units get the editable '동의 인원/전체 인원' cell; a valid entry PUTs integer counts", async () => {
-    const { putCalls } = setup({ rows: () => [A(), J()], put: (_id, body) => okRow(J(), body, 3) });
+  it("each co-owner has an own select; the unit shows n/m and the joint threshold; a change PUTs that owner", async () => {
+    const { putCalls } = setup({
+      rows: () => [J()],
+      put: () => {
+        const ms = J().members as Row[];
+        const saved = { ...ms[1], intent: "AGREE", version: 2 };
+        return json({ consent: saved, units: [J({ agree_count: 2, members: [ms[0], saved, ms[2]] })], summary: SERVER_SUMMARY });
+      },
+    });
     const { user } = await renderView();
-    expect(screen.queryByRole("button", { name: "소유자 A 공유자 동의 (동의 인원/전체 인원) 편집" })).toBeNull();
-    await user.click(await screen.findByRole("button", { name: "공유자 갑 외 2 공유자 동의 (동의 인원/전체 인원) 편집" }));
-    const input = await screen.findByRole("textbox", { name: "공유자 갑 외 2 공유자 동의 (동의 인원/전체 인원)" });
-    await user.type(input, "4/3{Enter}");
-    expect(toastMock.error).toHaveBeenCalled();
-    expect(putCalls()).toHaveLength(0);
-    await user.click(await screen.findByRole("button", { name: "공유자 갑 외 2 공유자 동의 (동의 인원/전체 인원) 편집" }));
-    const again = await screen.findByRole("textbox", { name: "공유자 갑 외 2 공유자 동의 (동의 인원/전체 인원)" });
-    await user.clear(again);
-    await user.type(again, "2/3{Enter}");
+    for (const n of ["공유자 갑", "공유자 을", "공유자 병"]) expect(await intentBox(n)).toBeInTheDocument();
+    const result = await screen.findByTestId("unit-result-v-j");
+    expect(result).toHaveTextContent("미확인");
+    expect(result).toHaveTextContent("공유 1/3명 동의 · 기준 4분의 3 이상");
+    await choose(user, "공유자 을", "동의");
     await waitFor(() => expect(putCalls()).toHaveLength(1));
-    expect(putCalls()[0]!.body).toEqual({ joint_agree_count: 2, joint_total_count: 3, version: 2 });
+    expect(putCalls()[0]!.url).toBe("/api/admin/consents/owners/o-2");
+    expect(putCalls()[0]!.body).toEqual({ intent: "AGREE", version: 1 });
+    await waitFor(() => expect(screen.getByTestId("unit-result-v-j")).toHaveTextContent("공유 2/3명 동의"));
   });
 
-  it("R6: the expected total (owner count) is shown and is the default denominator", async () => {
-    const { putCalls } = setup({ rows: () => [J()], put: (_id, body) => okRow(J(), body, 3) });
-    const { user } = await renderView();
-    expect(await screen.findByTestId("joint-expected-v-j")).toHaveTextContent("전체 3명");
-    // a bare number is the agreeing co-owners; the denominator defaults to the owner count
-    await user.click(await screen.findByRole("button", { name: `${CELL} 편집` }));
-    await user.type(await screen.findByRole("textbox", { name: CELL }), "3{Enter}");
-    await waitFor(() => expect(putCalls()).toHaveLength(1));
-    expect(putCalls()[0]!.body).toEqual({ joint_agree_count: 3, joint_total_count: 3, version: 2 });
-  });
-
-  it("R6: a total that is not the unit's owner count is refused before any request", async () => {
-    const { putCalls } = setup({ rows: () => [J()], put: (_id, body) => okRow(J(), body, 3) });
-    const { user } = await renderView();
-    await user.click(await screen.findByRole("button", { name: `${CELL} 편집` }));
-    await user.type(await screen.findByRole("textbox", { name: CELL }), "1/1{Enter}");
-    expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining("소유자 수(3명)"));
-    expect(putCalls()).toHaveLength(0);
-  });
-
-  it("R6: the server's joint_total_count_mismatch 422 is explained with the expected total", async () => {
-    setup({ rows: () => [J({ owner_count: 2 })], put: () => json({ detail: "joint_total_count_mismatch", expected_total: 3 }, 422) });
-    const { user } = await renderView();
-    await user.click(await screen.findByRole("button", { name: `${CELL} 편집` }));
-    await user.type(await screen.findByRole("textbox", { name: CELL }), "2/2{Enter}");
-    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining("소유자 수(3명)와 같아야")));
-  });
-
-  it("R6: a stored total that no longer matches the owner count is flagged (not counted)", async () => {
-    setup({ rows: () => [J({ intent: "AGREE", joint_agree_count: 2, joint_total_count: 2 })] });
+  it("there is no joint count to type any more", async () => {
+    setup({ rows: () => [J()] });
     await renderView();
-    expect(await screen.findByTestId("joint-stale-v-j")).toHaveTextContent("소유자 수(3명)와 달라 산정 미반영");
+    await intentBox("공유자 갑");
+    expect(screen.queryByRole("button", { name: /공유자 동의 \(동의 인원\/전체 인원\)/ })).toBeNull();
+  });
+
+  it("an AGREE unit without enough verified documents says it is not official yet", async () => {
+    setup({ rows: () => [J({ result: "AGREE", agree_count: 3, official: false })] });
+    await renderView();
+    expect(await screen.findByTestId("unit-result-v-j")).toHaveTextContent("동의서 검증 전 (공식 미반영)");
   });
 
   it("(D') a parcel 공유지연명 공유인 count that differs is a reference warning only", async () => {
@@ -757,21 +775,23 @@ describe("co-owner consent counts (I2: exact, never a decimal)", () => {
     await waitFor(() => expect(screen.getAllByRole("row").length).toBeGreaterThan(1));
     expect(screen.queryByTestId("co-owner-ref-v-j")).toBeNull();
   });
+
+  it("the 토지 tab lists the land units (one person counted in both tabs)", async () => {
+    const { listCalls } = setup();
+    const { user } = await renderView();
+    await intentBox("소유자 A");
+    await user.click(screen.getByRole("tab", { name: /토지 동의 대상/ }));
+    await waitFor(() => expect(listCalls().some((c) => c.url.includes("population=LAND"))).toBe(true));
+    expect(listCalls()[0]!.url).toContain("population=BUILDING");
+  });
 });
 
-describe("incomplete co-owner consent in the summary (pre-merge fix 3)", () => {
-  it("shows how many AGREE units are not in the rates, without changing the AGREE count", async () => {
-    setup({ snapshot: { ...SNAP, counts_by_intent: { AGREE: 4, DISAGREE: 1, PENDING: 0, UNKNOWN: 1 }, agree_incomplete_joint: 2 } });
+describe("partial 공유 agreement in the summary", () => {
+  it("shows how many 공유 units are below the threshold, without changing the 동의 count", async () => {
+    setup({ snapshot: { ...SNAP, building_rate: dashRate("BUILDING", { joint_partial: 2 }) } });
     await renderView();
-    await waitFor(() => expect(screen.getByTestId("summary-AGREE")).toHaveTextContent("4"));
-    expect(screen.getByTestId("summary-agree-incomplete")).toHaveTextContent("공유자 동의 확인 중 2건 (동의율 미반영)");
-  });
-
-  it("no note when every AGREE unit is counted", async () => {
-    setup({ snapshot: { ...SNAP, agree_incomplete_joint: 0 } });
-    await renderView();
-    await waitFor(() => expect(screen.getByTestId("summary-AGREE")).toHaveTextContent("1"));
-    expect(screen.queryByTestId("summary-agree-incomplete")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("summary-BUILDING-AGREE")).toHaveTextContent("1"));
+    expect(screen.getByRole("region", { name: "건물 동의율" })).toHaveTextContent("공유 대상 중 기준 미달 2건(동의율 미반영)");
   });
 });
 

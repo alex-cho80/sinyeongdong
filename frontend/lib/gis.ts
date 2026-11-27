@@ -6,6 +6,7 @@
  */
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { apiFetch } from "./api";
+import type { UnitRow } from "./consents";
 import { consentColors, mapColors } from "./theme";
 
 export const PARCEL_LIMIT = 20_000;
@@ -96,15 +97,9 @@ export interface ParcelBuilding {
   dwelling_count: number | null;
   units: { dong: string | null; ho: string | null }[];
 }
-export interface VoterUnit {
-  voter_id: string;
-  intent: "AGREE" | "DISAGREE" | "PENDING" | "UNKNOWN";
-  document_submitted: boolean;
-  document_verified: boolean;
-  excluded: boolean;
-  owners: string[];
-  version: number;
-}
+/** (0012) a linked unit of either population, in the consent screen's row shape (members carry
+ *  their own consent) + the owners' display names */
+export type VoterUnit = UnitRow & { owners: string[] };
 export interface ParcelDetail {
   pnu: string;
   address: string | null;
