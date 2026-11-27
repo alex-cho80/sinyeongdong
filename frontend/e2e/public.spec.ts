@@ -165,6 +165,8 @@ test("shows the 시험 데이터 banner, the 잠정 rate and the approved target
   await expect(land.getByTestId("provisional-reasons")).toContainText("토지 목표 동의율 미설정");
   await expect(land.getByTestId("status-chip-LAND")).toHaveText("잠정");
   await expect(land.getByTestId("no-verdict")).toContainText("목표가 정해지지 않아");
+  // (0013) the land card names its population: owners of parcels without a building
+  await expect(land.getByTestId("hero-basis-LAND")).toHaveText("건물이 없는 토지의 소유자 동의율 · 소유자 수 기준");
 });
 
 test("numbers shown come from the API response", async ({ page }) => {

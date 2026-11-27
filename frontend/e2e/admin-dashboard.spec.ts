@@ -61,6 +61,12 @@ test("working state: rates, reasons with fix links, composition and coverage", a
       await expect(card.getByTestId(`rate-table-${pop}`)).toBeVisible();
       await expect(card.getByTestId(`rate-blockers-${pop}`)).not.toContainText("토지 목표 동의율이 없어"); // a different reason
     }
+    // (0013) the 토지 동의율 is over building-less parcels only; the seed has none with an owner
+    // (its one parcel carries 테스트빌라) -> 산정 불가, never 0%
+    const land = snap.getByTestId("dash-rate-LAND");
+    await expect(land).toContainText("건물이 없는 토지의 소유자 동의율");
+    await expect(land.getByText("산정 불가")).toBeVisible();
+    await expect(land).not.toContainText(/(^|\s)0(\.0)?%/);
     await expect(page.getByTestId("target-summary")).toBeVisible();
     // no owner names / contact on the dashboard (the seeder's owners are "소유자 A", "소유자 B" …)
     await expect(page.locator("main")).not.toContainText(/소유자 [A-Z](?![A-Za-z])/);

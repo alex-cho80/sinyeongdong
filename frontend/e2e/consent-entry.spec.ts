@@ -283,7 +283,7 @@ test("a late summary shows no number (never 0) and a failed save does not corrup
 
 
 test("(0012) one consent per owner counts in BOTH rates; the 공유 대지 needs 3/4 of its co-owners", async ({ browser }) => {
-  await seeder("seed-land"); // A, B and C get the 대지권 of the parcel (as the app does for a 호 owner)
+  await seeder("seed-land"); // A, B and C co-own a building-less 대 (0013: only such parcels form 토지 units)
   const ctx = await contextFor(browser, ADMIN);
   const page = await openConsents(ctx);
   const b = page.getByTestId("summary-BUILDING-AGREE");

@@ -1,7 +1,8 @@
 /**
  * (L) 단독·건물 tab of 세대·건물 소유자/동의 (P) on the real stack: a 단독주택 without a 호 list -> choose 동의 -> confirm ->
- * a provisional owner (building + its free lot) -> 동의 saved; (0012) the 건물 동의 대상 and the 토지
- * 동의 대상 each grow by exactly one, and the ONE consent counts in both. With SCREENSHOTS=1 it also saves empty / working shots at 375 and 1280.
+ * a provisional owner (building + its free lot) -> 동의 saved; the 건물 동의 대상 grows by exactly one.
+ * (0013) the lot carries the house, so its LAND ownership (kept, unverified) forms no 토지 unit by default:
+ * the 토지 동의 대상 and the 토지 동의율 do not move. With SCREENSHOTS=1 it also saves empty / working shots at 375 and 1280.
  * Synthetic data only (e2e seeder + admin API).
  */
 import { expect, test, type Page } from "@playwright/test";
@@ -46,7 +47,7 @@ test("empty database: designed empty states on both tabs", async ({ browser }) =
   await ctx.close();
 });
 
-test("a 단독주택: choose 동의 -> confirm -> saved; 건물 +1 and 토지 +1 units, one consent in both", async ({ browser }) => {
+test("a 단독주택: choose 동의 -> confirm -> saved; 건물 +1 unit, the building lot stays out of the 토지 rate", async ({ browser }) => {
   await seeder("clear");
   await seeder("seed");
   const ctx = await contextFor(browser, ADMIN_ROLE);
@@ -74,7 +75,7 @@ test("a 단독주택: choose 동의 -> confirm -> saved; 건물 +1 and 토지 +1
   await row.getByRole("combobox", { name: /동의 상태/ }).click();
   await page.getByRole("option", { name: "동의", exact: true }).click();
   const dialog = page.getByRole("alertdialog", { name: "임시 소유자를 만들고 동의를 기록할까요?" });
-  await expect(dialog).toContainText("한 번 입력한 동의가 건물 동의율과 토지 동의율에 함께 반영됩니다");
+  await expect(dialog).toContainText("동의는 건물 동의율에 반영되며, 건물이 서 있는 필지는 정책에서 포함하도록 정한 경우에만 토지 동의율에 들어갑니다");
   await dialog.getByRole("button", { name: "확인" }).click();
   await expect(dialog).toBeHidden();
   await expect(row.getByText("임시 소유자", { exact: true })).toBeVisible();
@@ -84,13 +85,12 @@ test("a 단독주택: choose 동의 -> confirm -> saved; 건물 +1 and 토지 +1
       return r.items[0]?.consent?.result ?? null;
     }, { timeout: 15_000, intervals: [500, 1_000] })
     .toBe("AGREE");
-  // the house is one 건물 unit and its lot one 토지 unit, both of the same (provisional) owner
+  // the house is one 건물 unit; (0013) its lot carries the house -> no 토지 unit, the 토지 rate is unchanged
   expect(await units("BUILDING")).toBe(before.b + 1);
-  expect(await units("LAND")).toBe(before.l + 1);
-  // the one consent entered counts as 동의 in BOTH rates
+  expect(await units("LAND")).toBe(before.l);
   const after = await summary();
   expect(after.building_rate!.counts_by_result.AGREE).toBe(before.s.building_rate!.counts_by_result.AGREE + 1);
-  expect(after.land_rate!.counts_by_result.AGREE).toBe((before.s.land_rate?.counts_by_result.AGREE ?? 0) + 1);
+  expect(after.land_rate?.counts_by_result.AGREE ?? 0).toBe(before.s.land_rate?.counts_by_result.AGREE ?? 0);
   await page.getByLabel("건물 검색").fill("");
   await page.getByRole("button", { name: "검색" }).click();
   await shoot(page, "working");

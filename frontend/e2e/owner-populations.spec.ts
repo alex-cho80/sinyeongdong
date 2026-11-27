@@ -78,7 +78,8 @@ async function ownerUnits(ctx: BrowserContext, name: string) {
 
 test("(a) 호 / 단독 / 토지만 owners; one consent for the owner of a building AND land counts in both", async ({ browser }) => {
   const ctx = await contextFor(browser, ADMIN_ROLE);
-  // a 호 on the seeded 테스트빌라 (its lot gets the new owner's 대지권), a 단독주택 and a bare 대지
+  // a 호 on the seeded 테스트빌라 (its lot gets the new owner's 대지권 — a building lot, not counted by
+  // default), a 단독주택 and a bare 대지 (building-less: the 토지 동의율 population)
   const vb = (await (await ctx.request.get("/api/admin/assets/buildings?q=E2E-CONSENT-1")).json()) as { items: { id: string }[] };
   await post(ctx, `/api/admin/assets/buildings/${vb.items[0]!.id}/units`, { dong: "가", ho: "301" });
   const houseLot = await post(ctx, "/api/admin/assets/parcels", { pnu: "1111018600102130011", address: "서울특별시 종로구 신영동 213-11", jimok: "대" });
@@ -88,12 +89,13 @@ test("(a) 호 / 단독 / 토지만 owners; one consent for the owner of a buildi
   const page = await ctx.newPage();
   await page.goto("/admin/units");
 
-  // 공동주택 호: a new owner; the 호 owner also holds the 대지권 -> both chips
+  // 공동주택 호: a new owner. (0013) the 대지권 is still recorded, but the lot carries the building, so it
+  // is no 토지 동의율 input by default -> only the 건물 chip
   await search(page, "호 검색", "301");
   const hoRow = await assign(page, /301/, { create: "호시험 소유자" });
   await expect(hoRow.getByRole("combobox", { name: `${mask("호시험 소유자")} 동의` })).toBeEnabled();
-  await expect(hoRow.getByTestId("population-chips")).toHaveText(/건물.*토지/);
-  await expect(hoRow).toContainText("한 번 입력한 동의가 건물·토지 동의율에 함께 반영됩니다.");
+  await expect(hoRow.getByTestId("population-chips")).toHaveText(/^\s*건물\s*$/);
+  await expect(hoRow).toContainText("건물 동의율에만 반영됩니다 (건물이 없는 토지의 소유 없음).");
 
   // 단독·건물: a new owner (building only for now)
   await page.getByRole("tab", { name: "단독·건물" }).click();
@@ -173,10 +175,10 @@ test("(b) a 3-owner 공유 호: own select per co-owner, the joint threshold dec
   await shoot(page, "admin-owner-consent-joint");
   await agree("공*병", "공유자 3명 중 3명 동의 · 대표 기준 4분의 3 이상 충족 → 동의");
 
-  // the server agrees: the 호's 건물 unit is 동의 (the joint 대지 is one 토지 unit of the three, also 동의)
+  // the server agrees: the 호's 건물 unit is 동의. (0013) their 대지 carries the building: no 토지 unit
   const res = (await (await ctx.request.get("/api/admin/assets/units?q=공유시험빌라")).json()) as { items: { consent: { result: string; owner_count: number } | null }[] };
   expect(res.items[0]!.consent).toMatchObject({ result: "AGREE", owner_count: 3 });
   const gap = await ownerUnits(ctx, "공유갑");
-  expect(gap.units.map((u) => `${u.population}:${u.result}`).sort().join(",")).toBe("BUILDING:AGREE,LAND:AGREE");
+  expect(gap.units.map((u) => `${u.population}:${u.result}`).sort().join(",")).toBe("BUILDING:AGREE");
   await ctx.close();
 });

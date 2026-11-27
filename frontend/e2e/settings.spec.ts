@@ -4,8 +4,10 @@ import { ADMIN_ROLE, SUPER, csrf, sessions, useSeededDatabase } from "./helpers"
 
 /**
  * Task 15C: 데이터 검증, 시스템 설정 (산정 정책 + 사용자 관리), 변경 이력.
- * Synthetic data from seed_consents.py (테스트빌라 + 소유자 A/B/C on units; the parcel has NO
- * land ownership, so the rates stay 잠정 until the test records one). Runs in order; no fixed sleeps.
+ * Synthetic data from seed_consents.py (테스트빌라 + 소유자 A/B/C on units) plus ONE building-less parcel
+ * (지목 대) the first test adds with no owner. (0013) The 토지 동의율 covers only parcels WITHOUT a building:
+ * the 테스트빌라 lot is not a land-rate input (and not a gap); the building-less parcel without an owner is,
+ * so the rates stay 잠정 until the test records its owner. Runs in order; no fixed sleeps.
  * (0012) two rates: the 건물 동의율 becomes OFFICIAL with the building target; the 토지 동의율 stays 잠정
  * (LAND_TARGET_NOT_SET) until the test types a land target through the guided dialog.
  * The target ratio below is an arbitrary TEST value typed by the test; the product never suggests one.
@@ -15,7 +17,8 @@ useSeededDatabase(test);
 const contextFor = sessions();
 
 const TEST_RATIO = ["1", "2"] as const; // numerator / denominator typed by the test (I2: exact fractions)
-const PARCEL_PNU = "9999900000000000001";
+const PARCEL_PNU = "9999900000000000001"; // the seeded 테스트빌라 lot (a building lot)
+const LAND_PNU = "9999900000000000002"; // a building-less 대 parcel added by the first test
 
 type Block = { status: string; target_ratio: number | null; additional_needed: number | null };
 type Pub = { building: Block; land: Block };
@@ -39,7 +42,7 @@ async function shoot(page: Page, name: string) {
 
 /** Admin view of the latest snapshot (not rate limited, not cached). */
 async function snapshot(ctx: BrowserContext) {
-  type Rate = { provisional: boolean; target_reached: boolean | null; reasons: string[] } | null;
+  type Rate = { provisional: boolean; target_reached: boolean | null; reasons: string[]; denominator: number; land_basis?: string } | null;
   const d = (await (await ctx.request.get("/api/admin/dashboard")).json()) as {
     latest_snapshot: { provisional: boolean; policy_version: number; building_rate: Rate; land_rate: Rate };
   };
@@ -48,6 +51,11 @@ async function snapshot(ctx: BrowserContext) {
 
 test("validation page shows the seeded gaps (real 0 vs —) and drills into the parcel list", async ({ browser }) => {
   const ctx = await contextFor(browser, ADMIN_ROLE);
+  // (0013) a building-less parcel with no owner: the only land gap (the 테스트빌라 lot is a building lot)
+  const made = await ctx.request.post("/api/admin/assets/parcels", {
+    headers: await csrf(ctx), data: { pnu: LAND_PNU, address: "e2e 시험동 2", jimok: "대" },
+  });
+  expect(made.status(), await made.text()).toBe(201);
   const page = await ctx.newPage();
   await page.goto("/admin/validation");
   await expect(page.getByRole("heading", { name: "데이터 검증" })).toBeVisible();
@@ -59,7 +67,8 @@ test("validation page shows the seeded gaps (real 0 vs —) and drills into the 
   await expect(page.getByTestId("count-parcels_without_geometry")).toHaveText("—");
   await page.getByRole("button", { name: "소유자 없는 토지 목록 보기" }).click();
   const table = page.getByRole("table", { name: "소유자 없는 토지 목록" });
-  await expect(table.getByText(PARCEL_PNU)).toBeVisible();
+  await expect(table.getByText(LAND_PNU)).toBeVisible();
+  await expect(table.getByText(PARCEL_PNU)).toHaveCount(0); // a building lot is not a 토지 동의율 input
   await expect(page.getByRole("link", { name: "토지 관리에서 고치기" })).toHaveAttribute("href", "/admin/parcels");
   await ctx.close();
 });
@@ -114,7 +123,7 @@ test("policy: typed draft, explicit approval, public summary stays 잠정 until 
   await expect(rows.getByText("현재 적용")).toBeVisible();
   await expect(page.getByText("현재 적용 중인 정책: 버전 1")).toBeVisible();
 
-  // the seeded parcel has no land ownership -> still provisional, no target / no 목표 달성
+  // the building-less parcel has no land ownership -> still provisional, no target / no 목표 달성
   const snap = await snapshot(ctx);
   expect(snap.policy_version).toBe(1);
   expect(snap.provisional).toBe(true);
@@ -139,7 +148,7 @@ test("policy: typed draft, explicit approval, public summary stays 잠정 until 
       kind: "district_parcels",
       district_id: districtId,
       parcel_list_source: "e2e 시험 목록",
-      file: { name: "편입필지.csv", mimeType: "text/csv", buffer: Buffer.from(`pnu\n${PARCEL_PNU}\n`) },
+      file: { name: "편입필지.csv", mimeType: "text/csv", buffer: Buffer.from(`pnu\n${PARCEL_PNU}\n${LAND_PNU}\n`) },
     },
   });
   expect(up.status()).toBe(201);
@@ -147,8 +156,8 @@ test("policy: typed draft, explicit approval, public summary stays 잠정 until 
   expect((await ctx.request.post(`/api/admin/imports/${bid}/approve`, { headers, data: { skip_error_rows: false } })).status()).toBe(200);
   expect((await snapshot(ctx)).provisional).toBe(true); // the parcel still has no land ownership
 
-  // record a verified land ownership for the parcel -> no blocker left -> official
-  const parcels = await (await ctx.request.get(`/api/admin/assets/parcels?q=${PARCEL_PNU}`)).json();
+  // record a verified land ownership for the building-less parcel -> no blocker left -> official
+  const parcels = await (await ctx.request.get(`/api/admin/assets/parcels?q=${LAND_PNU}`)).json();
   const owners = await (await ctx.request.get(`/api/admin/people/owners?q=${encodeURIComponent("소유자 A")}`)).json();
   const res = await ctx.request.post("/api/admin/people/ownerships", {
     headers,
@@ -167,6 +176,9 @@ test("policy: typed draft, explicit approval, public summary stays 잠정 until 
   // 토지 동의율: version 1 has no land target -> still 잠정, so the snapshot as a whole is too
   expect(after.land_rate!.provisional).toBe(true);
   expect(after.land_rate!.reasons).toContain("LAND_TARGET_NOT_SET");
+  // (0013) the land rate is over the building-less parcel only: one unit (소유자 A)
+  expect(after.land_rate!.denominator).toBe(1);
+  expect(after.land_rate!.land_basis).toBe("BUILDINGLESS");
   expect(after.provisional).toBe(true);
   let official: Pub | null = null;
   await expect
@@ -212,6 +224,8 @@ test("목표 동의율 (N): edit through the guided dialog = a new version, appr
   await dlg.getByLabel("토지 목표 동의율 분모", { exact: true }).fill("10");
   await dlg.getByRole("radio", { name: "토지 동의율 이상" }).check();
   await expect(dlg.getByRole("radio", { name: /토지 공유자는 1인으로/ })).toBeChecked(); // v1's own choice
+  // (0013) the building-lot switch is off by default and stays off here
+  await expect(dlg.getByRole("checkbox", { name: "건물이 서 있는 필지의 토지 소유자도 토지 동의율에 포함 (법적 해석 확인 후 선택)" })).not.toBeChecked();
   await expect(dlg.getByTestId("target-diff")).toContainText("2개 항목 변경");
   await dlg.getByLabel("변경 사유 (필수, 500자 이하)").fill("e2e: 목표 변경 시험");
   await dlg.evaluate((el) => el.scrollTo(0, 0));

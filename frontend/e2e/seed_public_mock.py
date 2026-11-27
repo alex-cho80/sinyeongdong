@@ -56,9 +56,10 @@ def result(day: int) -> dict:
         # target is deliberately NOT set (the land target is never seeded: "one target missing").
         "policy": {"version": 9999, "approved": True, "target_ratio": {"num": 3, "den": 4},
                    "target_op": "GTE", "land_target_ratio": None, "land_target_op": None,
-                   "land_count_each_coowner": False},
+                   "land_count_each_coowner": False, "land_include_building_lots": False},
         "building_rate": rate("BUILDING", 80, 20 + day * 2, {"num": 3, "den": 4, "op": "GTE"}),
-        "land_rate": rate("LAND", 40, 8 + day, None),
+        # (0013) the land rate is over parcels WITHOUT a building (the default policy)
+        "land_rate": {**rate("LAND", 40, 8 + day, None), "land_basis": "BUILDINGLESS"},
     }
 
 

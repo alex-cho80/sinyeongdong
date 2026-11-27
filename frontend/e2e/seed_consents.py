@@ -1,10 +1,12 @@
 """Seed / clear SYNTHETIC consent-entry data in the throwaway e2e database (backend image).
 
 seed:  one building (테스트빌라) on one parcel with three units owned by 소유자 A / B / C (one 건물
-       unit each, all intent UNKNOWN); the parcel has no land ownership
-seed-land: (0012) gives each of A / B / C the 대지권 (LAND share) of the parcel, as the app does when
-       a 호 owner is assigned, so the 토지 population has ONE 공유 unit of A, B and C plus three throwaway users sharing the e2e password / TOTP
-       secret: DATA_ENTRY, CONSENT_REVIEWER, READ_ONLY, ADMIN (the SUPER_ADMIN comes from seed_e2e.py).
+       unit each, all intent UNKNOWN); the parcel has no land ownership; plus throwaway users sharing
+       the e2e password / TOTP secret: DATA_ENTRY, CONSENT_REVIEWER, READ_ONLY, ADMIN (the SUPER_ADMIN
+       comes from seed_e2e.py).
+seed-land: (0012/0013) a building-less 대 parcel (no building on it, so it is in the 토지 population)
+       co-owned by A / B / C (1/3 each), so the 토지 population has ONE 공유 unit of A, B and C. (A
+       대지권 on the 테스트빌라 lot would be a building lot: no 토지 동의율 input by default.)
 clear: removes everything seeded and every other data row (all tables except users/sessions and the
        e2e SUPER_ADMIN), so the database is empty again for the public empty-state test.
 
@@ -115,15 +117,22 @@ def seed() -> None:
         db.commit()
 
 
+LAND_PNU = "9999900000000000003"  # seed-land's building-less 공유 대지 (not the settings spec's ...002)
+
+
 def seed_land() -> None:
-    """(0012) the 대지권 of 소유자 A / B / C on the seeded parcel (run after seed())."""
+    """(0012/0013) a building-less 대 parcel co-owned by 소유자 A / B / C (run after seed())."""
     _guard()
     from app.db import get_engine
     from app.models import AssetType, Owner, Ownership, Parcel
     from app.services.consent_service import rebuild_voter_units, recalculate
 
     with sessionmaker(bind=get_engine())() as db:
-        parcel = db.scalar(select(Parcel).where(Parcel.pnu == "9999900000000000001"))
+        parcel = db.scalar(select(Parcel).where(Parcel.pnu == LAND_PNU))
+        if parcel is None:
+            parcel = Parcel(pnu=LAND_PNU, address="e2e 시험동 공유 대지", jimok="대")
+            db.add(parcel)
+            db.flush()
         for letter, _ho in OWNERS:
             owner = db.scalar(select(Owner).where(Owner.external_key == f"E2E-OWNER-{letter}"))
             if not db.scalar(select(Ownership).where(
@@ -203,6 +212,15 @@ def seed_gis() -> None:
         db.add(Ownership(owner_id=so.id, asset_type=AssetType.BUILDING, asset_id=shared.id,
                          share_num=1, share_den=1, verified=True))
         wanted.append((so, "UNKNOWN"))
+        # (0013) the map cases put a land owner and a building owner on the SAME parcel (MIXED, the shared
+        # building). A building lot's land owner is a 토지 unit only under the policy switch
+        # land_include_building_lots, so this map fixture approves a TEST policy with it (synthetic values;
+        # nothing is seeded outside the throwaway e2e database).
+        from app.models import ConsentPolicy
+
+        db.add(ConsentPolicy(version=1, approved=True, target_num=3, target_den=4, target_op="GTE",
+                             joint_num=3, joint_den=4, area_requirement_applies=False,
+                             land_include_building_lots=True, law_refs=["e2e 지도 시험용"]))
         db.flush()
         rebuild_voter_units(db)
         db.flush()
