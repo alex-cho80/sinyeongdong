@@ -144,6 +144,18 @@ describe("ParcelVerification", () => {
     await waitFor(() => expect(of("POST", /\/batches\/b9\/rollback$/)).toHaveLength(1));
   });
 
+  it("marks the lots an applied proposal added as 추가됨 and leaves the others unticked and disabled", async () => {
+    renderPanel("ADMIN", (c) => {
+      if (c.path.endsWith("/latest")) return json(run({ applied_batch_id: "b9", applied_lots: ["1111018200100300000"] }));
+      return undefined;
+    });
+    const added = await screen.findByTestId("pverify-added-1111018200100300000");
+    expect(added).toHaveTextContent("추가됨");
+    const box = screen.getByRole("checkbox", { name: /30 \(1111018200100300000\)/ });
+    expect(box).toBeChecked();
+    expect(box).toBeDisabled();
+  });
+
   it("is not offered to other roles", async () => {
     const { calls } = renderPanel("DATA_ENTRY", () => undefined);
     await new Promise((r) => setTimeout(r, 30));

@@ -55,6 +55,8 @@ export interface VerifyRun {
   proposal: Proposal | null;
   proposal_hash: string | null;
   applied_batch_id: string | null;
+  /** PNUs of the lots the applied proposal added (shown as 추가됨). */
+  applied_lots?: string[];
 }
 interface ApplyResult {
   already_applied: boolean;
@@ -306,16 +308,26 @@ export function ParcelVerification({ districtId }: { districtId: string }) {
               {p.add_lots.length > 0 && (
                 <fieldset className="space-y-1">
                   <legend className="text-xs font-medium">편입 목록 밖 지번 추가 (선택, 기본 해제)</legend>
-                  {p.add_lots.map((x) => (
-                    <label key={x.pnu} className="flex items-center gap-2 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={ticked.includes(x.pnu)}
-                        onChange={(e) => setTicked(e.target.checked ? [...ticked, x.pnu] : ticked.filter((t) => t !== x.pnu))}
-                      />
-                      {x.jibun} ({x.pnu}) — 건물 {x.register_ids.join(", ")}의 부속지번
-                    </label>
-                  ))}
+                  {p.add_lots.map((x) => {
+                    const added = (run.applied_lots ?? []).includes(x.pnu);
+                    return (
+                      <label key={x.pnu} className="flex items-center gap-2 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={added || ticked.includes(x.pnu)}
+                          disabled={added || run.applied_batch_id !== null}
+                          onChange={(e) => setTicked(e.target.checked ? [...ticked, x.pnu] : ticked.filter((t) => t !== x.pnu))}
+                        />
+                        {x.jibun} ({x.pnu}) — 건물 {x.register_ids.join(", ")}의 부속지번
+                        {added && (
+                          <span data-testid={`pverify-added-${x.pnu}`} className="rounded bg-muted px-1.5 py-0.5 font-semibold">
+                            추가됨
+                          </span>
+                        )}
+                        {!added && run.applied_batch_id !== null && <span className="text-muted-foreground">(추가하지 않음)</span>}
+                      </label>
+                    );
+                  })}
                 </fieldset>
               )}
               {run.applied_batch_id ? (

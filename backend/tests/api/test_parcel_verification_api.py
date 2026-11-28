@@ -115,3 +115,24 @@ def test_cli_backup_gate(tmp_path):
     old = time.time() - 7200
     os.utime(f, (old, old))
     assert recent_backup(str(tmp_path)) is None
+
+
+def test_applied_lot_pnus_lists_only_the_lots_the_applied_batch_added(db_session):
+    """The screen marks these as 추가됨; nothing applied -> empty."""
+    import uuid
+    from types import SimpleNamespace
+
+    from app.api.admin_verification import applied_lot_pnus
+    from app.models import ImportBatch, Parcel
+
+    run = SimpleNamespace(applied_batch_id=None)
+    assert applied_lot_pnus(db_session, run) == []
+    p = Parcel(pnu="1111018600102240000", address="x", jimok="전", area_m2=1)
+    db_session.add(p)
+    db_session.flush()
+    batch = ImportBatch(kind="parcel_verification", status="APPROVED", summary={},
+                        undo={"lots": [{"district_parcel_id": str(uuid.uuid4()), "parcel_id": str(p.id), "parcel_created": True}]})
+    db_session.add(batch)
+    db_session.flush()
+    run.applied_batch_id = batch.id
+    assert applied_lot_pnus(db_session, run) == ["1111018600102240000"]

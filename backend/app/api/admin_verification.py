@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.audit import write_audit
 from app.db import get_session
 from app.integrations.runner import SyncInProgressError, sync_guard
-from app.models import ParcelVerificationRun, User
+from app.models import ImportBatch, Parcel, ParcelVerificationRun, User
 from app.schemas.admin import Strict
 from app.security.rbac import Role, require_role
 from app.services import export_service
@@ -31,7 +31,19 @@ router = APIRouter(prefix="/api/admin/parcel-verification", tags=["admin-verific
 ADMIN = require_role(Role.ADMIN, Role.SUPER_ADMIN)
 
 
-def view(run: ParcelVerificationRun) -> dict:
+def applied_lot_pnus(db: Session, run: ParcelVerificationRun) -> list[str]:
+    """PNUs of the lots this run's applied proposal added to the 편입 list (from the batch's undo
+    record), so the screen can show them as 추가됨. Empty when nothing was applied."""
+    if run.applied_batch_id is None:
+        return []
+    batch = db.get(ImportBatch, run.applied_batch_id)
+    ids = [uuid.UUID(x["parcel_id"]) for x in ((batch.undo or {}).get("lots") or [])] if batch else []
+    if not ids:
+        return []
+    return sorted(db.scalars(select(Parcel.pnu).where(Parcel.id.in_(ids))).all())
+
+
+def view(run: ParcelVerificationRun, db: Session) -> dict:
     """Summary + every non-CONSISTENT parcel + API_ONLY items + the proposal (no external call)."""
     return {
         "run_id": str(run.id), "district_id": str(run.district_id), "created_at": run.created_at.isoformat(),
@@ -40,6 +52,7 @@ def view(run: ParcelVerificationRun) -> dict:
         "issues": [r for r in run.results if r["verdict"] != pv.CONSISTENT],
         "api_only": run.api_only, "proposal": run.proposal, "proposal_hash": run.proposal_hash,
         "applied_batch_id": str(run.applied_batch_id) if run.applied_batch_id else None,
+        "applied_lots": applied_lot_pnus(db, run),
     }
 
 
@@ -62,7 +75,7 @@ def run_verification(district_id: uuid.UUID, actor: User = Depends(ADMIN),
     except BaseException:
         db.rollback()
         raise
-    return view(db.get(ParcelVerificationRun, uuid.UUID(out["run_id"])))
+    return view(db.get(ParcelVerificationRun, uuid.UUID(out["run_id"])), db)
 
 
 @router.get("/districts/{district_id}/latest")
@@ -71,7 +84,7 @@ def latest(district_id: uuid.UUID, _: User = Depends(ADMIN), db: Session = Depen
                      .order_by(ParcelVerificationRun.created_at.desc())).first()
     if run is None:
         raise HTTPException(status_code=404, detail="no_run")
-    return view(run)
+    return view(run, db)
 
 
 @router.get("/runs/{run_id}/csv")
