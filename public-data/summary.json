@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-27T23:17:00+00:00",
+  "generated_at": "2026-11-28T09:21:00+00:00",
   "mock_data": false,
   "policy": {
     "approved": true,
@@ -105,8 +105,8 @@
       "voter_units": 2
     },
     "min_cell": 1,
-    "parcels": 156,
+    "parcels": 159,
     "public_agency_excluded": true,
-    "updated_at": "2026-11-27T22:59:00Z"
+    "updated_at": "2026-11-28T09:20:00Z"
   }
 }
