@@ -44,13 +44,13 @@ async function openWithSummary(page: Page): Promise<Summary> {
   return data;
 }
 
-/** (M) the details below the hero sit in a native <details>; open it if the viewport started it collapsed. */
-async function openDetails(page: Page) {
-  const details = page.getByTestId("details");
-  if (!(await details.evaluate((d) => (d as HTMLDetailsElement).open))) {
-    await page.getByText("자세한 현황 보기", { exact: true }).click();
-  }
-  await expect(details).toHaveJSProperty("open", true);
+/** (user decision 2026-12-02) the '자세한 현황 보기' section (compositions, 대상 규모 cards, trend) is gone from the public page. */
+async function expectNoDetailsSection(page: Page) {
+  await expect(page.getByText("자세한 현황 보기")).toHaveCount(0);
+  await expect(page.getByTestId("details")).toHaveCount(0);
+  await expect(page.locator("details, summary")).toHaveCount(0);
+  for (const text of ["전체 필지", "건축물대장 기준 세대수", "전유부(호) 수"]) await expect(page.getByText(text, { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: /동의 현황$/ })).toHaveCount(0);
 }
 
 test("public page has no inputs or mutating requests", async ({ page }) => {
@@ -77,28 +77,16 @@ test("makes no third-party requests", async ({ page }) => {
     if (!["localhost", ""].includes(u.hostname) && u.protocol.startsWith("http")) foreign.push(r.url());
   });
   await openWithSummary(page);
-  await openDetails(page);
   expect(foreign).toEqual([]);
 });
 
-test("mobile 375px: no horizontal scroll, hero first, details collapsed and opened by a 44px summary", async ({ page }) => {
+test("mobile 375px: no horizontal scroll, the hero is the whole body (no '자세한 현황 보기' section)", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await openWithSummary(page);
-  const width = () => page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
-  let w = await width();
+  const w = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
   expect(w.scrollWidth).toBeLessThanOrEqual(w.innerWidth);
-  const details = page.getByTestId("details");
-  await expect(details).toHaveJSProperty("open", false);
-  await expect(page.getByText("전체 필지")).toBeHidden();
-  const summary = details.locator(":scope > summary");
-  expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  // keyboard: the summary is focusable and toggles with Enter
-  await summary.focus();
-  await page.keyboard.press("Enter");
-  await expect(details).toHaveJSProperty("open", true);
-  await expect(page.getByText("전체 필지")).toBeVisible();
-  w = await width();
-  expect(w.scrollWidth).toBeLessThanOrEqual(w.innerWidth);
+  await expect(page.getByTestId("hero")).toBeVisible();
+  await expectNoDetailsSection(page);
 });
 
 test("one hero: the two rates side by side from 768px, stacked (건물 first) at 375px", async ({ page }) => {
@@ -118,10 +106,10 @@ test("one hero: the two rates side by side from 768px, stacked (건물 first) at
   }
 });
 
-test("desktop 1280px: the details start open", async ({ page }) => {
+test("desktop 1280px: no '자세한 현황 보기' section either (user decision 2026-12-02)", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await openWithSummary(page);
-  await expect(page.getByTestId("details")).toHaveJSProperty("open", true);
+  await expectNoDetailsSection(page);
 });
 
 // The two state tests are explicit about the DB state they need and SKIP (visibly, with a reason)
@@ -179,38 +167,21 @@ test("shows the 시험 데이터 banner, the 잠정 rate and the approved target
 
 test("numbers shown come from the API response", async ({ page }) => {
   const data = await openWithSummary(page);
-  await openDetails(page);
-  const fmt = (n: number) => n.toLocaleString("ko-KR");
-  await expect(page.getByText("전체 필지").locator("xpath=..")).toContainText(fmt(data.parcels));
-  await expect(page.getByText("전체 건축물").locator("xpath=..")).toContainText(fmt(data.buildings));
-  // I1: unknown 세대수/가구수 render "—" (never a partial sum or 0)
-  for (const [label, v] of [["건축물대장 기준 세대수", data.households], ["건축물대장 기준 가구수", data.dwellings]] as const) {
-    await expect(page.getByText(label, { exact: true }).locator("xpath=..")).toContainText(v === null ? "—" : fmt(v));
-  }
-  // (I) imported 전유 호: — when none, else the total with the buildings it covers
-  const units = page.getByText("전유부(호) 수", { exact: true }).locator("xpath=..");
-  await expect(units).toContainText(data.exclusive_units == null ? "—" : fmt(data.exclusive_units));
+  // (user decision 2026-12-02) only the hero figures are on the public page; the 대상 규모 / composition numbers left with the details
   const pct = (r: number) => `${(Math.round(r * 1000) / 10).toFixed(1)}%`;
   for (const block of [data.building, data.land]) {
     const hero = page.getByTestId(`hero-${block.population}`);
     // (S) the lower bound is the headline while PROVISIONAL with owner-unknown assets
     const u = block.unassigned_assets ?? null;
     const lower = block.status === "PROVISIONAL" && typeof u === "number" && u > 0 && block.rate_all != null ? block.rate_all : null;
-    const full = lower !== null && Object.values(block.counts).every((c) => typeof c === "number");
     const figure = block.status === "OFFICIAL" && block.official_rate !== null ? block.official_rate : (lower ?? block.intent_rate);
     if (figure === null || block.status === "UNAVAILABLE") {
       await expect(hero).toContainText(/아직 자료 없음|일부 집계 비공개|산정 불가/);
     } else {
       await expect(hero).toContainText(pct(figure));
     }
-    const agree = block.counts.agree!;
-    const region = page.getByRole("region", { name: `${TITLE[block.population]} 동의 현황` });
-    const agreeCard = region.getByRole("listitem").filter({ has: page.getByText("동의", { exact: true }) });
-    await expect(agreeCard).toContainText(typeof agree === "number" ? fmt(agree) : `${agree.lt} 미만`);
-    // (S, full basis) the details' 동의 대상 is the headline's population: units + owner-unknown assets
-    if (full && block.voter_units !== null) await expect(region).toContainText(`동의 대상 ${fmt(block.voter_units + (u as number))}`);
-    else if (block.voter_units !== null) await expect(region).toContainText(`동의 대상 ${fmt(block.voter_units)}`);
   }
+  await expectNoDetailsSection(page);
   // (user decision) the '현황 읽는 법' card is gone
   await expect(page.getByRole("heading", { name: "현황 읽는 법" })).toHaveCount(0);
   await expect(page.getByText("산정 기준 보기")).toHaveCount(0);

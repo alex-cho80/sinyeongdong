@@ -62,6 +62,8 @@
 | REQ-040 | §16-5 | `api/public.py` | `b/api/test_legacy_snapshot.py::test_public_serves_legacy_official_snapshot_as_provisional`(사전 병합, R3), `b/api/test_public.py::test_counts_of_assets`, `b/api/test_scope.py::test_public_counts_are_scoped_once_the_list_exists`, `b/integration/test_sync_service.py::test_sync_rows_have_source_api_and_public_summary_data_source_real` | PASS(유형별 집계·data_source는 범위 미적용 — R7) |
 | REQ-041 | §8, §14-8 | `lib/theme.ts`, `tailwind.config.ts` | `f/map.test.tsx`(상태 색·MIXED), `f/consent-table.test.tsx` | PASS(팔레트 값 자체를 고정하는 전용 테스트는 없음) |
 
+> 사용자 결정 2026-12-02: 공개 화면(`/`, GitHub Pages 정적 판 포함)에서 '자세한 현황 보기' 섹션(건물/토지 동의 현황 구성, 대상 규모 카드, 추이)을 제거 — 공개 화면은 머리말 + 히어로(두 동의율)만. 관리자 대시보드는 변경 없음. 검증: `f/public.test.tsx` "(user decision 2026-12-02) no '자세한 현황 보기' section …", `e2e/public.spec.ts` 375px·1280px 없음 확인. 컴포넌트(`KpiCards`·`TrendChart`·`ConsentComposition`)와 단위 테스트는 유지.
+
 ## 4. 접근통제·보안
 
 | ID | 설계서 | 코드 | 테스트 | 결과 |

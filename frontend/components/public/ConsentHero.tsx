@@ -55,7 +55,7 @@ export function EmptyHint() {
       <div>
         <p className="font-semibold text-pub-ink">아직 집계할 자료가 없습니다</p>
         <p className="mt-1 text-base leading-relaxed text-pub-muted">
-          동의 대상(소유자)이 등록되면 동의율이 여기에 표시됩니다. 필지·건축물 규모는 ‘자세한 현황 보기’에서 먼저 확인할 수 있습니다.
+          동의 대상(소유자)이 등록되면 동의율이 여기에 표시됩니다.
         </p>
       </div>
     </div>

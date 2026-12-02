@@ -1,8 +1,8 @@
 /**
  * (H, M) Screenshot set for docs/design-system/screens — NOT part of the normal e2e run (it writes
  * files): `SCREENSHOTS=1 npx playwright test e2e/public-screens.spec.ts`. Light theme, 375/768/1280.
- * Full-page shots of the page as it first loads: the '자세한 현황 보기' details are collapsed below
- * 1024px and open at 1280.
+ * Full-page shots of the page as it first loads. (user decision 2026-12-02) The '자세한 현황 보기' section
+ * (compositions, 대상 규모 cards, trend) was removed from the public page: the shots show the header and hero only.
  * (0012) the page shows TWO rate cards, 건물 동의율 and 토지 동의율 (never a combined rate):
  *  - empty:                   the real page on an empty e2e database (seeder clear)
  *  - provisional:             the real page after the synthetic MOCK seed `e2e/seed_public_mock.py`
@@ -120,17 +120,12 @@ test("(S, full basis) owner-unknown assets: every population figure on the headl
   await expect(page.getByTestId("hero-figure-BUILDING")).toHaveText("47.3%");
   await expect(page.getByTestId("assigned-rate-BUILDING")).toHaveCount(0); // user decision: no explanatory lines on the public page
   await expect(page.getByTestId("hero-figure-LAND")).toHaveText("18.2%");
-  // details + KPI cards: the same population (245 / 11), 미확인 includes the unassigned part, shares match the headline
-  const comp = page.getByRole("heading", { name: "건물 동의율 동의 현황" }).locator("xpath=..");
-  await expect(comp).toContainText("동의 대상 245단위");
-  await expect(comp.getByTestId("composition-bar")).toHaveAttribute("aria-label", /동의 116 \(47\.3%\), 비동의 16 \(6\.5%\), 보류 4 \(1\.6%\), 미확인 109 \(44\.5%\)/);
-  await expect(comp).not.toContainText("소유자 미지정");
-  await expect(page.getByRole("list", { name: "대상 규모" }).getByRole("listitem").filter({ hasText: "건물 동의 대상" })).toContainText("245");
-  await expect(page.getByRole("list", { name: "대상 규모" }).getByRole("listitem").filter({ hasText: "토지 동의 대상" })).toContainText("11");
-  await expect(page.getByTestId("trend-legend-BUILDING")).toContainText("이전 방식(소유자 확인된 곳 기준)");
-  // the owner-known 84.7% appears only as a marked 이전 방식 trend point, never as a current figure
-  await expect(page.getByTestId("hero")).not.toContainText("84.7%");
-  await expect(comp).not.toContainText("84.7%");
+  // (user decision 2026-12-02) no '자세한 현황 보기' section: no composition, 대상 규모 cards or trend on the public page
+  await expect(page.getByText("자세한 현황 보기")).toHaveCount(0);
+  await expect(page.getByTestId("composition-bar")).toHaveCount(0);
+  await expect(page.getByTestId("trend-legend-BUILDING")).toHaveCount(0);
+  // the owner-known 84.7% is never shown as a current figure
+  await expect(page.locator("body")).not.toContainText("84.7%");
   await shoot(page, "unassigned-lower-bound");
 });
 

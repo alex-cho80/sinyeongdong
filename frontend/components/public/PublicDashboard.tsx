@@ -1,22 +1,15 @@
 "use client";
 
-import { ChevronDown, Link2, Lock, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { Link2, Lock, TriangleAlert } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
-import { POPULATION_TITLE, SnapshotUnavailable, populationBasis, populationFigures, formatDate, formatDateTime, isSuppressed, usePublicSummary, type PopulationSummary, type PublicSummary } from "@/lib/public";
-import { ConsentComposition } from "./ConsentComposition";
+import { SnapshotUnavailable, formatDate, formatDateTime, isSuppressed, usePublicSummary, type PopulationSummary, type PublicSummary } from "@/lib/public";
 import { ConsentHero, type RateState } from "./ConsentHero";
-import { CountValue, KpiCards } from "./KpiCards";
-import { TrendChart } from "./TrendChart";
 
 export type { RateState } from "./ConsentHero";
 
 /** NEXT_PUBLIC_* is inlined at build time; this is a public, non-secret label. */
 const SITE_TITLE = process.env.NEXT_PUBLIC_SITE_TITLE || "신영동 너와나우리마을";
-
-/** (M) the details section is open by default from this width up (desktop), collapsed below (mobile/tablet). */
-export const DETAILS_OPEN_QUERY = "(min-width: 1024px)";
 
 /**
  * Always-present polite live region (empty for REAL data). The banner text is
@@ -117,74 +110,6 @@ export function rateStates(data: PopulationSummary, source: PublicSummary["data_
   };
 }
 
-function initiallyOpen(): boolean {
-  try {
-    return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(DETAILS_OPEN_QUERY).matches;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * (M) Everything below the hero — composition, KPI cards, trend, housing types — in one
- * native disclosure (keyboard + screen-reader support for free, no JS button). Collapsed by default below
- * 1024px, open on desktop; the reader's choice survives the 30 s polls (state lives here, not in the data).
- */
-function Details({ data }: { data: PublicSummary }) {
-  const [open, setOpen] = useState(initiallyOpen);
-  return (
-    <details
-      data-testid="details"
-      open={open}
-      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
-      className="group"
-    >
-      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-xl border border-pub-border bg-pub-surface px-5 py-3 text-pub-ink transition-colors duration-200 hover:bg-pub-bg motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
-        <span className="min-w-0">
-          <span className="block text-base font-bold sm:text-lg">자세한 현황 보기</span>
-          <span className="block text-sm text-pub-muted">건물·토지 동의 현황 · 대상 규모 · 추이</span>
-        </span>
-        <ChevronDown
-          aria-hidden="true"
-          className="h-5 w-5 shrink-0 text-pub-accent transition-transform duration-200 group-open:rotate-180 motion-reduce:transition-none"
-        />
-      </summary>
-      <div className="mt-5 space-y-5">
-        <div className="grid gap-5 lg:grid-cols-2">
-          {([data.building, data.land] as const).map((r) => {
-            // (S, full basis) the same population as the headline: owner-unknown assets are part of 미확인
-            const fig = populationFigures(r);
-            return (
-            <section key={r.population} aria-labelledby={`comp-h-${r.population}`} className="rounded-2xl border border-pub-border bg-pub-surface p-5 shadow-sm sm:p-6">
-              <h2 id={`comp-h-${r.population}`} className="text-lg font-bold text-pub-ink">
-                {POPULATION_TITLE[r.population]} 동의 현황
-              </h2>
-              <p className="mt-1 text-base text-pub-muted">
-                {populationBasis(r.population, r.land_basis)} · 동의 대상 <CountValue value={fig.voterUnits} />
-                {fig.voterUnits === null ? "" : r.population === "LAND" ? "명(단위)" : "단위"}
-              </p>
-              <p className="text-sm text-pub-muted">미확인은 비동의가 아니며, 보류와도 다릅니다.</p>
-              <div className="mt-4">
-                <ConsentComposition counts={fig.counts} name={`${POPULATION_TITLE[r.population]} 동의 현황`} />
-              </div>
-            </section>
-            );
-          })}
-        </div>
-
-        <h2 className="sr-only">대상 규모</h2>
-        <KpiCards data={data} />
-
-        <div className="grid gap-5 lg:grid-cols-2">
-          <TrendChart trend={data.building.trend} population="BUILDING" />
-          <TrendChart trend={data.land.trend} population="LAND" />
-        </div>
-
-      </div>
-    </details>
-  );
-}
-
 function Content({ data }: { data: PublicSummary }) {
   return (
     <div className="space-y-5">
@@ -197,7 +122,6 @@ function Content({ data }: { data: PublicSummary }) {
           minCell={data.min_cell ?? 5}
         />
       </div>
-      <Details data={data} />
     </div>
   );
 }

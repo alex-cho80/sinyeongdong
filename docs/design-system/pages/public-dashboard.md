@@ -5,6 +5,15 @@ Implemented 2026-11-27 (item H). Source: `frontend/components/public/*`. Data ru
 보류 ≠ 미확인, 공유자 동의 확인 중 cell, 세대수/가구수 "—" + "n건 미확인", provisional reasons,
 data-source banner, 30 s polling, no new data).
 
+## (2026-12-02) '자세한 현황 보기' removed — supersedes every mention below
+
+User decision 2026-12-02: the native `<details>` **자세한 현황 보기** section (per-population composition cards,
+KPI / 대상 규모 cards incl. 건축물대장 기준 세대수/가구수 and 전유부(호) 수, the two trend charts) is no longer on the
+public page (`/` and the GitHub Pages export). The page is now header + one hero (건물 동의율 / 토지 동의율) only;
+the page has no interactive control (no summary, no button). The admin dashboard is unchanged. The components
+(`KpiCards`, `TrendChart`, `ConsentComposition`) and their unit tests stay in the codebase. The screenshots below
+were not regenerated and still show the section.
+
 ## Layout (mobile-first reading order)
 
 1. **Header** — eyebrow "주거환경개선지구 해제 동의현황", h1 = the zone name (`NEXT_PUBLIC_SITE_TITLE`, unchanged),
