@@ -18,6 +18,12 @@ Sources: `frontend/components/admin/TargetRateCard.tsx`, `TargetRateDialog.tsx`,
   (필수, counter) → diff table vs the approved version (changed rows ochre + "변경" badge) → 취소 / 초안 저장 / 저장 후 승인
   (second confirmation, alertdialog).
 - **Dashboard summary**: one compact row under the page title; the settings link only for SUPER_ADMIN.
+- **(0017) 1차 목표 (건물, 선택)**: a bordered sub-block at the end of section 1 with its own fraction inputs
+  (`1차 목표(건물) 분자/분모`, live percent echo). Optional and empty unless the chosen earlier version had one; inline
+  errors "1차 목표는 최종(2차) 목표 동의율보다 작아야 합니다." / "1차 목표를 쓰려면 최종(2차) 목표 동의율도 입력하세요.";
+  uses the 판정 방식 of section 2. The diff table has a `1차 목표 (건물)` row, the confirm dialog a `새 1차 목표(건물)`
+  line. The card shows `2차(최종) 목표` before the large value when an interim target exists and a `1차 목표 (건물)` row
+  (`미설정` without one); the dashboard summary and pending-draft lines read `1차 51% 이상 (51/100) · 2차 75% 이상 (3/4)`.
 
 | State | 1280 |
 |---|---|

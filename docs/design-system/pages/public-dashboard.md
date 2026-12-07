@@ -204,3 +204,25 @@ User decisions (2026-11-28). Source: `lib/public.ts` (`fullBasisCounts`, `popula
 | (S) 소유자 미지정, full basis + marked trend (건물 137+108, 토지 3+8) | ![](../screens/public-unassigned-lower-bound-375.png) | ![](../screens/public-unassigned-lower-bound-768.png) | ![](../screens/public-unassigned-lower-bound-1280.png) |
 | Provisional, MOCK seed (seed snapshots carry `rate_all`) | ![](../screens/public-provisional-375.png) | ![](../screens/public-provisional-768.png) | ![](../screens/public-provisional-1280.png) |
 | Empty / official-both / suppressed / suppressed-band / no-target / land-target-missing | see the 0012 table above (all re-shot) | | |
+
+## (0017) 건물 동의율 1차 / 2차 목표 — two markers on the building bar
+
+Contract: `building.interim_target` (`{num, den, op}` or null, next to `target`; `docs/09` §0.4). Only the 건물 column
+ever has it; 토지 is unchanged. Values come from the approved policy only (the user's request is 1차 51%, 2차 75%).
+
+- **Bar**: two markers. The interim one (2px, `pub-navy/70`) is labelled **above** the bar (`1차 51%`), the final one
+  (the existing 3px navy line) **below** it (`2차 75%`), so the labels never overlap however close the two targets are;
+  each label keeps the existing edge rule (right-aligned past 80%, left-aligned under 20%) so nothing leaves the card at
+  375px. The bar gets extra top space (`mt-9`) only with an interim target. `aria-valuetext`:
+  `44.4%, 1차 목표 51% 이상, 2차 목표 75% 이상`.
+- **목표 block** (right of the figure; wraps under it on narrow screens): `1차 목표 51% · 2차 목표 75%` in one line
+  (text-xl/2xl instead of the single target's text-3xl). `target-percent-BUILDING` now holds `2차 목표 75%`;
+  `target-interim-percent-BUILDING` the 1차 part.
+- **Verdict**: unchanged rule (OFFICIAL with a number only) and still against the final target, prefixed `2차`
+  (`2차 목표까지 13.8%p`). The public page never shows an interim verdict (the API does not send one).
+- **No interim target** (null, absent in an older snapshot/Pages file, or not below the final one): exactly the old
+  hero — one marker `목표 75%`, the block `75%`.
+- Admin dashboard card (`RateBar` `interimTarget`/`interimLabel`): the same two markers (`1차 51%` above, `2차 75%`
+  below); the verdict line names both targets while 잠정 and gives both verdicts for an OFFICIAL result.
+- Checked: Vitest `tests/interim-target.test.tsx`; e2e `public.spec.ts` "(0017) two building targets" at 375/768/1280
+  (labels inside the viewport, not overlapping, no horizontal scroll). Screenshots were not re-shot (user instruction).

@@ -208,6 +208,10 @@ Small-cell hiding is per population (a hidden cell in one block does not hide th
 both blocks `UNAVAILABLE` with reason "재계산 전 이전 결과 (잠정)". Land target missing → `target: null`,
 reason "토지 목표 동의율 미설정 (잠정)" (UI copy: "토지 목표 동의율은 정책에서 정해지면 표시됩니다").
 
+(0017) Each block also has `interim_target`: the approved policy's optional interim (1차) 건물 target `{num, den, op}`
+(then `target` is the final, 2차 one); `null` without one and always `null` for `land`. A marker only — no interim
+verdict is published (`docs/09` §0.4, `public-dashboard.md` (0017)).
+
 ## 6. Policy (`GET /api/admin/policies`, `PUT /api/admin/policies`, approve unchanged)
 
 New fields (output): `land_target_ratio` ("3/10" | null), `land_target_num`, `land_target_den`,
