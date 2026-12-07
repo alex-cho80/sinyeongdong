@@ -93,16 +93,16 @@ function AchievedBar({ rate, target, interim, label }: { rate: number; target: P
       {interim && iPct !== null && (
         <div data-testid="interim-target-marker" className="absolute -bottom-1.5 -top-1.5" style={{ left: `${iPct}%` }}>
           <div aria-hidden="true" className="-ml-[1px] h-full w-[2px] rounded-full bg-pub-navy/70" />
-          <p aria-hidden="true" className={cn("absolute bottom-full mb-1 whitespace-nowrap text-sm font-semibold text-pub-navy", labelAlign(iPct))}>
-            1차 {formatTargetPercent(interim)}
+          <p aria-hidden="true" className={cn("absolute bottom-full mb-1 whitespace-nowrap text-sm font-bold text-red-600", labelAlign(iPct))}>
+            1차 목표: {formatTargetPercent(interim)}
           </p>
         </div>
       )}
       {target && tPct !== null && (
         <div data-testid="target-marker" className="absolute -bottom-1.5 -top-1.5" style={{ left: `${tPct}%` }}>
           <div aria-hidden="true" className="-ml-[1.5px] h-full w-[3px] rounded-full bg-pub-navy" />
-          <p aria-hidden="true" className={cn("absolute top-full mt-1 whitespace-nowrap text-sm font-semibold text-pub-navy", labelAlign(tPct))}>
-            {interim ? "2차" : "목표"} {formatTargetPercent(target)}
+          <p aria-hidden="true" className={cn("absolute top-full mt-1 whitespace-nowrap text-sm", interim ? "font-bold text-red-600" : "font-semibold text-pub-navy", labelAlign(tPct))}>
+            {interim ? "2차 목표:" : "목표"} {formatTargetPercent(target)}
           </p>
         </div>
       )}
@@ -205,21 +205,13 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
             </p>
           )}
         </div>
-        {target && (
+        {/* with the staged (1차/2차) targets the gauge labels carry the numbers; the block would only repeat them */}
+        {target && !interim && (
           <div data-testid={`target-block-${pop}`} className="sm:text-right">
             <p className="text-sm font-semibold text-pub-muted">목표 동의율</p>
-            {interim ? (
-              // (0017) both targets: '1차 목표 51% · 2차 목표 75%' (wraps under the figure on narrow screens)
-              <p data-testid={`target-staged-${pop}`} className="mt-1 text-xl font-bold tabular-nums tracking-tight text-pub-ink sm:text-2xl">
-                <span data-testid={`target-interim-percent-${pop}`}>1차 목표 {formatTargetPercent(interim)}</span>
-                <span className="text-pub-muted"> · </span>
-                <span data-testid={`target-percent-${pop}`}>2차 목표 {formatTargetPercent(target)}</span>
-              </p>
-            ) : (
-              <p data-testid={`target-percent-${pop}`} className="mt-1 text-3xl font-bold tabular-nums tracking-tight text-pub-ink">
-                {formatTargetPercent(target)}
-              </p>
-            )}
+            <p data-testid={`target-percent-${pop}`} className="mt-1 text-3xl font-bold tabular-nums tracking-tight text-pub-ink">
+              {formatTargetPercent(target)}
+            </p>
           </div>
         )}
       </div>

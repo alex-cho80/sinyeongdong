@@ -44,10 +44,13 @@ describe("public hero: two building targets", () => {
   it("two markers labelled 1차 / 2차 from the data, both targets in the 목표 block, aria names both", () => {
     hero(building());
     const col = screen.getByTestId("hero-BUILDING");
-    expect(within(col).getByTestId("interim-target-marker")).toHaveTextContent(/^1차 51%$/);
-    expect(within(col).getByTestId("target-marker")).toHaveTextContent(/^2차 75%$/);
-    expect(within(col).getByTestId("target-block-BUILDING")).toHaveTextContent("1차 목표 51% · 2차 목표 75%");
-    expect(within(col).getByTestId("target-percent-BUILDING")).toHaveTextContent("2차 목표 75%");
+    expect(within(col).getByTestId("interim-target-marker")).toHaveTextContent(/^1차 목표: 51%$/);
+    expect(within(col).getByTestId("target-marker")).toHaveTextContent(/^2차 목표: 75%$/);
+    // the gauge labels carry both targets (red, bold); the big right-hand block is not shown with two targets
+    expect(within(col).queryByTestId("target-block-BUILDING")).toBeNull();
+    expect(within(col).getByTestId("interim-target-marker").querySelector("p")!.className).toMatch(/text-red-600/);
+    expect(within(col).getByTestId("interim-target-marker").querySelector("p")!.className).toMatch(/font-bold/);
+    expect(within(col).getByTestId("target-marker").querySelector("p")!.className).toMatch(/text-red-600/);
     const bar = within(col).getByRole("progressbar");
     expect(bar).toHaveAttribute("aria-valuetext", "44.4%, 1차 목표 51% 이상, 2차 목표 75% 이상");
     // marker positions follow the data
@@ -58,8 +61,8 @@ describe("public hero: two building targets", () => {
   it("other values come from the data (nothing hard-coded)", () => {
     hero(building({ target: { num: 2, den: 3, op: "GT" }, interim_target: { num: 1, den: 2, op: "GT" } }));
     const col = screen.getByTestId("hero-BUILDING");
-    expect(within(col).getByTestId("interim-target-marker")).toHaveTextContent("1차 50%");
-    expect(within(col).getByTestId("target-marker")).toHaveTextContent("2차 약 66.7%");
+    expect(within(col).getByTestId("interim-target-marker")).toHaveTextContent("1차 목표: 50%");
+    expect(within(col).getByTestId("target-marker")).toHaveTextContent("2차 목표: 약 66.7%");
     expect(within(col).getByRole("progressbar")).toHaveAttribute("aria-valuetext", expect.stringContaining("1차 목표 50% 초과, 2차 목표 약 66.7% 초과"));
   });
 

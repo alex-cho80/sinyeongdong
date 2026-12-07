@@ -211,9 +211,9 @@ test("(0017) two building targets: 1차 / 2차 markers and both in the 목표 bl
     const hero = page.getByTestId("hero-BUILDING");
     const interim = hero.getByTestId("interim-target-marker");
     const final = hero.getByTestId("target-marker");
-    await expect(interim).toHaveText("1차 51%");
-    await expect(final).toHaveText("2차 75%");
-    await expect(hero.getByTestId("target-block-BUILDING")).toContainText("1차 목표 51% · 2차 목표 75%");
+    await expect(interim).toHaveText("1차 목표: 51%");
+    await expect(final).toHaveText("2차 목표: 75%");
+    await expect(hero.getByTestId("target-block-BUILDING")).toHaveCount(0); // the gauge labels carry the targets
     await expect(hero.getByRole("progressbar")).toHaveAttribute("aria-valuetext", /1차 목표 51% 이상, 2차 목표 75% 이상$/);
     // both labels are visible, inside the viewport and do not overlap; no horizontal scroll
     const a = (await interim.locator("p").boundingBox())!;

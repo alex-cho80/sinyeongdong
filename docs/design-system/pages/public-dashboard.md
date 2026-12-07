@@ -232,3 +232,5 @@ ever has it; 토지 is unchanged. Values come from the approved policy only (the
   below); the verdict line names both targets while 잠정 and gives both verdicts for an OFFICIAL result.
 - Checked: Vitest `tests/interim-target.test.tsx`; e2e `public.spec.ts` "(0017) two building targets" at 375/768/1280
   (labels inside the viewport, not overlapping, no horizontal scroll). Screenshots were not re-shot (user instruction).
+
+- (2026-12-07 user decision) Two building targets: the gauge labels read `1차 목표: 51%` (above the bar) and `2차 목표: 75%` (below), **red + bold** (`text-red-600`, `font-bold`); the large right-hand 목표 block is NOT shown when an interim target exists (it only repeated the gauge). Single-target hero (land, or building without an interim target) is unchanged. The admin dashboard RateBar keeps its own labels.
