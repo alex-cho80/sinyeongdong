@@ -404,6 +404,10 @@ def _policy_out(
         "target_num": p.target_num,
         "target_den": p.target_den,
         "target_op": p.target_op,
+        # (0017) optional interim (1차) 건물 target; target_* above is the final (2차) one
+        "interim_target_ratio": _frac_text(p.interim_target_fraction),
+        "interim_target_num": p.interim_target_num,
+        "interim_target_den": p.interim_target_den,
         "joint_rep_threshold": _frac_text(p.joint_fraction),
         "joint_num": p.joint_num,
         "joint_den": p.joint_den,
@@ -505,6 +509,10 @@ def put_policy(
             target_num=None if body.target_ratio is None else body.target_ratio.numerator,
             target_den=None if body.target_ratio is None else body.target_ratio.denominator,
             target_op=body.target_op,
+            interim_target_num=(None if body.interim_target_ratio is None
+                                else body.interim_target_ratio.numerator),
+            interim_target_den=(None if body.interim_target_ratio is None
+                                else body.interim_target_ratio.denominator),
             joint_num=body.joint_rep_threshold.numerator,
             joint_den=body.joint_rep_threshold.denominator,
             area_requirement_applies=body.area_requirement_applies,

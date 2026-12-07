@@ -187,6 +187,11 @@ def _calculation(db: Session) -> Report:
                 out.append([f"{prefix}.{k}", rate.get(k)])
             t = rate.get("target")
             out.append([f"{prefix}.target", f"{t['num']}/{t['den']} {t['op']}" if t else None])
+            it = rate.get("interim_target")  # (0017) BUILDING only, only when the policy has one
+            if it:
+                out.append([f"{prefix}.interim_target", f"{it['num']}/{it['den']} {it['op']}"])
+                for k in ("interim_target_reached", "interim_additional_needed"):
+                    out.append([f"{prefix}.{k}", rate.get(k)])
             for k, v in sorted((rate.get("counts_by_result") or {}).items()):
                 out.append([f"{prefix}.counts_by_result.{k}", v])
             out.append([f"{prefix}.reasons", "; ".join(rate.get("reasons") or [])])
