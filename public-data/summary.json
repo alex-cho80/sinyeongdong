@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-07T05:32:00+00:00",
+  "generated_at": "2026-12-07T05:52:00+00:00",
   "mock_data": false,
   "policy": {
     "approved": true,
@@ -12,12 +12,12 @@
     "building": {
       "additional_needed": null,
       "counts": {
-        "agree": 117,
+        "agree": 118,
         "disagree": 15,
         "pending": 3,
         "unknown": 0
       },
-      "intent_rate": 0.8666666666666667,
+      "intent_rate": 0.8676470588235294,
       "intent_rate_band": null,
       "interim_target": {
         "den": 100,
@@ -30,7 +30,7 @@
       "provisional_reasons": [
         "편입 필지 목록 미확인 (잠정)"
       ],
-      "rate_all": 0.4957627118644068,
+      "rate_all": 0.5,
       "status": "PROVISIONAL",
       "suppressed": false,
       "target": {
@@ -53,11 +53,11 @@
         {
           "basis": "ALL",
           "date": "2026-12-07",
-          "rate": 0.4957627118644068
+          "rate": 0.5
         }
       ],
-      "unassigned_assets": 101,
-      "voter_units": 135
+      "unassigned_assets": 100,
+      "voter_units": 136
     },
     "buildings": 119,
     "by_housing_type": [
@@ -77,12 +77,12 @@
     "land": {
       "additional_needed": null,
       "counts": {
-        "agree": 34,
+        "agree": 35,
         "disagree": 5,
         "pending": 2,
         "unknown": 0
       },
-      "intent_rate": 0.8292682926829268,
+      "intent_rate": 0.8333333333333334,
       "intent_rate_band": null,
       "interim_target": null,
       "land_basis": "ALL_LOTS",
@@ -91,7 +91,7 @@
       "provisional_reasons": [
         "편입 필지 목록 미확인 (잠정)"
       ],
-      "rate_all": 0.26356589147286824,
+      "rate_all": 0.2713178294573643,
       "status": "PROVISIONAL",
       "suppressed": false,
       "target": {
@@ -114,15 +114,15 @@
         {
           "basis": "ALL",
           "date": "2026-12-07",
-          "rate": 0.26356589147286824
+          "rate": 0.2713178294573643
         }
       ],
-      "unassigned_assets": 88,
-      "voter_units": 41
+      "unassigned_assets": 87,
+      "voter_units": 42
     },
     "min_cell": 1,
     "parcels": 159,
     "public_agency_excluded": true,
-    "updated_at": "2026-12-07T05:31:00Z"
+    "updated_at": "2026-12-07T05:52:00Z"
   }
 }
