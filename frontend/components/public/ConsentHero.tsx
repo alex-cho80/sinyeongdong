@@ -4,7 +4,9 @@ import {
   formatNumber,
   formatPercent,
   formatTargetPercent,
+  interimTargetOf,
   lowerBoundRate,
+  stagedTargetAriaText,
   targetAriaText,
   isSuppressed,
   populationBasis,
@@ -62,35 +64,45 @@ export function EmptyHint() {
   );
 }
 
-/** One thick bar: the 달성 fill and (only with an approved target) the 목표 marker. */
-function AchievedBar({ rate, target, label }: { rate: number; target: PolicyTarget | null; label: string }) {
+/** keep a marker label inside the card at either end (no horizontal scroll) */
+const labelAlign = (p: number) => (p > 80 ? "right-0" : p < 20 ? "left-0" : "-translate-x-1/2");
+
+/**
+ * One thick bar: the 달성 fill and (only with an approved target) the 목표 marker. (0017) With an interim
+ * (1차) target there are TWO markers: '1차 n%' labelled ABOVE the bar and '2차 n%' (the final target) below
+ * it, so the two labels never overlap however close the targets are. Without one: the single '목표 n%'.
+ */
+function AchievedBar({ rate, target, interim, label }: { rate: number; target: PolicyTarget | null; interim: PolicyTarget | null; label: string }) {
   const pct = pctOf(rate);
   const tPct = target ? pctOf(target.num / target.den) : null;
+  const iPct = target && interim ? pctOf(interim.num / interim.den) : null;
+  const aria = target ? (interim ? stagedTargetAriaText(interim, target) : targetAriaText(target)) : null;
   return (
-    <div className={cn("relative", tPct !== null ? "mb-8 mt-5" : "mt-5")}>
+    <div className={cn("relative", tPct !== null ? "mb-8" : "", iPct !== null ? "mt-9" : "mt-5")}>
       <div
         role="progressbar"
         aria-label={label}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct}
-        aria-valuetext={`${formatPercent(rate)}${target ? `, ${targetAriaText(target)}` : ""}`}
+        aria-valuetext={`${formatPercent(rate)}${aria ? `, ${aria}` : ""}`}
         className="h-6 w-full overflow-hidden rounded-full bg-slate-200 ring-1 ring-inset ring-pub-border"
       >
         <div className="h-full rounded-full bg-pub-accent" style={{ width: `${pct}%` }} />
       </div>
+      {interim && iPct !== null && (
+        <div data-testid="interim-target-marker" className="absolute -bottom-1.5 -top-1.5" style={{ left: `${iPct}%` }}>
+          <div aria-hidden="true" className="-ml-[1px] h-full w-[2px] rounded-full bg-pub-navy/70" />
+          <p aria-hidden="true" className={cn("absolute bottom-full mb-1 whitespace-nowrap text-sm font-semibold text-pub-navy", labelAlign(iPct))}>
+            1차 {formatTargetPercent(interim)}
+          </p>
+        </div>
+      )}
       {target && tPct !== null && (
         <div data-testid="target-marker" className="absolute -bottom-1.5 -top-1.5" style={{ left: `${tPct}%` }}>
           <div aria-hidden="true" className="-ml-[1.5px] h-full w-[3px] rounded-full bg-pub-navy" />
-          <p
-            aria-hidden="true"
-            className={cn(
-              "absolute top-full mt-1 whitespace-nowrap text-sm font-semibold text-pub-navy",
-              // keep the label inside the card at either end (no horizontal scroll)
-              tPct > 80 ? "right-0" : tPct < 20 ? "left-0" : "-translate-x-1/2",
-            )}
-          >
-            목표 {formatTargetPercent(target)}
+          <p aria-hidden="true" className={cn("absolute top-full mt-1 whitespace-nowrap text-sm font-semibold text-pub-navy", labelAlign(tPct))}>
+            {interim ? "2차" : "목표"} {formatTargetPercent(target)}
           </p>
         </div>
       )}
@@ -123,6 +135,8 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
   const figure = officialRate ?? lowerBound ?? intentRate;
   const state: RateState = figure !== null ? "rate" : intentState === "rate" ? "unverified" : intentState;
   const target = data.target ?? null;
+  // (0017) BUILDING only: the optional interim (1차) target; `target` is then the final (2차) one
+  const interim = interimTargetOf(data);
   const chip = status === "OFFICIAL" && officialRate === null ? null : CHIP[status];
   const basis = officialRate !== null ? "공식 동의율" : status === "PROVISIONAL" ? "의사 확인 기준 · 잠정" : "의사 확인 기준";
   const agreeVisible = !isSuppressed(data.counts.agree) && data.counts.agree > 0 ? data.counts.agree : null;
@@ -141,6 +155,7 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
     const gap = (t - officialRate) * 100;
     verdict = (
       <p data-testid="target-gap" className="text-lg font-bold text-pub-navy">
+        {interim && "2차 "}
         {reached ? "목표 도달 (공식)" : `목표까지 ${gap < 0.05 ? "0.1%p 미만" : `${gap.toFixed(1)}%p`}`}
         {!reached && data.additional_needed !== null && data.additional_needed > 0 && (
           <span className="ml-2 text-base font-semibold text-pub-muted">추가 동의 {formatNumber(data.additional_needed)}건 필요</span>
@@ -193,9 +208,18 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
         {target && (
           <div data-testid={`target-block-${pop}`} className="sm:text-right">
             <p className="text-sm font-semibold text-pub-muted">목표 동의율</p>
-            <p data-testid={`target-percent-${pop}`} className="mt-1 text-3xl font-bold tabular-nums tracking-tight text-pub-ink">
-              {formatTargetPercent(target)}
-            </p>
+            {interim ? (
+              // (0017) both targets: '1차 목표 51% · 2차 목표 75%' (wraps under the figure on narrow screens)
+              <p data-testid={`target-staged-${pop}`} className="mt-1 text-xl font-bold tabular-nums tracking-tight text-pub-ink sm:text-2xl">
+                <span data-testid={`target-interim-percent-${pop}`}>1차 목표 {formatTargetPercent(interim)}</span>
+                <span className="text-pub-muted"> · </span>
+                <span data-testid={`target-percent-${pop}`}>2차 목표 {formatTargetPercent(target)}</span>
+              </p>
+            ) : (
+              <p data-testid={`target-percent-${pop}`} className="mt-1 text-3xl font-bold tabular-nums tracking-tight text-pub-ink">
+                {formatTargetPercent(target)}
+              </p>
+            )}
           </div>
         )}
       </div>
@@ -214,7 +238,7 @@ export function RateColumn({ data, intentState, minCell = 5 }: { data: Populatio
       )}
 
       {/* (user decision) the basis is no longer a visible line under the figure: screen readers get it in the bar's name */}
-      {figure !== null && <AchievedBar rate={figure} target={target} label={`${title} — ${basis}`} />}
+      {figure !== null && <AchievedBar rate={figure} target={target} interim={interim} label={`${title} — ${basis}`} />}
 
       {(verdict || reason || (state === "withheld" && (agreeVisible !== null || band !== null))) && (
         <div className="mt-4 space-y-2">

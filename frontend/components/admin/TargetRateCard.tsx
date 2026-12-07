@@ -16,7 +16,18 @@ import { apiFetch } from "@/lib/api";
 import { formatDateTime } from "@/lib/public";
 import { hasRole, useSession } from "@/lib/session";
 import { invalidateAfterPolicy, isHttpUrl, settingsErrorMessage, type LawRef, type PoliciesResponse, type PolicyRow } from "@/lib/settings";
-import { COOWNER_WORD, LAND_LOTS_WORD, PUBLIC_OWNERS_WORD, TARGET_APPROVE_CONSEQUENCE, parseFrac, rowLandTarget, rowTarget, targetState } from "@/lib/targetRate";
+import {
+  COOWNER_WORD,
+  LAND_LOTS_WORD,
+  PUBLIC_OWNERS_WORD,
+  TARGET_APPROVE_CONSEQUENCE,
+  parseFrac,
+  rowBuildingTargets,
+  rowInterimTarget,
+  rowLandTarget,
+  rowTarget,
+  targetState,
+} from "@/lib/targetRate";
 
 const AFTER_APPROVE =
   "산정 결과를 새 정책 버전 기준으로 다시 계산했습니다. 다른 잠정 사유가 남아 있으면 동의율은 계속 '잠정'이며, 주민 화면의 목표 비율은 공식 동의율이 산정된 뒤에 표시됩니다.";
@@ -25,17 +36,21 @@ function sameTarget(a: PolicyRow | null, b: PolicyRow): boolean {
   if (!a) return false;
   const x = parseFrac(a.target_ratio);
   const y = parseFrac(b.target_ratio);
+  const xi = parseFrac(a.interim_target_ratio ?? null);
+  const yi = parseFrac(b.interim_target_ratio ?? null);
+  // (0017) the interim (1차) target counts too: both absent, or the same exact fraction
+  const sameInterim = (!xi && !yi) || (!!xi && !!yi && xi.num * yi.den === yi.num * xi.den);
   // compare as exact fractions (2/4 == 1/2) and the comparison operator
-  return !!x && !!y && x.num * y.den === y.num * x.den && a.target_op === b.target_op;
+  return !!x && !!y && x.num * y.den === y.num * x.den && a.target_op === b.target_op && sameInterim;
 }
 
 /** The message shown after a save/approval (the target change is called out explicitly). */
 export function savedNotice(s: TargetSaved): { text: string; changed: boolean } {
   const { row, previous } = s;
   if (!row.approved) return { text: `정책 버전 ${row.version}을(를) 초안으로 저장했습니다. 승인 전에는 산정에 쓰이지 않습니다.`, changed: false };
-  if (!previous) return { text: `목표 동의율을 ${rowTarget(row)}(으)로 설정했습니다 (정책 버전 ${row.version}). ${AFTER_APPROVE}`, changed: true };
-  if (sameTarget(previous, row)) return { text: `정책 버전 ${row.version}을(를) 승인했습니다. 목표 동의율은 그대로 ${rowTarget(row)}입니다. ${AFTER_APPROVE}`, changed: false };
-  return { text: `목표 동의율이 ${rowTarget(previous)} → ${rowTarget(row)}(으)로 바뀌었습니다 (정책 버전 ${previous.version} → ${row.version}). ${AFTER_APPROVE}`, changed: true };
+  if (!previous) return { text: `목표 동의율을 ${rowBuildingTargets(row)}(으)로 설정했습니다 (정책 버전 ${row.version}). ${AFTER_APPROVE}`, changed: true };
+  if (sameTarget(previous, row)) return { text: `정책 버전 ${row.version}을(를) 승인했습니다. 목표 동의율은 그대로 ${rowBuildingTargets(row)}입니다. ${AFTER_APPROVE}`, changed: false };
+  return { text: `목표 동의율이 ${rowBuildingTargets(previous)} → ${rowBuildingTargets(row)}(으)로 바뀌었습니다 (정책 버전 ${previous.version} → ${row.version}). ${AFTER_APPROVE}`, changed: true };
 }
 
 function Refs({ refs }: { refs: LawRef[] | null }) {
@@ -109,6 +124,7 @@ export function TargetRateCard({ data }: { data: PoliciesResponse }) {
       {approved ? (
         <div className="mt-3 space-y-3">
           <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            {approved.interim_target_ratio && <span className="text-sm font-semibold text-pub-muted">2차(최종) 목표</span>}
             <span data-testid="target-value" className="text-3xl font-bold tabular-nums text-pub-ink">
               {rowTarget(approved)}
             </span>
@@ -120,6 +136,8 @@ export function TargetRateCard({ data }: { data: PoliciesResponse }) {
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
             <dt className="text-muted-foreground">대상</dt>
             <dd>건물 동의율 (건물·호 소유자)</dd>
+            <dt className="text-muted-foreground">1차 목표 (건물)</dt>
+            <dd data-testid="interim-target-value">{rowInterimTarget(approved)}</dd>
             <dt className="text-muted-foreground">토지 동의율 목표</dt>
             <dd data-testid="land-target-value">
               {rowLandTarget(approved)} · {COOWNER_WORD[approved.land_count_each_coowner ? "true" : "false"]}
@@ -165,7 +183,7 @@ export function TargetRateCard({ data }: { data: PoliciesResponse }) {
             승인 대기 중인 초안 — 정책 버전 {pending.version}
           </p>
           <p className="mt-1 text-pub-ink">
-            목표 동의율 {rowTarget(pending)} · 토지 동의율 목표 {rowLandTarget(pending)} · 공유 대표 기준 {pending.joint_rep_threshold} · 면적 요건 {pending.area_requirement_applies ? "적용" : "적용하지 않음"}
+            목표 동의율 {rowBuildingTargets(pending)} · 토지 동의율 목표 {rowLandTarget(pending)} · 공유 대표 기준 {pending.joint_rep_threshold} · 면적 요건 {pending.area_requirement_applies ? "적용" : "적용하지 않음"}
           </p>
           {(pending.created_by_email || pending.change_reason) && (
             <p className="mt-1 break-words text-muted-foreground">
@@ -209,8 +227,8 @@ export function TargetRateCard({ data }: { data: PoliciesResponse }) {
         onConfirm={() => pending && pending.target_ratio != null && approve.mutate(pending.version)}
       >
         <p className="font-medium text-foreground">{TARGET_APPROVE_CONSEQUENCE}</p>
-        {pending && <p>새 목표 동의율: {rowTarget(pending)}</p>}
-        {approved && <p>현재 승인된 목표: {rowTarget(approved)} (정책 버전 {approved.version})</p>}
+        {pending && <p>새 목표 동의율: {rowBuildingTargets(pending)}</p>}
+        {approved && <p>현재 승인된 목표: {rowBuildingTargets(approved)} (정책 버전 {approved.version})</p>}
       </ConfirmDialog>
     </section>
   );

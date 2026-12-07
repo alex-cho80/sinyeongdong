@@ -22,6 +22,9 @@ interface Props {
   target?: number | null;
   /** label under the target marker (default "동의 기준 n%") */
   targetLabel?: string;
+  /** (0017) optional interim (1차) target (0..1): a second marker, labelled ABOVE the bar */
+  interimTarget?: number | null;
+  interimLabel?: string;
   /** hero = the large headline figure */
   variant?: "hero" | "card";
   children?: ReactNode;
@@ -43,6 +46,8 @@ export function RateBar({
   footer,
   target,
   targetLabel,
+  interimTarget,
+  interimLabel,
   variant = "card",
   children,
   className,
@@ -61,6 +66,9 @@ export function RateBar({
   const pct = rate === null ? null : Math.min(100, Math.max(0, Math.round(rate * 1000) / 10));
   const hero = variant === "hero";
   const targetPct = target === null || target === undefined ? null : Math.min(100, Math.max(0, Math.round(target * 1000) / 10));
+  const interimPct =
+    targetPct === null || interimTarget === null || interimTarget === undefined ? null : Math.min(100, Math.max(0, Math.round(interimTarget * 1000) / 10));
+  const align = (p: number) => (p > 80 ? "right-0" : p < 20 ? "left-0" : "-translate-x-1/2");
 
   return (
     <section
@@ -86,7 +94,7 @@ export function RateBar({
           <p className={cn("font-bold tabular-nums leading-none tracking-tight", hero ? "text-6xl text-pub-navy sm:text-7xl" : "text-4xl text-pub-navy")}>
             {formatPercent(rate)}
           </p>
-          <div className={cn("relative", targetPct !== null ? "mb-8 mt-4" : "mt-4")}>
+          <div className={cn("relative", targetPct !== null && "mb-8", interimPct !== null ? "mt-8" : "mt-4")}>
             <div
               role="progressbar"
               aria-label={label}
@@ -98,6 +106,14 @@ export function RateBar({
             >
               <div className="h-full rounded-full bg-pub-accent" style={{ width: `${pct}%` }} />
             </div>
+            {interimPct !== null && (
+              <div data-testid="interim-target-marker" className="absolute -bottom-1 -top-1" style={{ left: `${interimPct}%` }}>
+                <div aria-hidden="true" className="-ml-px h-full w-0.5 bg-pub-navy/70" />
+                <p className={cn("absolute bottom-full mb-1 whitespace-nowrap text-xs font-semibold text-pub-navy", align(interimPct))}>
+                  {interimLabel ?? `1차 ${formatPercent(interimTarget!)}`}
+                </p>
+              </div>
+            )}
             {targetPct !== null && (
               <div data-testid="target-marker" className="absolute -bottom-1 -top-1" style={{ left: `${targetPct}%` }}>
                 <div aria-hidden="true" className="-ml-px h-full w-0.5 bg-pub-navy" />

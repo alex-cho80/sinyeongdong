@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/public";
 import { hasRole, useSession } from "@/lib/session";
 import { usePolicies } from "@/lib/settings";
-import { LAND_LOTS_WORD, lawRefText, rowLandTarget, rowTarget, targetState } from "@/lib/targetRate";
+import { LAND_LOTS_WORD, lawRefText, rowBuildingTargets, rowLandTarget, targetState } from "@/lib/targetRate";
 
 const LINK = "inline-flex min-h-11 items-center rounded-md border border-input bg-surface px-4 text-sm font-semibold hover:bg-muted";
 
@@ -44,7 +44,7 @@ export function TargetRateSummary() {
               <dl className="mt-0.5 grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-0.5">
                 <dt className="text-sm font-semibold text-pub-muted">건물</dt>
                 <dd data-testid="summary-building-target" className="text-xl font-bold tabular-nums text-pub-ink">
-                  {rowTarget(approved)}
+                  {rowBuildingTargets(approved)}
                 </dd>
                 <dt className="text-sm font-semibold text-pub-muted">토지</dt>
                 <dd data-testid="summary-land-target" className={rowLandTarget(approved) === "미설정" ? "text-base font-semibold text-consent-pending-text" : "text-xl font-bold tabular-nums text-pub-ink"}>
@@ -65,7 +65,7 @@ export function TargetRateSummary() {
           )}
           {pending && (
             <p className="mt-0.5 text-xs font-medium text-consent-pending-text">
-              승인 대기 중인 초안: 정책 버전 {pending.version} (건물 {rowTarget(pending)} · 토지 {rowLandTarget(pending)})
+              승인 대기 중인 초안: 정책 버전 {pending.version} (건물 {rowBuildingTargets(pending)} · 토지 {rowLandTarget(pending)})
             </p>
           )}
         </div>

@@ -266,6 +266,8 @@ function RateCard({ rate, population }: { rate: DashRate | null; population: "BU
   const status: OfficialStatus = dashRateStatus(rate);
   const official = status === "OFFICIAL";
   const t = rate.target;
+  // (0017) the interim (1차) target, only next to a final one and strictly below it
+  const it = t && rate.interim_target && rate.interim_target.num * t.den < t.num * rate.interim_target.den ? rate.interim_target : null;
   const c = rate.counts_by_result;
   const codes = rate.provisional || status === "UNAVAILABLE" ? known(rate.reasons ?? []) : [];
   // (S) the bar shows the conservative LOWER BOUND (unassigned assets = 미확인 owners) while some assets have no
@@ -279,10 +281,22 @@ function RateCard({ rate, population }: { rate: DashRate | null; population: "BU
       ? "현재 산정할 수 없습니다."
       : official
         ? `공식 동의율 ${rate.official_rate === null ? "—" : formatPercent(rate.official_rate)}${
-            t ? (rate.target_reached ? ` · 목표 ${adminTarget(t)} 도달` : ` · 목표까지 ${rate.additional_needed ?? "—"}단위 더 필요`) : " · 목표 없음"
+            it
+              ? rate.interim_target_reached
+                ? ` · 1차 목표 ${adminTarget(it)} 도달`
+                : ` · 1차 목표까지 ${rate.interim_additional_needed ?? "—"}단위 더 필요`
+              : ""
+          }${
+            t
+              ? rate.target_reached
+                ? ` · ${it ? "2차 " : ""}목표 ${adminTarget(t)} 도달`
+                : ` · ${it ? "2차 " : ""}목표까지 ${rate.additional_needed ?? "—"}단위 더 필요`
+              : " · 목표 없음"
           }`
         : t
-          ? `잠정 — 목표 ${adminTarget(t)}, 잠정이라 도달 여부는 판정하지 않습니다.`
+          ? it
+            ? `잠정 — 1차 목표 ${adminTarget(it)}, 2차 목표 ${adminTarget(t)}. 잠정이라 도달 여부는 판정하지 않습니다.`
+            : `잠정 — 목표 ${adminTarget(t)}, 잠정이라 도달 여부는 판정하지 않습니다.`
           : population === "LAND"
             ? "잠정 — 토지 목표가 정해지지 않았습니다."
             : "잠정 — 목표가 정해지지 않았습니다.";
@@ -294,7 +308,9 @@ function RateCard({ rate, population }: { rate: DashRate | null; population: "BU
       status={status}
       // the marker whenever this population has an approved target (policy, not a verdict)
       target={t ? t.num / t.den : null}
-      targetLabel={t ? `목표 ${formatTargetPercent(t)}` : undefined}
+      targetLabel={t ? `${it ? "2차" : "목표"} ${formatTargetPercent(t)}` : undefined}
+      interimTarget={it ? it.num / it.den : null}
+      interimLabel={it ? `1차 ${formatTargetPercent(it)}` : undefined}
       reason={<span data-testid={`rate-verdict-${population}`}>{verdict}</span>}
       className="h-full"
     >
