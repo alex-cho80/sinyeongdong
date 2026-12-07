@@ -174,6 +174,8 @@ describe("unconfirmed list on the dashboard, public page and validation screen",
         trend: [], provisional_reasons: ["편입 필지 목록 미확인 (잠정)"] },
       land: { population: "LAND", voter_units: 0, counts: { agree: 0, disagree: 0, pending: 0, unknown: 0 }, intent_rate: null,
         official_rate: null, status: "UNAVAILABLE", target_ratio: null, target: null, additional_needed: null, trend: [], provisional_reasons: [] },
+      unified: { status: "PROVISIONAL", voter_units: 90, counts: { agree: 40, disagree: 20, pending: 15, unknown: 15 },
+        intent_rate: 0.444, denominator_all: 90, rate_all: 0.444, provisional_reasons: [] },
       by_housing_type: [], data_source: "REAL", basis_note: "기준",
     };
     vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(json(body))));
@@ -184,7 +186,7 @@ describe("unconfirmed list on the dashboard, public page and validation screen",
       </QueryClientProvider>,
     );
     // (S) the public page no longer lists the reasons (admin dashboard only); the 잠정 chip stays
-    expect(await screen.findByTestId("status-chip-BUILDING")).toHaveTextContent("잠정");
+    expect(await screen.findByTestId("status-chip-UNIFIED")).toHaveTextContent("잠정");
     expect(screen.queryByTestId("provisional-reasons")).toBeNull();
     expect(document.body.textContent).not.toMatch(/공식[^0-9]*0\.0%/);
     expect(KpiCards).toBeTruthy();

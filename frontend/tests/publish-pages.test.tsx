@@ -42,6 +42,10 @@ const SUMMARY: PublicSummary = {
   dwellings_unknown_buildings: 3,
   building: POP("BUILDING"),
   land: POP("LAND"),
+  unified: {
+    status: "PROVISIONAL", voter_units: 100, counts: { agree: 25, disagree: 25, pending: 25, unknown: 25 },
+    intent_rate: 0.25, denominator_all: 100, rate_all: 0.25, provisional_reasons: [],
+  },
   by_housing_type: [],
   data_source: "REAL",
   basis_note: "산정 기준",
@@ -93,6 +97,9 @@ describe("PublicDashboard staticUrl (GitHub Pages)", () => {
     renderPublic(<PublicDashboard staticUrl="/sinyeongdong/public-data/summary.json" />);
     expect(await screen.findByText("공개 시점")).toBeInTheDocument();
     expect(screen.getAllByText("25.0%").length).toBeGreaterThan(0);
+    // resident page: one 토지등소유자 동의율, no 건물/토지 split
+    expect(screen.getByRole("heading", { name: "토지등소유자 동의율" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /건물 동의율|토지 동의율/ })).toBeNull();
     const urls = fn.mock.calls.map((c) => String((c as unknown[])[0]));
     expect(urls.length).toBeGreaterThan(0);
     expect(urls.every((u) => u === "/sinyeongdong/public-data/summary.json")).toBe(true);

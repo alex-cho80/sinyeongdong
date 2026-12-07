@@ -329,3 +329,29 @@ def test_dashboard_work_list_missing_and_empty_activity(sclient, login_as):
     assert body["work"]["parcel_list_status"] == "MISSING"
     assert body["recent_activity"] == {"syncs": [], "imports": []}
     assert body["coverage"]["parcels"] == 0 and body["coverage"]["units"] == 0
+
+
+def test_dashboard_snapshot_carries_the_unified_rate(sclient, db_session, make_user, full_login):
+    """통합 동의율 (건물 + 순수 토지, 사람 단위) is part of the dashboard snapshot, next to the two rates."""
+    from app.engine.types import Intent
+    from app.models import AssetType
+    from tests import factories as f
+
+    db = db_session
+    x = f.owner(db, "갑")
+    pure = f.parcel(db, "1111018200100010000", x, jimok="대")
+    lot = f.parcel(db, "1111018200100050000", jimok="대")
+    b = f.building(db, "R-V", lot)
+    u = f.unit(db, b, "101")
+    f.own(db, x, AssetType.UNIT, u)
+    f.official_list(db, pure, lot)
+    f.approve_policy_land(db)
+    f.set_intent(db, x, Intent.AGREE, verified=True)
+    f.rebuild_and_recalc(db)
+    db.commit()
+    full_login(make_user("a@example.com", role="ADMIN"))
+    snap = sclient.get("/api/admin/dashboard").json()["latest_snapshot"]
+    uni = snap["unified_rate"]
+    assert uni["basis"] == "PERSON_UNIFIED"
+    assert (uni["denominator"], uni["intent_agree"], uni["denominator_all"]) == (1, 1, 1)
+    assert {t["key"] for t in uni["targets"]} >= {"LEGAL_30", "LEGAL_MAJORITY", "COMMITTEE_FINAL"}

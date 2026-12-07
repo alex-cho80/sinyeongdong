@@ -103,6 +103,24 @@ export const dashFullBasis = (rate: DashRate): FullBasis => {
   });
 };
 
+/** 통합 동의율 (토지등소유자 한 집단: 건물 + 건물 없는 순수 토지, 사람 단위); absent in older snapshots. */
+export interface DashUnified {
+  basis: "PERSON_UNIFIED";
+  denominator: number | null;
+  excluded_units?: number | null;
+  counts_by_result: Record<string, number> | null;
+  intent_agree: number | null;
+  intent_rate: number | null;
+  provisional: boolean | null;
+  reasons: string[] | null;
+  unassigned_assets?: number | null;
+  unassigned_building?: number | null;
+  unassigned_land?: number | null;
+  denominator_all?: number | null;
+  rate_all?: number | null;
+  targets?: import("./public").UnifiedTarget[] | null;
+}
+
 export interface DashSnapshot {
   as_of: string | null;
   created_at: string;
@@ -112,6 +130,7 @@ export interface DashSnapshot {
   /** null = no current figure (an outdated snapshot from before 0012: recalculate) */
   building_rate: DashRate | null;
   land_rate: DashRate | null;
+  unified_rate?: DashUnified | null;
   unverified_asset_count: number | null;
   /** data-level reasons that keep the result 잠정 (absent on old snapshots) */
   blockers?: string[] | null;

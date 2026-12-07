@@ -82,7 +82,7 @@ function renderPage() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <PublicDashboard />
+      <PublicDashboard showPopulations />
     </QueryClientProvider>,
   );
 }

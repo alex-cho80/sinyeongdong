@@ -191,6 +191,8 @@ export interface PublicSummary {
   building: PopulationSummary;
   /** (0012) 토지 동의율 (토지 소유자 수 기준) */
   land: PopulationSummary;
+  /** 통합 동의율 (토지등소유자 한 집단); absent in a snapshot file written before it existed */
+  unified?: UnifiedSummary | null;
   by_housing_type: { type: string; count: Count }[];
   data_source: DataSource;
   basis_note: string;
@@ -200,6 +202,33 @@ export interface PublicSummary {
   public_agency_excluded?: boolean;
   /** GitHub Pages snapshot only (docs/21): when an admin published it ("공개 화면 갱신") */
   published_at?: string | null;
+}
+
+/** (통합) one threshold over the maximum denominator: LEGAL_30 = 도시정비법 제21조 제1항 제3호, LEGAL_MAJORITY = 제4호
+ *  (과반수), COMMITTEE_* = the approved policy's 1차 / 2차 target. Needed agreements only, never a 달성 verdict. */
+export type UnifiedTargetKey = "LEGAL_30" | "LEGAL_MAJORITY" | "COMMITTEE_INTERIM" | "COMMITTEE_FINAL";
+export interface UnifiedTarget {
+  key: UnifiedTargetKey;
+  num: number;
+  den: number;
+  op: "GTE" | "GT";
+  needed: number | null;
+  additional_needed: number | null;
+}
+
+/** 토지등소유자 한 집단: 건축물 + 건물 없는 순수 토지, 사람 단위 (한 사람은 1인). null/absent = an older snapshot. */
+export interface UnifiedSummary {
+  status: OfficialStatus;
+  voter_units: number | null;
+  counts: { agree: Count; disagree: Count; pending: Count; unknown: Count };
+  intent_rate: number | null;
+  unassigned_assets?: Count | null;
+  /** 모수 = owner-known units + owner-unknown assets (each one unit): the maximum denominator; null when withheld */
+  denominator_all?: number | null;
+  rate_all?: number | null;
+  trend?: TrendPoint[];
+  provisional_reasons?: string[];
+  suppressed?: boolean;
 }
 
 export const POPULATION_TITLE: Record<Population, string> = { BUILDING: "건물 동의율", LAND: "토지 동의율" };

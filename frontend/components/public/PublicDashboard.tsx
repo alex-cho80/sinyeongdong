@@ -5,6 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
 import { SnapshotUnavailable, formatDate, formatDateTime, isSuppressed, usePublicSummary, type PopulationSummary, type PublicSummary } from "@/lib/public";
 import { ConsentHero, type RateState } from "./ConsentHero";
+import { UnifiedPanel } from "./UnifiedCard";
 
 export type { RateState } from "./ConsentHero";
 
@@ -106,18 +107,36 @@ export function rateStates(data: PopulationSummary, source: PublicSummary["data_
   };
 }
 
-function Content({ data }: { data: PublicSummary }) {
+function Content({ data, showPopulations }: { data: PublicSummary; showPopulations: boolean }) {
+  // resident-facing page (user decision): ONE figure — 토지등소유자 동의율 (토지 또는 건축물 소유자, 사람 단위);
+  // no 건물/토지 split. An older snapshot file without it shows a designed 산정 불가, never 0%.
+  const u = data.unified;
   return (
     <div className="space-y-5">
-      {/* (0012) ONE hero with the two rates side by side, never combined */}
+      {(!showPopulations || u) && (
       <div aria-live="polite">
-        <ConsentHero
-          building={data.building}
-          land={data.land}
-          states={{ BUILDING: rateStates(data.building, data.data_source).intent, LAND: rateStates(data.land, data.data_source).intent }}
-          minCell={data.min_cell ?? 5}
+        <UnifiedPanel
+          variant="public"
+          status={u?.status ?? "UNAVAILABLE"}
+          agree={u && !isSuppressed(u.counts.agree) ? u.counts.agree : null}
+          total={u?.denominator_all ?? null}
+          rate={u ? (u.rate_all ?? u.intent_rate) : null}
+          targets={[]}
         />
       </div>
+      )}
+      {/* NOT used by the deployed page (user decision: residents see the one 토지등소유자 동의율 only); the
+          two population cards stay available behind this switch for the component tests / a later decision */}
+      {showPopulations && (
+        <div aria-live="polite">
+          <ConsentHero
+            building={data.building}
+            land={data.land}
+            states={{ BUILDING: rateStates(data.building, data.data_source).intent, LAND: rateStates(data.land, data.data_source).intent }}
+            minCell={data.min_cell ?? 5}
+          />
+        </div>
+      )}
       <p data-testid="basis-note" className="text-left text-sm text-pub-muted">
         ※ 동의율 산정 근거: 건축물대장 · 토지대장 · 국토교통부 국가중점데이터 · 주소 API · 국가법령정보센터
       </p>
@@ -129,7 +148,7 @@ function Content({ data }: { data: PublicSummary }) {
 }
 
 /** ``staticUrl``: the GitHub Pages export reads the published snapshot file there (docs/21). */
-export function PublicDashboard({ staticUrl }: { staticUrl?: string } = {}) {
+export function PublicDashboard({ staticUrl, showPopulations = false }: { staticUrl?: string; showPopulations?: boolean } = {}) {
   const { data, error, isError, isPending, refetch, isFetching } = usePublicSummary(staticUrl);
 
   return (
@@ -159,7 +178,7 @@ export function PublicDashboard({ staticUrl }: { staticUrl?: string } = {}) {
                   최신 정보를 불러오지 못해 이전 내용을 표시합니다. 잠시 후 다시 시도해 주세요.
                 </p>
               )}
-              <Content data={data} />
+              <Content data={data} showPopulations={showPopulations} />
             </>
           )}
         </main>

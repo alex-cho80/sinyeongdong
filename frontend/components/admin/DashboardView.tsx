@@ -8,6 +8,7 @@ import { TableFrame } from "@/components/admin/list-controls";
 import { TargetRateSummary } from "@/components/admin/TargetRateSummary";
 import { ConsentComposition, patternStyle } from "@/components/public/ConsentComposition";
 import { RateBar } from "@/components/public/RateBar";
+import { UnifiedPanel } from "@/components/public/UnifiedCard";
 import { REGISTER_NOTE } from "@/components/public/KpiCards";
 import { Skeleton } from "@/components/ui/skeleton";
 import { KIND_LABELS, describeProviderError, scrubText } from "@/lib/connections";
@@ -333,8 +334,26 @@ function RateCard({ rate, population }: { rate: DashRate | null; population: "BU
 
 function Snapshot({ snap, provisionalOwners }: { snap: DashSnapshot; provisionalOwners: number }) {
   // null means "cannot be computed": never shown as 0%; the two rates are never combined
+  const u = snap.unified_rate ?? null;
   return (
     <div data-testid="snapshot" className="space-y-4">
+      {u && (
+        <UnifiedPanel
+          status={u.denominator ? (u.provisional ? "PROVISIONAL" : "OFFICIAL") : "UNAVAILABLE"}
+          agree={u.intent_agree}
+          total={u.denominator_all ?? null}
+          units={u.denominator}
+          unassigned={u.unassigned_assets ?? null}
+          rate={u.rate_all ?? u.intent_rate}
+          targets={u.targets ?? []}
+          footer={
+            <p data-testid="unified-admin-note" className="mt-2 text-sm text-pub-muted">
+              소유자 미지정: 건물 호·건물 {formatNumber(u.unassigned_building ?? 0)} + 건물 없는 토지 {formatNumber(u.unassigned_land ?? 0)}.
+              해외 거주 등으로 임시 제외한 {formatNumber(u.excluded_units ?? 0)}곳은 모수에 넣지 않았습니다.
+            </p>
+          }
+        />
+      )}
       <div className="grid gap-4 lg:grid-cols-2">
         <div data-testid="dash-rate-BUILDING">
           <RateCard rate={snap.building_rate} population="BUILDING" />
@@ -344,7 +363,7 @@ function Snapshot({ snap, provisionalOwners }: { snap: DashSnapshot; provisional
         </div>
       </div>
       <p className="text-sm text-pub-muted">
-        두 동의율은 따로 계산하며 합치지 않습니다. 건물과 토지를 함께 가진 소유자의 동의는 두 동의율에 모두 반영됩니다.
+        건물 동의율과 토지 동의율은 따로 보여 줍니다. 법정 기준과 비교하는 값은 위의 통합 동의율(토지 또는 건축물 소유자를 한 집단으로, 한 사람은 1인)입니다.
       </p>
       <Reasons snap={snap} provisionalOwners={provisionalOwners} />
       <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">

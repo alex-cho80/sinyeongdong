@@ -146,6 +146,23 @@ def _rate(rate: dict | None) -> dict | None:
     return out
 
 
+_UNIFIED_FIELDS = (
+    "basis", "denominator", "excluded_units", "counts_by_result", "intent_agree", "intent_rate_float",
+    "provisional", "reasons", "unassigned_assets", "unassigned_building", "unassigned_land",
+    "denominator_all", "rate_all_float", "targets",
+)
+
+
+def _unified(rate: dict | None) -> dict | None:
+    """통합 동의율 (토지등소유자 한 집단, 사람 단위); None in a snapshot written before it existed."""
+    if not isinstance(rate, dict):
+        return None
+    out = {k: rate.get(k) for k in _UNIFIED_FIELDS}
+    out["intent_rate"] = out.pop("intent_rate_float")
+    out["rate_all"] = out.pop("rate_all_float")
+    return out
+
+
 def _latest_snapshot(db: Session) -> dict | None:
     # one definition of "latest" (same tie-break as the consent screen and the public page)
     snap = latest_snapshot(db)
@@ -165,6 +182,7 @@ def _latest_snapshot(db: Session) -> dict | None:
         # current result (outdated snapshot). There is no combined rate.
         "building_rate": _rate(r.get("building_rate")),
         "land_rate": _rate(r.get("land_rate")),
+        "unified_rate": _unified(r.get("unified_rate")),
         "unverified_asset_count": ds.get("unverified_asset_count"),
         "blockers": r.get("blockers"),
         "reasons": r.get("reasons"),

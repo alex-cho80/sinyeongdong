@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import uuid
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from fractions import Fraction
@@ -29,12 +30,13 @@ from app.engine.rates import (
     RateResult,
     UnitResult,
     compute_population_rates,
+    compute_rates,
     unit_threshold,
 )
 from app.engine.types import Intent, OwnerKind, Policy, Population, VoterUnit
 from app.engine.types import Owner as EOwner
 from app.engine.types import Ownership as EOwnership
-from app.engine.units import build_population_units
+from app.engine.units import build_population_units, build_voter_units
 from app.models import (
     AssetType,
     CalculationSnapshot,
@@ -473,6 +475,72 @@ def building_composition(db: Session, scope, units: list[VoterUnit]) -> dict:
     }
 
 
+# ---- unified (건물 + 순수 토지) rate ------------------------------------------
+# 도시정비법 제21조 제1항 제3호 (토지등소유자 100분의 30 이상 해제 요청, 추진위원회 미구성 구역)
+# 도시정비법 제21조 제1항 제4호 (주거환경개선사업, 토지등소유자 과반수 해제 동의)
+# Statute, not policy: the committee targets (1차/2차) still come from the approved policy.
+STATUTORY_TARGETS = (
+    ("LEGAL_30", Fraction(3, 10), "GTE"),
+    ("LEGAL_MAJORITY", Fraction(1, 2), "GT"),
+)
+
+
+def needed_count(ratio: Fraction, op: str, den: int) -> int:
+    """Agreements needed for ``ratio`` over ``den`` (GT: strictly more, GTE: at least)."""
+    return math.floor(ratio * den) + 1 if op == "GT" else math.ceil(ratio * den)
+
+
+def _target_row(key: str, ratio: Fraction, op: str, den_all: int, agree: int) -> dict:
+    needed = needed_count(ratio, op, den_all) if den_all else None
+    return {"key": key, "num": ratio.numerator, "den": ratio.denominator, "op": op,
+            "needed": needed,
+            "additional_needed": None if needed is None else max(0, needed - agree)}
+
+
+def unified_targets(policy: Policy, den_all: int, agree: int) -> list[dict]:
+    """Needed agreements for the statutory thresholds and (approved policy only) the committee's
+    1차/2차 targets, all over the maximum denominator ``den_all``. Never a 달성 verdict."""
+    rows = [_target_row(k, r, op, den_all, agree) for k, r, op in STATUTORY_TARGETS]
+    if policy.approved and policy.interim_target_ratio is not None:
+        rows.append(_target_row("COMMITTEE_INTERIM", policy.interim_target_ratio, policy.target_op,
+                                den_all, agree))
+    if policy.approved and policy.target_ratio is not None:
+        rows.append(_target_row("COMMITTEE_FINAL", policy.target_ratio, policy.target_op,
+                                den_all, agree))
+    return rows
+
+
+def compute_unified(db: Session, scope, policy: Policy, unverified: int, blockers) -> dict:
+    """토지등소유자 한 집단 (법 제2조 제9호 가목): BUILDING/UNIT ownerships + LAND ownerships of
+    parcels WITHOUT a building (변경 전 모수), clustered by PERSON in one population: 공유 대표 1인,
+    다물권자 1인 -- also across a building and a pure lot (시행령 제33조 제1항 제1호 가·다·라목) --,
+    재산관리청 per policy, 소재불명 excluded. Read-only; the two population rates are untouched."""
+    owners = db.scalars(select(Owner)).all()
+    rows = db.scalars(select(Ownership).where(scope.ownership(), ~on_building_lot())).all()
+    units = build_voter_units(
+        [EOwner(str(o.id), OwnerKind(o.kind), o.agency_id, o.whereabouts_unknown) for o in owners],
+        [EOwnership(str(x.owner_id), asset_key(x.asset_type, x.asset_id), AssetType(x.asset_type).value)
+         for x in rows],
+        policy, population=None)
+    if policy.exclude_public_owners:
+        units = [u for u in units if u.kind is not OwnerKind.PUBLIC]
+    recs = owner_consents_of(db, {o for u in units for o in u.owner_ids})
+    consents = [owner_consent_input(r) for r in recs.values()]
+    r = compute_rates(units, consents, policy, unverified, blockers, None)
+    un = data_checks.unassigned_assets(db, scope, False)
+    out = with_unassigned(rate_json(r), un["BUILDING"] + un["LAND"])
+    for k in ("target", "target_reached", "additional_needed", "interim_target",
+              "interim_target_reached", "interim_additional_needed", "population"):
+        out.pop(k, None)
+    out.update({
+        "basis": "PERSON_UNIFIED",
+        "unassigned_building": un["BUILDING"],
+        "unassigned_land": un["LAND"],
+        "targets": unified_targets(policy, out["denominator_all"], r.intent_agree),
+    })
+    return out
+
+
 def public_units_excluded(db: Session, scope, policy: Policy) -> dict[str, int]:
     """(0014) How many 재산관리청 units the policy left out, per population (PUBLIC owners are one
     unit per agency); 0 while ``exclude_public_owners`` is off."""
@@ -576,6 +644,8 @@ def recalculate(db: Session, as_of: date | None = None) -> CalculationSnapshot:
                           "composition": building_composition(db, scope, pops[Population.BUILDING])},
         "land_rate": {**with_unassigned(rate_json(rates[Population.LAND]), unassigned["LAND"]),
                       "land_basis": land_basis(policy), **_public_out(policy, public_out["LAND"])},
+        # 토지등소유자 한 집단 (건물 + 순수 토지, 사람 단위) -- the legal reading; docs/24
+        "unified_rate": compute_unified(db, scope, policy, unverified, blockers),
         # what keeps the rates 잠정 (provisional rule v0): counts per gap kind
         "unverified_breakdown": breakdown,
         "data_source": {
@@ -628,7 +698,7 @@ def latest_snapshot(db: Session) -> CalculationSnapshot | None:
 
 SUMMARY_KEYS = (
     "as_of", "policy_version", "provisional", "reasons", "blockers", "unverified_breakdown",
-    "building_rate", "land_rate",
+    "building_rate", "land_rate", "unified_rate",
 )
 
 

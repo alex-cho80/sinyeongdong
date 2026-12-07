@@ -86,6 +86,25 @@ class PopulationSummary(BaseModel):
     rate_all: float | None = None
 
 
+class UnifiedSummary(BaseModel):
+    """토지등소유자 한 집단 (도시정비법 제2조 제9호 가목: 토지 또는 건축물의 소유자): 건축물 + 건물 없는
+    순수 토지를 사람 단위로 합산 (한 사람이 건물과 토지를 함께 가져도 1인, 시행령 제33조 제1항 제1호 다목).
+    The two population blocks above stay as they are; this one is the legal reading."""
+    status: Literal["PROVISIONAL", "OFFICIAL", "UNAVAILABLE"]
+    # owner-known units (non-excluded); None when hidden / unavailable
+    voter_units: int | None
+    counts: Counts
+    intent_rate: float | None
+    # owner-unknown assets, each counted as one unit (건물 호 + 순수 토지)
+    unassigned_assets: Count | None = None
+    # 모수 = voter_units + unassigned_assets (the maximum denominator); None when withheld
+    denominator_all: int | None = None
+    rate_all: float | None = None
+    trend: list[TrendPoint] = []
+    provisional_reasons: list[str] = []
+    suppressed: bool = False
+
+
 class PublicSummary(BaseModel):
     as_of: date | None
     updated_at: datetime | None
@@ -106,6 +125,8 @@ class PublicSummary(BaseModel):
     # (0012) 건물 동의율 and 토지 동의율, side by side; never combined
     building: PopulationSummary
     land: PopulationSummary
+    # 토지등소유자 한 집단 (건물 + 순수 토지, 사람 단위). None for a snapshot written before it existed.
+    unified: UnifiedSummary | None = None
     by_housing_type: list[HousingBucket]
     data_source: Literal["MOCK", "REAL", "MIXED", "NONE"]
     basis_note: str

@@ -62,7 +62,9 @@ HOUSING_LABELS = {
 }
 
 BASIS_NOTE = (
-    "건물 동의율(건물·호 소유자)과 토지 동의율(토지 소유자 수)을 따로 산정합니다. "
+    "통합 동의율은 토지 또는 건축물의 소유자(토지등소유자)를 한 집단으로 보아, 건축물과 건물 없는 "
+    "토지를 사람 단위로 합산합니다(한 사람이 건물과 토지를 함께 가져도 1인). "
+    "건물 동의율(건물·호 소유자)과 토지 동의율(토지 소유자 수)은 따로 함께 보여 줍니다. "
     "한 사람의 동의는 한 번 입력되어 그 사람이 속한 두 동의율에 모두 반영됩니다. "
     "의사 확인 기준 동의율 = 동의 의사가 확인된 대상 ÷ 전체 산정 대상"
     "(미확인·보류·비동의 포함). "
@@ -355,6 +357,51 @@ def population_summary(db: Session, res: dict, population: Population, has_snap:
     }, bool(hidden)
 
 
+def unified_summary(db: Session, res: dict, has_snap: bool, min_cell: int) -> tuple[dict | None, bool]:
+    """The 통합 (건물 + 순수 토지, 사람 단위) block with the same small-cell rules; None for a
+    snapshot written before the unified rate existed (unknown, never guessed)."""
+    rate = res.get("unified_rate")
+    if not has_snap or not isinstance(rate, dict):
+        return None, False
+    cells = public_cells(rate)
+    hidden = hidden_cells(cells, min_cell)
+    counts = {k: (_suppressed(min_cell) if k in hidden else v) for k, v in cells.items()}
+    denominator = int(rate.get("denominator") or 0)
+    if denominator == 0:
+        status = "UNAVAILABLE"
+    elif rate.get("provisional"):
+        status = "PROVISIONAL"
+    else:
+        status = "OFFICIAL"
+    available = status != "UNAVAILABLE"
+    intent_rate = rate.get("intent_rate_float") if available else None
+    if rate_withheld(rate, min_cell, "intent_agree"):
+        intent_rate = None
+    voter_units = sum(cells.values()) if available else None
+    n_un = rate.get("unassigned_assets")
+    unassigned: int | dict | None = None
+    if n_un is not None:
+        unassigned = _suppressed(min_cell) if _small(int(n_un), min_cell) else int(n_un)
+    withheld = bool(hidden) or rate_all_withheld(rate, min_cell)
+    rate_all = None if (withheld or not available) else rate.get("rate_all_float")
+    den_all = None if (withheld or not available) else int(rate.get("denominator_all") or 0)
+    trend = _trend(db, min_cell, "unified_rate") if (has_snap and not hidden) else []
+    if hidden:
+        voter_units = intent_rate = None
+    reasons: list[str] = []
+    if status == "PROVISIONAL":
+        for b in [*(res.get("blockers") or []), *(rate.get("reasons") or [])]:
+            text_ = PROVISIONAL_REASON_TEXT.get(b)
+            if text_ and text_ not in reasons:
+                reasons.append(text_)
+    return {
+        "status": status, "voter_units": voter_units, "counts": counts, "intent_rate": intent_rate,
+        "unassigned_assets": unassigned, "denominator_all": den_all, "rate_all": rate_all,
+        "trend": trend, "provisional_reasons": reasons,
+        "suppressed": bool(hidden),
+    }, bool(hidden)
+
+
 def build_summary(db: Session, min_cell: int | None = None) -> dict:
     """The anonymous public summary. ``min_cell`` overrides PUBLIC_MIN_CELL (the GitHub Pages
     snapshot passes max(PUBLIC_MIN_CELL, 5), docs/21); everything else is identical."""
@@ -365,7 +412,8 @@ def build_summary(db: Session, min_cell: int | None = None) -> dict:
     res = effective_result(snap.result) if snap is not None else {}
     building, hid_b = population_summary(db, res, Population.BUILDING, snap is not None, min_cell)
     land, hid_l = population_summary(db, res, Population.LAND, snap is not None, min_cell)
-    note = BASIS_NOTE + (SUPPRESSION_NOTE if (hid_b or hid_l) else "")
+    unified, hid_u = unified_summary(db, res, snap is not None, min_cell)
+    note = BASIS_NOTE + (SUPPRESSION_NOTE if (hid_b or hid_l or hid_u) else "")
 
     # Asset counts follow the calculation scope (official 편입 필지 list once it exists).
     scope = scope_sql(db)
@@ -403,6 +451,7 @@ def build_summary(db: Session, min_cell: int | None = None) -> dict:
         exclusive_units_buildings=unit_buildings,
         building=building,
         land=land,
+        unified=unified,
         by_housing_type=_housing(db, min_cell),
         data_source=_data_source(db),
         basis_note=note,
