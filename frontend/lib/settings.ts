@@ -35,6 +35,9 @@ export interface PolicyRow {
   /** exact "num/den" (null in a draft without a target) */
   target_ratio: string | null;
   target_op: "GTE" | "GT";
+  /** (0017) optional INTERIM (1차) 건물 target, exact "num/den" (same 이상/초과 as target_op); null = none.
+   *  target_ratio above is the FINAL (2차) target. */
+  interim_target_ratio?: string | null;
   joint_rep_threshold: string;
   area_requirement_applies: boolean;
   /** (0012) 토지 동의율 target (owner count), exact "num/den"; null = no land target */
@@ -61,6 +64,8 @@ export interface ActivePolicy {
   provisional: boolean;
   target_ratio: Frac | null;
   target_op: "GTE" | "GT";
+  /** (0017) present only when the approved policy has an interim (1차) 건물 target */
+  interim_target_ratio?: Frac | null;
   joint_rep_threshold: Frac | null;
   area_requirement_applies: boolean;
   land_target_ratio?: Frac | null;

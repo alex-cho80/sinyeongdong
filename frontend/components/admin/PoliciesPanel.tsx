@@ -395,6 +395,11 @@ export function PoliciesPanel() {
                     </td>
                     <td className="px-3 py-2 tabular-nums">
                       {ratioText(p.target_ratio)} {p.target_ratio != null ? OP_LABEL[p.target_op] : ""}
+                      {p.interim_target_ratio && (
+                        <span className="block text-xs text-muted-foreground">
+                          1차 {ratioText(p.interim_target_ratio)} {OP_LABEL[p.target_op]}
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-2 tabular-nums">{ratioText(p.joint_rep_threshold)}</td>
                     <td className="px-3 py-2">{p.area_requirement_applies ? "적용" : "미적용"}</td>

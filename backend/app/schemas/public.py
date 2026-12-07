@@ -64,6 +64,9 @@ class PopulationSummary(BaseModel):
     # this population's approved target whatever the status (null without one); never a
     # 달성/미달 verdict for a provisional result
     target: PolicyTarget | None = None
+    # (0017) BUILDING only: the approved policy's optional INTERIM (1차) target (``target`` is the
+    # final, 2차 one); null without one. A marker only, never a verdict.
+    interim_target: PolicyTarget | None = None
     additional_needed: int | None
     # PUBLIC_RATE_BAND_ENABLED only (see docs/12 §3a): ">= n%" lower bound when withheld
     intent_rate_band: int | None = None

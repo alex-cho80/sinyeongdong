@@ -91,6 +91,9 @@ class Policy:
     # 토지등소유자): True = owners of kind PUBLIC create no unit in either population (neither
     # denominator nor numerator). Default False = the statute. Needs 구청 확인; the flag reverts it.
     exclude_public_owners: bool = False
+    # (0017) optional INTERIM (1차) 건물 target (target_ratio is the FINAL, 2차 one); same operator
+    # (target_op). BUILDING rate only; None = no interim target (behaviour as before 0017).
+    interim_target_ratio: Fraction | None = None
 
 
 @dataclass(frozen=True)

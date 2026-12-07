@@ -26,6 +26,11 @@ export interface DashRate {
   target: { num: number; den: number; op: "GTE" | "GT" } | null;
   target_reached: boolean | null;
   additional_needed: number | null;
+  /** (0017) BUILDING only, only when the policy has an interim (1차) target (target is then the final, 2차
+   *  one); its verdict / gap follow the final target's rule (null unless OFFICIAL) */
+  interim_target?: { num: number; den: number; op: "GTE" | "GT" } | null;
+  interim_target_reached?: boolean | null;
+  interim_additional_needed?: number | null;
   joint_units?: number | null;
   joint_partial?: number | null;
   /** (0013) LAND only: "BUILDINGLESS" (default) or "ALL_LOTS" */

@@ -45,8 +45,12 @@ export interface PopulationSummary {
   status: OfficialStatus;
   /** this population's target as a float, OFFICIAL results only */
   target_ratio: number | null;
-  /** this population's approved target whatever the status; null without one */
+  /** this population's approved target whatever the status; null without one. With an interim target
+   *  this is the FINAL (2차) one. */
   target: PolicyTarget | null;
+  /** (0017) BUILDING only: the approved policy's optional INTERIM (1차) target; null/absent without one.
+   *  A marker only — the public page never shows a verdict for it. */
+  interim_target?: PolicyTarget | null;
   additional_needed: number | null;
   /** PUBLIC_RATE_BAND_ENABLED only: "n% 이상" lower bound while the rate is withheld */
   intent_rate_band?: number | null;
@@ -234,6 +238,21 @@ export function formatTargetPercent(t: PolicyTarget): string {
 
 /** "목표 75% 이상" / "목표 약 66.7% 초과" — screen-reader text of the bar (the meaning of the target). */
 export const targetAriaText = (t: PolicyTarget) => `목표 ${formatTargetPercent(t)} ${targetOpWord(t)}`;
+
+/**
+ * (0017) The interim (1차) target to show next to ``target`` (the final, 2차 one): only when both exist and
+ * the interim one is strictly below the final one (anything else is ignored, never guessed).
+ */
+export function interimTargetOf(data: Pick<PopulationSummary, "target" | "interim_target">): PolicyTarget | null {
+  const t = data.target ?? null;
+  const i = data.interim_target ?? null;
+  if (!t || !i || !(i.den > 0) || !(t.den > 0)) return null;
+  return i.num * t.den < t.num * i.den ? i : null;
+}
+
+/** (0017) "1차 목표 51% 이상, 2차 목표 75% 이상" — the bar's screen-reader text with two targets. */
+export const stagedTargetAriaText = (interim: PolicyTarget, final: PolicyTarget) =>
+  `1차 ${targetAriaText(interim)}, 2차 ${targetAriaText(final)}`;
 
 /** "YYYY-MM-DD" -> "2026년 11월 20일" without any timezone conversion. */
 export function formatDate(value: string | null): string {

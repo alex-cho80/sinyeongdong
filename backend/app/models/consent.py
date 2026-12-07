@@ -39,6 +39,15 @@ class ConsentPolicy(IdTimestampMixin, Base):
             "(land_target_num IS NOT NULL AND land_target_den IS NOT NULL AND land_target_den > 0 AND land_target_num > 0 AND land_target_num <= land_target_den "
             "AND land_target_op IS NOT NULL AND land_target_op IN ('GTE', 'GT'))",
             name="land_target"),
+        # (0017) interim (1차) 건물 target: absent, or a positive fraction strictly BELOW the final
+        # (2차) target, which must then exist (bigint: num/den may each be up to 1,000,000)
+        CheckConstraint(
+            "(interim_target_num IS NULL AND interim_target_den IS NULL) OR "
+            "(interim_target_num IS NOT NULL AND interim_target_den IS NOT NULL "
+            "AND interim_target_den > 0 AND interim_target_num > 0 "
+            "AND target_num IS NOT NULL AND target_den IS NOT NULL "
+            "AND interim_target_num::bigint * target_den < target_num::bigint * interim_target_den)",
+            name="interim_target"),
     )
 
     @property
@@ -46,6 +55,12 @@ class ConsentPolicy(IdTimestampMixin, Base):
         if self.target_num is None or self.target_den is None:
             return None
         return Fraction(self.target_num, self.target_den)
+
+    @property
+    def interim_target_fraction(self) -> Fraction | None:
+        if self.interim_target_num is None or self.interim_target_den is None:
+            return None
+        return Fraction(self.interim_target_num, self.interim_target_den)
 
     @property
     def joint_fraction(self) -> Fraction:
@@ -78,6 +93,10 @@ class ConsentPolicy(IdTimestampMixin, Base):
     target_op: Mapped[str] = mapped_column(
         String(3), default="GTE", server_default="GTE", nullable=False
     )
+    # (0017) optional INTERIM (1차) 건물 동의율 target; target_num/den above is the FINAL (2차) one.
+    # Same operator (target_op). Entered by the user, never seeded; NULL = no interim target.
+    interim_target_num: Mapped[int | None] = mapped_column(Integer)
+    interim_target_den: Mapped[int | None] = mapped_column(Integer)
     joint_num: Mapped[int] = mapped_column(Integer, nullable=False)
     joint_den: Mapped[int] = mapped_column(Integer, nullable=False)
     area_requirement_applies: Mapped[bool] = mapped_column(

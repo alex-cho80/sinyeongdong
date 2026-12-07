@@ -202,6 +202,17 @@ def policy_target(rate: dict | None, res: dict) -> dict | None:
     return {"num": int(t["num"]), "den": int(t["den"]), "op": t["op"]}
 
 
+def policy_interim_target(rate: dict | None, res: dict) -> dict | None:
+    """(0017) The APPROVED policy's interim (1차) 건물 target {num, den, op}; None without one (and
+    always None for the land rate, which never carries it). Only next to a final target."""
+    if policy_target(rate, res) is None:
+        return None
+    t = (rate or {}).get("interim_target") or {}
+    if not t.get("den") or t.get("op") not in ("GTE", "GT"):
+        return None
+    return {"num": int(t["num"]), "den": int(t["den"]), "op": t["op"]}
+
+
 def _trend(db: Session, m: int, key: str) -> list[dict]:
     since = datetime.now(UTC) - timedelta(days=TREND_DAYS)
     rows = db.execute(
@@ -331,6 +342,8 @@ def population_summary(db: Session, res: dict, population: Population, has_snap:
         "status": status,
         "target_ratio": target_ratio,
         "target": target,
+        # (0017) interim (1차) target, a marker only: the public page never shows its verdict
+        "interim_target": policy_interim_target(rate, res),
         "additional_needed": additional,
         "intent_rate_band": band,
         "trend": trend,

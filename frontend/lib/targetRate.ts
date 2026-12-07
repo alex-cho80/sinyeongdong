@@ -97,6 +97,33 @@ export function rowTarget(p: PolicyRow): string {
   return f ? targetText(f, p.target_op) : "미정";
 }
 
+/** (0017) interim (1차) 건물 target of a version: "51% 이상 (51/100)" or "미설정" (same 이상/초과 as the final). */
+export function rowInterimTarget(p: PolicyRow): string {
+  const f = parseFrac(p.interim_target_ratio ?? null);
+  return f ? targetText(f, p.target_op) : "미설정";
+}
+
+/** (0017) the building target(s) of a version in one line: "1차 51% 이상 (51/100) · 2차 75% 이상 (3/4)" with an
+ *  interim target, otherwise exactly ``rowTarget`` (unchanged wording). */
+export function rowBuildingTargets(p: PolicyRow): string {
+  const i = parseFrac(p.interim_target_ratio ?? null);
+  return i ? `1차 ${rowInterimTarget(p)} · 2차 ${rowTarget(p)}` : rowTarget(p);
+}
+
+/**
+ * (0017) The interim (1차) target input checked against the final (2차) one: optional; when given it
+ * must be a valid fraction strictly BELOW the final target (which must then be entered too).
+ */
+export function interimError(iNum: string, iDen: string, finalTarget: Fraction | null): string | null {
+  const r = fractionInput(iNum, iDen);
+  if ("error" in r) return r.error;
+  if (r.value === null) return null;
+  if (!finalTarget) return "1차 목표를 쓰려면 최종(2차) 목표 동의율도 입력하세요.";
+  const i = parseFrac(r.value)!;
+  if (i.num * finalTarget.den >= finalTarget.num * i.den) return "1차 목표는 최종(2차) 목표 동의율보다 작아야 합니다.";
+  return null;
+}
+
 /** (0012) 토지 동의율 target of a version: "30% 이상 (3/10)" or "미설정". */
 export function rowLandTarget(p: PolicyRow): string {
   const f = parseFrac(p.land_target_ratio ?? null);

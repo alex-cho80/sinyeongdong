@@ -211,3 +211,24 @@ User decisions (2026-11-28). Source: `lib/public.ts` (`fullBasisCounts`, `popula
 - One left-aligned line below the hero card: `※ 동의율 산정 근거: 건축물대장 · 토지대장 · 국토교통부 국가중점데이터 · 주소 API · 국가법령정보센터` (`data-testid="basis-note"`).
 - Removed: the hero sub-line "건물과 토지는 따로 계산합니다 (합치지 않음)" and the header line "링크로만 공개되는 현황 · 주민 조회 전용".
 - Second line directly below it, same style: `※ 본 동의율은 참고용 자료이며, 산정 방식에 따라 달라질 수 있음` (`data-testid="reference-note"`).
+## (0017) 건물 동의율 1차 / 2차 목표 — two markers on the building bar
+
+Contract: `building.interim_target` (`{num, den, op}` or null, next to `target`; `docs/09` §0.4). Only the 건물 column
+ever has it; 토지 is unchanged. Values come from the approved policy only (the user's request is 1차 51%, 2차 75%).
+
+- **Bar**: two markers. The interim one (2px, `pub-navy/70`) is labelled **above** the bar (`1차 51%`), the final one
+  (the existing 3px navy line) **below** it (`2차 75%`), so the labels never overlap however close the two targets are;
+  each label keeps the existing edge rule (right-aligned past 80%, left-aligned under 20%) so nothing leaves the card at
+  375px. The bar gets extra top space (`mt-9`) only with an interim target. `aria-valuetext`:
+  `44.4%, 1차 목표 51% 이상, 2차 목표 75% 이상`.
+- **목표 block** (right of the figure; wraps under it on narrow screens): `1차 목표 51% · 2차 목표 75%` in one line
+  (text-xl/2xl instead of the single target's text-3xl). `target-percent-BUILDING` now holds `2차 목표 75%`;
+  `target-interim-percent-BUILDING` the 1차 part.
+- **Verdict**: unchanged rule (OFFICIAL with a number only) and still against the final target, prefixed `2차`
+  (`2차 목표까지 13.8%p`). The public page never shows an interim verdict (the API does not send one).
+- **No interim target** (null, absent in an older snapshot/Pages file, or not below the final one): exactly the old
+  hero — one marker `목표 75%`, the block `75%`.
+- Admin dashboard card (`RateBar` `interimTarget`/`interimLabel`): the same two markers (`1차 51%` above, `2차 75%`
+  below); the verdict line names both targets while 잠정 and gives both verdicts for an OFFICIAL result.
+- Checked: Vitest `tests/interim-target.test.tsx`; e2e `public.spec.ts` "(0017) two building targets" at 375/768/1280
+  (labels inside the viewport, not overlapping, no horizontal scroll). Screenshots were not re-shot (user instruction).

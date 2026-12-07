@@ -188,3 +188,45 @@ test("numbers shown come from the API response", async ({ page }) => {
   // (user decision) the 건축물 유형별 chart is not on the public page
   await expect(page.getByText("건축물 유형별")).toHaveCount(0);
 });
+
+// (0017) An approved policy with an interim (1차) 건물 target: synthetic summary (page.route, no seeder can
+// approve a policy). The values are synthetic test values; the page formats whatever the API sends.
+test("(0017) two building targets: 1차 / 2차 markers and both in the 목표 block at 375/768/1280", async ({ page }) => {
+  const block = (pop: "BUILDING" | "LAND", target: object | null, interim: object | null) => ({
+    population: pop, voter_units: 268, counts: { agree: 172, disagree: 31, pending: 22, unknown: 43 }, intent_rate: 172 / 268,
+    official_rate: null, status: "PROVISIONAL", target_ratio: null, target, interim_target: interim, additional_needed: null,
+    intent_rate_band: null, trend: [], provisional_reasons: [], suppressed: false,
+  });
+  const body = {
+    as_of: "2026-12-07", updated_at: "2026-12-07T01:00:00Z", parcels: 151, buildings: 113, households: 125, households_unknown_buildings: 0,
+    households_zero_buildings: 0, dwellings: 124, dwellings_unknown_buildings: 0, exclusive_units: 148, exclusive_units_buildings: 19,
+    min_cell: 5, data_source: "REAL", basis_note: "합성 예시 데이터입니다.", by_housing_type: [],
+    building: block("BUILDING", { num: 3, den: 4, op: "GTE" }, { num: 51, den: 100, op: "GTE" }),
+    land: block("LAND", null, null),
+  };
+  await page.route(`**${SUMMARY}`, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) }));
+  for (const w of [375, 768, 1280]) {
+    await page.setViewportSize({ width: w, height: 900 });
+    await page.goto("/");
+    const hero = page.getByTestId("hero-BUILDING");
+    const interim = hero.getByTestId("interim-target-marker");
+    const final = hero.getByTestId("target-marker");
+    await expect(interim).toHaveText("1차 51%");
+    await expect(final).toHaveText("2차 75%");
+    await expect(hero.getByTestId("target-block-BUILDING")).toContainText("1차 목표 51% · 2차 목표 75%");
+    await expect(hero.getByRole("progressbar")).toHaveAttribute("aria-valuetext", /1차 목표 51% 이상, 2차 목표 75% 이상$/);
+    // both labels are visible, inside the viewport and do not overlap; no horizontal scroll
+    const a = (await interim.locator("p").boundingBox())!;
+    const b = (await final.locator("p").boundingBox())!;
+    for (const r of [a, b]) {
+      expect(r.x, `${w}px label inside`).toBeGreaterThanOrEqual(0);
+      expect(r.x + r.width, `${w}px label inside`).toBeLessThanOrEqual(w);
+    }
+    const overlap = a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+    expect(overlap, `${w}px labels overlap`).toBe(false);
+    const { sw, iw } = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
+    expect(sw, `${w}px has no horizontal scroll`).toBeLessThanOrEqual(iw);
+    // the land rate never shows an interim target
+    await expect(page.getByTestId("hero-LAND").getByTestId("interim-target-marker")).toHaveCount(0);
+  }
+});

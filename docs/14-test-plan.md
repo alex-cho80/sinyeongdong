@@ -140,6 +140,14 @@ docker compose --profile e2e run --rm --build e2e      # E2E
 - Vitest `tests/full-basis.test.ts`(`fullBasisCounts`: 245/109/47.3·6.5·1.6·44.5%, 토지 2/11, 합 100.0 ± 반올림, '0.1% 미만', 0 합계 → 비율 없음, OFFICIAL·0·null·`{lt}`·`rate_all` 없음 → 그대로, 숨김 칸 → 합계 없음; `populationFigures`, `dashFullBasis`), `public.test.tsx`(자세한 현황·KPI 245/11, 미확인 109, 설명 문장 없음, 숨김 `{lt}`·OFFICIAL은 그대로, 추이 이전 방식 표시·한 점, 머리 숫자 아래 기준 줄·'승인된 정책 기준'·현황 읽는 법 없음, 막대 접근 이름에 기준 유지), `dashboard.test.tsx`(표 245 · '소유자 확인 137 · 미지정 108', 미확인 109 '(소유자 미지정 108 포함)', 84.7%·11.7% 없음, 0이면 이전 표, 주민 화면 미리보기 = 최소 수치).
 - e2e `admin-dashboard.spec.ts`(합성 (S): 표·구성 막대 전체 같은 기준, 토지 2/11 = 18.2%), `public-screens.spec.ts`(같은 기준 + 이전 방식 추이 점, 스크린숏 재촬영), `public.spec.ts`(기준 줄·현황 읽는 법 없음, 숫자 테스트가 최소 수치와 같은 기준의 동의 대상을 따름; MOCK 시드 상태도 실행).
 
+## 3.5f 건물 동의율 1차(중간) 목표 (0017)
+
+- 엔진 `tests/engine/test_interim_target.py`: 공식 결과는 1차·2차 판정 모두(이상/초과 = 건물 `target_op`), 잠정(미검증 자산·미승인 정책)은 1차 표시선만 있고 판정·추가 필요 수 `None`, 토지 모집단에는 없음, 1차 목표가 없으면 예전과 같음, 분모 0 판정 없음.
+- API `tests/api/test_policy_interim_target.py`: `PolicyIn` 거부(최종과 같음·큼, 최종 목표 없음, 0, 1 초과, 형식 오류 → 422, 행 없음), 선택·기본값 없음, 정확한 분수 저장·목록(`51/100`), DB 제약(같은 값 IntegrityError), 승인 흐름 → 스냅숏 `policy.interim_target_ratio`·`building_rate.interim_*`(공식 0건 → 미도달·1 필요)·토지 없음·관리자 대시보드·계산 내보내기 행, 1차 목표 없으면 정책 JSON·rate에 새 키 없음(입력 해시 동일), 잠정 보기에서 판정 지움, 공개 `building.interim_target`(판정 필드 없음, 잠정이어도 표시선, 1차 없음·미승인 → `null`, 토지 `null`), 공개 스키마 허용 목록(`interim_target`만), Pages 게시 문서에 포함.
+- `tests/integration/test_migration_0017.py`: 0016→0017→0016→0017(스크래치 DB): 새 열 NULL 허용, 기존 정책 행·전체 행 수 그대로, 유효한 1차 목표(51/100 < 3/4)·큰 분수(bigint) 허용, 같은 값·큰 값·분모 없음·0·최종 없음은 제약 위반, 내리면 열 없음.
+- Vitest `tests/interim-target.test.tsx`: 공개 히어로 표시선 두 개('1차 51%' 위, '2차 75%' 아래, 위치 = 데이터), 목표 칸 '1차 목표 51% · 2차 목표 75%', 막대 낭독 값, 다른 값(1/2·2/3 초과)도 데이터대로, 1차 없음·키 없음·최종 이상인 1차 → 예전 그대로('목표 75%' 하나), 공식 판정 줄 '2차 목표까지', 토지 없음; 관리자 `RateBar` 두 번째 표시선, 대시보드 카드(잠정: 두 목표 이름, 공식: 두 판정); 대화상자(빈 칸 기본, 최종 이상이면 오류·전송 없음, 유효하면 `interim_target_ratio` 전송, 없으면 키 없음, 수정 시 이전 버전 값 복사·비교표 행), 카드·요약 표시, 도우미(`interimError`, `rowBuildingTargets`).
+- e2e `public.spec.ts` '(0017) two building targets': 합성 요약(page.route)으로 375/768/1280에서 두 표시선 글자·목표 칸·낭독 값, 두 글자 상자가 화면 안이고 겹치지 않음, 가로 스크롤 없음, 토지에는 없음. 기존 단언('목표 75%' 하나)은 1차 목표 없는 시드에서 그대로 통과.
+
 ## 4. 검증하지 않은 것
 
 실제 공공 API 키·응답, HTTPS/TLS 프록시 뒤 배포, 실제 GPU, 운영 DB로의 백업 복구, 다중 워커, 실제 사용자 규모 부하, 자동 접근성 검사(axe), 실제 Safari/모바일 기기.

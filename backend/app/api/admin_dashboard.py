@@ -127,6 +127,8 @@ _RATE_FIELDS = (
     "excluded_public_units",
     # (S-4) BUILDING only: how the 동의 대상 is made up (None for LAND and in older snapshots)
     "composition",
+    # (0017) BUILDING only: the interim (1차) target, its verdict and gap (official results only)
+    "interim_target", "interim_target_reached", "interim_additional_needed",
 )
 
 

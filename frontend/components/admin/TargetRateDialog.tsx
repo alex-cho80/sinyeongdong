@@ -6,6 +6,8 @@
  * - Nothing is suggested: every field starts empty unless the user explicitly starts from one
  *   of their own earlier versions (labelled '이전 버전 값'); the change reason is never prefilled.
  * - The target is an exact fraction; the % shortcut converts whole percentages only.
+ * - (0017) Section 1 also holds the optional 1차 목표(건물): an interim target strictly below the final
+ *   (2차) one, same 이상/초과. Left empty, the policy has no interim target (the screens show one target).
  * - Sections are a flat list of numbered <FormSection>s. (0012) Section 5 is the 토지 동의율
  *   (land owners, COUNT based — not an area rule): an optional target with its own 이상/초과 and
  *   the co-owner switch. Left empty, the land rate simply has no target (and stays 잠정).
@@ -40,7 +42,9 @@ import {
   lawRefText,
   parseFrac,
   percentEcho,
+  interimError,
   percentToFraction,
+  rowInterimTarget,
   rowLandTarget,
   ruleExample,
   targetState,
@@ -64,6 +68,9 @@ interface Draft {
   tNum: string;
   tDen: string;
   op: "" | Op;
+  /** (0017) optional interim (1차) 건물 target (both empty = none); strictly below the final target */
+  iNum: string;
+  iDen: string;
   jNum: string;
   jDen: string;
   area: "" | "yes" | "no";
@@ -85,7 +92,7 @@ interface Draft {
 
 const emptyRef = (): RefDraft => ({ law: "", article: "", note: "", url: "" });
 const EMPTY: Draft = {
-  tNum: "", tDen: "", op: "", jNum: "", jDen: "", area: "", lNum: "", lDen: "", lOp: "", each: "", lots: false, pubEx: false,
+  tNum: "", tDen: "", op: "", iNum: "", iDen: "", jNum: "", jDen: "", area: "", lNum: "", lDen: "", lOp: "", each: "", lots: false, pubEx: false,
   refs: [emptyRef()], reason: "",
 };
 
@@ -100,7 +107,10 @@ function draftFrom(row: PolicyRow | null): Draft {
   const t = parseFrac(row.target_ratio);
   const j = parseFrac(row.joint_rep_threshold);
   const l = parseFrac(row.land_target_ratio ?? null);
+  const i = parseFrac(row.interim_target_ratio ?? null);
   return {
+    iNum: i ? String(i.num) : "",
+    iDen: i ? String(i.den) : "",
     lNum: l ? String(l.num) : "",
     lDen: l ? String(l.den) : "",
     lOp: l && row.land_target_op ? row.land_target_op : "",
@@ -126,6 +136,8 @@ function validate(d: Draft): Record<string, string> {
   if ("error" in t) e.target = t.error;
   else if (t.value === null) e.target = "목표 동의율의 분자와 분모를 입력하세요.";
   if (!d.op) e.op = "판정 방식(이상/초과)을 선택하세요.";
+  const ie = interimError(d.iNum, d.iDen, "value" in t && t.value ? parseFrac(t.value) : null);
+  if (ie) e.interim = ie;
   const j = fractionInput(d.jNum, d.jDen);
   if ("error" in j) e.joint = j.error;
   else if (j.value === null) e.joint = "공유 대표 기준의 분자와 분모를 입력하세요.";
@@ -232,6 +244,7 @@ function diffRows(d: Draft, approved: PolicyRow): DiffRow[] {
       before: before ? targetText(before, approved.target_op) : "미정",
       after: tf && d.op ? targetText(tf, d.op) : tf ? `${tf.num}/${tf.den} (판정 방식 미선택)` : "입력 전",
     },
+    { label: "1차 목표 (건물)", before: rowInterimTarget(approved), after: interimAfter(d) },
     { label: "공유 대표 기준", before: approved.joint_rep_threshold, after: "value" in j && j.value ? j.value : "입력 전" },
     { label: "면적 요건", before: approved.area_requirement_applies ? "적용" : "적용하지 않음", after: d.area === "yes" ? "적용" : d.area === "no" ? "적용하지 않음" : "선택 전" },
     { label: "토지 동의율 목표", before: rowLandTarget(approved), after: landAfter(d) },
@@ -240,6 +253,13 @@ function diffRows(d: Draft, approved: PolicyRow): DiffRow[] {
     { label: "토지 공유자 산정", before: COOWNER_WORD[approved.land_count_each_coowner ? "true" : "false"], after: d.each ? COOWNER_WORD[d.each === "yes" ? "true" : "false"] : "선택 전" },
     { label: "법령 근거", before: (approved.law_refs ?? []).map(lawRefText).join(" · ") || "—", after: refsNow.join(" · ") || "입력 전" },
   ];
+}
+
+function interimAfter(d: Draft): string {
+  const r = fractionInput(d.iNum, d.iDen);
+  const f = "value" in r && r.value ? parseFrac(r.value) : null;
+  if (!f) return "미설정";
+  return d.op ? targetText(f, d.op) : `${f.num}/${f.den} (판정 방식 미선택)`;
 }
 
 function landAfter(d: Draft): string {
@@ -330,11 +350,15 @@ export function TargetRateDialog({
       const j = fractionInput(d.jNum, d.jDen);
       const l = fractionInput(d.lNum, d.lDen);
       const land = "value" in l ? l.value : null;
+      const it = fractionInput(d.iNum, d.iDen);
+      const interim = "value" in it ? it.value : null;
       return apiFetch<PolicyRow>("/api/admin/policies", {
         method: "PUT",
         body: {
           target_ratio: "value" in t ? t.value : null,
           target_op: d.op,
+          // (0017) sent only when entered; never defaulted (absent = no interim target)
+          ...(interim ? { interim_target_ratio: interim } : {}),
           joint_rep_threshold: "value" in j ? j.value : null,
           area_requirement_applies: d.area === "yes",
           land_target_ratio: land,
@@ -468,6 +492,13 @@ export function TargetRateDialog({
                 정수 퍼센트만 정확한 분수로 바꿉니다(예: 50 → 1/2). 1/3처럼 나누어떨어지지 않는 비율은 분자·분모에 직접 입력하세요.
               </p>
               <FieldError id={`${id}-pct-err`}>{pctError ?? undefined}</FieldError>
+              <div data-testid="interim-target-field" className="space-y-1 rounded-md border border-border p-3">
+                <p className="text-sm font-medium">1차 목표 (건물, 선택)</p>
+                <p className="text-sm text-muted-foreground">
+                  중간 단계 목표가 있으면 입력합니다. 위의 목표 동의율이 최종(2차) 목표이고, 1차 목표는 그보다 작아야 합니다. 판정 방식(이상/초과)은 같습니다. 비워 두면 목표는 하나만 표시됩니다.
+                </p>
+                <FracInputs label="1차 목표(건물)" num={d.iNum} den={d.iDen} onNum={(v) => set("iNum", v)} onDen={(v) => set("iDen", v)} error={errors.interim} />
+              </div>
             </FormSection>
 
             <FormSection n={2} title="판정 방식">
@@ -662,6 +693,7 @@ export function TargetRateDialog({
           >
             <p className="font-medium text-foreground">{TARGET_APPROVE_CONSEQUENCE}</p>
             {tf && d.op && <p>새 목표 동의율: {targetText(tf, d.op)}</p>}
+            <p>새 1차 목표(건물): {interimAfter(d)}</p>
             <p>새 토지 동의율 목표: {landAfter(d)}</p>
             <p>토지 동의율 대상 필지: {LAND_LOTS_WORD[d.lots ? "true" : "false"]}</p>
             <p>국·공유지 소유자: {PUBLIC_OWNERS_WORD[d.pubEx ? "true" : "false"]}</p>
