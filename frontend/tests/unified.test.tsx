@@ -10,7 +10,7 @@ const TARGETS: UnifiedTarget[] = [
   { key: "COMMITTEE_FINAL", num: 3, den: 4, op: "GTE", needed: 183, additional_needed: 65 },
 ];
 
-const props = { status: "PROVISIONAL" as const, agree: 118, total: 244, units: 136, unassigned: 108, rate: 118 / 244, targets: TARGETS };
+const props = { status: "PROVISIONAL" as const, agree: 118, total: 244, rate: 118 / 244, targets: TARGETS };
 
 describe("통합 동의율 panel (토지등소유자 한 집단)", () => {
   it("shows the lower-bound figure, 동의 and 모수, and the 잠정 chip", () => {
@@ -20,8 +20,9 @@ describe("통합 동의율 panel (토지등소유자 한 집단)", () => {
     expect(within(counts).getByText("118")).toBeInTheDocument();
     expect(within(counts).getByText("244")).toBeInTheDocument();
     expect(screen.getByTestId("status-chip-UNIFIED")).toHaveTextContent("잠정");
-    expect(screen.getByTestId("unified-composition")).toHaveTextContent("소유자 확인 136");
-    expect(screen.getByTestId("unified-composition")).toHaveTextContent("소유자 미지정 108");
+    // one 모수 figure: no 소유자 확인 / 미지정 breakdown line (user decision)
+    expect(screen.queryByTestId("unified-composition")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/미지정/);
   });
 
   it("lists the legal and committee thresholds as needed agreements, never as a verdict", () => {

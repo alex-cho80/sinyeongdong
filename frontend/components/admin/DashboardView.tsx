@@ -342,13 +342,10 @@ function Snapshot({ snap, provisionalOwners }: { snap: DashSnapshot; provisional
           status={u.denominator ? (u.provisional ? "PROVISIONAL" : "OFFICIAL") : "UNAVAILABLE"}
           agree={u.intent_agree}
           total={u.denominator_all ?? null}
-          units={u.denominator}
-          unassigned={u.unassigned_assets ?? null}
           rate={u.rate_all ?? u.intent_rate}
           targets={u.targets ?? []}
           footer={
             <p data-testid="unified-admin-note" className="mt-2 text-sm text-pub-muted">
-              소유자 미지정: 건물 호·건물 {formatNumber(u.unassigned_building ?? 0)} + 건물 없는 토지 {formatNumber(u.unassigned_land ?? 0)}.
               해외 거주 등으로 임시 제외한 {formatNumber(u.excluded_units ?? 0)}곳은 모수에 넣지 않았습니다.
             </p>
           }

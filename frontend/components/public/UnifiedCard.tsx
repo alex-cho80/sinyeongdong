@@ -28,9 +28,6 @@ export interface UnifiedPanelProps {
   agree: number | null;
   /** 모수 = 소유자 확인 단위 + 소유자 미지정 자산(각 1단위): the maximum denominator */
   total: number | null;
-  /** owner-known units / unassigned assets, when known */
-  units?: number | null;
-  unassigned?: number | null;
   /** 의사 확인 기준 동의율 (agree / total) */
   rate: number | null;
   targets: UnifiedTarget[];
@@ -46,7 +43,7 @@ export interface UnifiedPanelProps {
  * owner-unknown asset as one unit (so it is the maximum; 소유자 확정 시 줄어들 수 있음). The thresholds are
  * agreements NEEDED over that 모수 — never a 달성 verdict (the result is 잠정 until verified).
  */
-export function UnifiedPanel({ status, agree, total, units, unassigned, rate, targets, footer, className, variant = "admin" }: UnifiedPanelProps) {
+export function UnifiedPanel({ status, agree, total, rate, targets, footer, className, variant = "admin" }: UnifiedPanelProps) {
   const pub = variant === "public";
   const chip = CHIP[status];
   const hasFigure = status !== "UNAVAILABLE" && rate !== null;
@@ -90,12 +87,6 @@ export function UnifiedPanel({ status, agree, total, units, unassigned, rate, ta
           </dl>
         )}
       </div>
-      {!pub && units != null && unassigned != null && total !== null && (
-        <p data-testid="unified-composition" className="mt-2 text-sm text-pub-muted">
-          모수 {formatNumber(total)} = 소유자 확인 {formatNumber(units)} + 소유자 미지정 {formatNumber(unassigned)}곳(각 1단위). 소유자가 확정되면 모수가 줄어 동의율이 오를 수 있습니다.
-        </p>
-      )}
-
       {targets.length > 0 && (
         <table data-testid="unified-targets" className="mt-4 w-full text-left text-sm sm:text-base">
           <caption className="sr-only">기준별 필요 동의 수 (모수 기준)</caption>
