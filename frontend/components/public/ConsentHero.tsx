@@ -280,7 +280,6 @@ export function ConsentHero({
         <h2 id="hero-h" className="text-base font-bold text-pub-ink sm:text-lg">
           동의율 현황
         </h2>
-        <p className="text-sm text-pub-muted">건물과 토지는 따로 계산합니다 (합치지 않음)</p>
       </div>
       <div className="grid divide-y divide-pub-border md:grid-cols-2 md:divide-x md:divide-y-0">
         <RateColumn data={building} intentState={states.BUILDING} minCell={minCell} />

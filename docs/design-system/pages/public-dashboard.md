@@ -17,7 +17,7 @@ were not regenerated and still show the section.
 ## Layout (mobile-first reading order)
 
 1. **Header** — eyebrow "주거환경개선지구 해제 동의현황", h1 = the zone name (`NEXT_PUBLIC_SITE_TITLE`, unchanged),
-   "링크로만 공개되는 현황 · 주민 조회 전용", and 산정 기준일 / 마지막 갱신 (minute precision, KST).
+   (2026-12-07 user decision: the "링크로만 공개되는 현황 · 주민 조회 전용" line was removed), and 산정 기준일 / 마지막 갱신 (minute precision, KST).
 2. **Hero** (lg: 3/5 + 2/5) — *의사 확인 기준 동의율* as the headline figure (text-6xl/7xl) with a thick
    progress bar; the **동의 기준 marker** only when the API returns a policy target and the result is
    not UNAVAILABLE (never hard-coded). Under it the **composition**: a segmented bar (only when every
@@ -113,7 +113,7 @@ carriers per series, so the two trends stay **two small charts** with their own 
 `--domain ux` → mobile-first, stack on small screens, 44px targets). Source: `components/public/ConsentHero.tsx`
 (`ConsentHero` + `RateColumn`), `PublicDashboard.tsx`.
 
-1. **Hero = one card** (top accent border) titled `동의율 현황` (h2) + "건물과 토지는 따로 계산합니다 (합치지 않음)".
+1. **Hero = one card** (top accent border) titled `동의율 현황` (h2). (2026-12-07 user decision: the sub-line "건물과 토지는 따로 계산합니다 (합치지 않음)" was removed.)
    Inside, two columns (`md:grid-cols-2`, vertical divider; **stacked below 768px, 건물 first**):
    `건물 동의율` (h3, "건물·호 소유자 기준") and `토지 동의율` (h3, "토지 소유자 수 기준"). Each column:
    - **chip** 잠정 / 공식 / 미확정 — 공식 only when the official rate is a number (OFFICIAL with a withheld rate: no chip);
@@ -204,3 +204,9 @@ User decisions (2026-11-28). Source: `lib/public.ts` (`fullBasisCounts`, `popula
 | (S) 소유자 미지정, full basis + marked trend (건물 137+108, 토지 3+8) | ![](../screens/public-unassigned-lower-bound-375.png) | ![](../screens/public-unassigned-lower-bound-768.png) | ![](../screens/public-unassigned-lower-bound-1280.png) |
 | Provisional, MOCK seed (seed snapshots carry `rate_all`) | ![](../screens/public-provisional-375.png) | ![](../screens/public-provisional-768.png) | ![](../screens/public-provisional-1280.png) |
 | Empty / official-both / suppressed / suppressed-band / no-target / land-target-missing | see the 0012 table above (all re-shot) | | |
+
+
+## 2026-12-07 additions (user decisions)
+
+- One left-aligned line below the hero card: `※ 동의율 산정 근거: 건축물대장 · 토지대장 · 국토교통부 국가중점데이터 · 주소 API · 국가법령정보센터` (`data-testid="basis-note"`).
+- Removed: the hero sub-line "건물과 토지는 따로 계산합니다 (합치지 않음)" and the header line "링크로만 공개되는 현황 · 주민 조회 전용".

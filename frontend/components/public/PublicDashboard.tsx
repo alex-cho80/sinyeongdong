@@ -1,6 +1,6 @@
 "use client";
 
-import { Link2, Lock, TriangleAlert } from "lucide-react";
+import { Lock, TriangleAlert } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
 import { SnapshotUnavailable, formatDate, formatDateTime, isSuppressed, usePublicSummary, type PopulationSummary, type PublicSummary } from "@/lib/public";
@@ -42,10 +42,6 @@ function Header({ data }: { data: PublicSummary | undefined }) {
         <div>
           <p className="text-sm font-semibold text-pub-accent">주거환경개선지구 해제 동의현황</p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-pub-navy sm:text-3xl">{SITE_TITLE}</h1>
-          <p className="mt-1.5 flex items-center gap-1.5 text-sm text-pub-muted">
-            <Link2 aria-hidden="true" className="h-4 w-4 shrink-0" />
-            링크로만 공개되는 현황 · 주민 조회 전용
-          </p>
         </div>
         {data && (
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm md:text-right">
@@ -122,8 +118,8 @@ function Content({ data }: { data: PublicSummary }) {
           minCell={data.min_cell ?? 5}
         />
       </div>
-      <p data-testid="basis-note" className="text-center text-sm text-pub-muted">
-        동의율 산정 근거: 건축물대장 · 토지대장 · 국토교통부 국가중점데이터 · 주소 API · 국가법령정보센터
+      <p data-testid="basis-note" className="text-left text-sm text-pub-muted">
+        ※ 동의율 산정 근거: 건축물대장 · 토지대장 · 국토교통부 국가중점데이터 · 주소 API · 국가법령정보센터
       </p>
     </div>
   );

@@ -586,7 +586,8 @@ describe("(H) public redesign", () => {
     mockSummary(base);
     renderPage();
     const note = await screen.findByTestId("basis-note");
-    expect(note).toHaveTextContent("동의율 산정 근거: 건축물대장 · 토지대장 · 국토교통부 국가중점데이터 · 주소 API · 국가법령정보센터");
+    expect(note).toHaveTextContent("※ 동의율 산정 근거: 건축물대장 · 토지대장 · 국토교통부 국가중점데이터 · 주소 API · 국가법령정보센터");
+    expect(note.className).toContain("text-left");
   });
 
   it("header: 주거환경개선지구 해제 동의현황 and the link-only note (no reading guide any more)", async () => {
@@ -595,7 +596,7 @@ describe("(H) public redesign", () => {
     await screen.findByRole("heading", { name: "건물 동의율" });
     expect(screen.getByText("주거환경개선지구 해제 동의현황")).toBeInTheDocument();
     expect(screen.queryByText(/정비구역 해제 동의현황/)).toBeNull();
-    expect(screen.getByText(/링크로만 공개되는 현황/)).toBeInTheDocument();
+    expect(screen.queryByText(/링크로만 공개되는 현황/)).toBeNull(); // (user decision 2026-12-07) the link-only line was removed
     expect(screen.queryByRole("heading", { name: "현황 읽는 법", hidden: true })).toBeNull();
     // (user decision 2026-12-02) the compositions (and their 미확인 ≠ 비동의 note) left the public page
     expect(screen.queryByText("미확인은 비동의가 아니며, 보류와도 다릅니다.", { exact: true })).toBeNull();
@@ -928,7 +929,7 @@ describe("(0012) one hero holding both rates", () => {
     expect(b.compareDocumentPosition(l) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(b).getByTestId("status-chip-BUILDING")).toHaveTextContent(/^잠정$/);
     expect(within(l).getByTestId("status-chip-LAND")).toHaveTextContent(/^공식$/);
-    expect(hero).toHaveTextContent("건물과 토지는 따로 계산합니다 (합치지 않음)");
+    expect(hero).not.toHaveTextContent("건물과 토지는 따로 계산합니다"); // (user decision 2026-12-07) the line was removed
     // 44.4% and 40.0% only — no combined figure such as (40+8)/(90+20)
     expect(new Set(hero.textContent!.match(/\d+\.\d%/g))).toEqual(new Set(["44.4%", "40.0%"])); // 40.0% = land 공식 and 의사 확인 기준
   });
