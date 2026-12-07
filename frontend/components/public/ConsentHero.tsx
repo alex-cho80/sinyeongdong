@@ -72,7 +72,7 @@ const labelAlign = (p: number) => (p > 80 ? "right-0" : p < 20 ? "left-0" : "-tr
  * (1차) target there are TWO markers: '1차 n%' labelled ABOVE the bar and '2차 n%' (the final target) below
  * it, so the two labels never overlap however close the targets are. Without one: the single '목표 n%'.
  */
-function AchievedBar({ rate, target, interim, label }: { rate: number; target: PolicyTarget | null; interim: PolicyTarget | null; label: string }) {
+export function AchievedBar({ rate, target, interim, label }: { rate: number; target: PolicyTarget | null; interim: PolicyTarget | null; label: string }) {
   const pct = pctOf(rate);
   const tPct = target ? pctOf(target.num / target.den) : null;
   const iPct = target && interim ? pctOf(interim.num / interim.den) : null;

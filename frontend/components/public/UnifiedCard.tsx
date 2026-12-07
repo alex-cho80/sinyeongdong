@@ -1,4 +1,5 @@
-import { formatNumber, formatPercent, formatTargetPercent, type OfficialStatus, type UnifiedTarget, type UnifiedTargetKey } from "@/lib/public";
+import { AchievedBar } from "./ConsentHero";
+import { formatNumber, formatPercent, formatTargetPercent, type OfficialStatus, type PolicyTarget, type UnifiedTarget, type UnifiedTargetKey } from "@/lib/public";
 import { cn } from "@/lib/utils";
 
 export const UNIFIED_TITLE = "통합 동의율";
@@ -36,6 +37,8 @@ export interface UnifiedPanelProps {
   className?: string;
   /** resident-facing page: public title/basis, no composition line */
   variant?: "admin" | "public";
+  /** resident page: the 달성 gauge with the committee 1차/2차 목표 markers (percent only) */
+  gauge?: { target: PolicyTarget | null; interim: PolicyTarget | null };
 }
 
 /**
@@ -43,7 +46,7 @@ export interface UnifiedPanelProps {
  * owner-unknown asset as one unit (so it is the maximum; 소유자 확정 시 줄어들 수 있음). The thresholds are
  * agreements NEEDED over that 모수 — never a 달성 verdict (the result is 잠정 until verified).
  */
-export function UnifiedPanel({ status, agree, total, rate, targets, footer, className, variant = "admin" }: UnifiedPanelProps) {
+export function UnifiedPanel({ status, agree, total, rate, targets, footer, className, variant = "admin", gauge }: UnifiedPanelProps) {
   const pub = variant === "public";
   const chip = CHIP[status];
   const hasFigure = status !== "UNAVAILABLE" && rate !== null;
@@ -78,7 +81,7 @@ export function UnifiedPanel({ status, agree, total, rate, targets, footer, clas
             </p>
           )}
         </div>
-        {agree !== null && total !== null && (
+        {!pub && agree !== null && total !== null && (
           <dl data-testid="unified-counts" className="grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5 text-base sm:text-right">
             <dt className="text-pub-muted">동의</dt>
             <dd className="font-bold tabular-nums text-pub-navy">{formatNumber(agree)}</dd>
@@ -87,6 +90,9 @@ export function UnifiedPanel({ status, agree, total, rate, targets, footer, clas
           </dl>
         )}
       </div>
+      {pub && hasFigure && rate !== null && (
+        <AchievedBar rate={rate} target={gauge?.target ?? null} interim={gauge?.interim ?? null} label={PUBLIC_TITLE} />
+      )}
       {targets.length > 0 && (
         <table data-testid="unified-targets" className="mt-4 w-full text-left text-sm sm:text-base">
           <caption className="sr-only">기준별 필요 동의 수 (모수 기준)</caption>

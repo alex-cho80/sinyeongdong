@@ -118,7 +118,7 @@ test("numbers shown come from the API response", async ({ page }) => {
 });
 
 // A synthetic summary (page.route; no seeder can produce the shape): 동의 118 / 모수 244 = 48.4% on the page.
-test("a synthetic summary: the figure, 동의 and 모수, and nothing about 건물/토지 or thresholds", async ({ page }) => {
+test("a synthetic summary: the figure and gauge, no 동의/모수 numbers, and nothing about 건물/토지 or thresholds", async ({ page }) => {
   const pop = (p: string) => ({ population: p, voter_units: 10, counts: { agree: 5, disagree: 3, pending: 1, unknown: 1 }, intent_rate: 0.5,
     official_rate: null, status: "PROVISIONAL", target_ratio: null, target: null, additional_needed: null, trend: [], provisional_reasons: [], suppressed: false });
   const body = {
@@ -133,8 +133,8 @@ test("a synthetic summary: the figure, 동의 and 모수, and nothing about 건�
     await page.setViewportSize({ width: w, height: 900 });
     await page.goto("/");
     await expect(page.getByTestId("unified-figure")).toHaveText("48.4%");
-    await expect(page.getByTestId("unified-counts")).toContainText("118");
-    await expect(page.getByTestId("unified-counts")).toContainText("244");
+    await expect(page.getByTestId("unified-counts")).toHaveCount(0);
+    await expect(page.getByRole("progressbar")).toBeVisible();
     await expect(page.getByTestId("status-chip-UNIFIED")).toHaveText("잠정");
     await expect(page.locator("body")).not.toContainText(/건물 동의율|토지 동의율|필요 동의|추가 필요/);
     const dim = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));

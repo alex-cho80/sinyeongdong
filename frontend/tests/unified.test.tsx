@@ -49,14 +49,14 @@ describe("통합 동의율 panel (토지등소유자 한 집단)", () => {
 });
 
 describe("resident page (PublicDashboard default): one 토지등소유자 동의율, no 건물/토지 split", () => {
-  it("shows only the unified figure with 동의 / 모수, no thresholds and no population wording", async () => {
+  it("shows the unified figure and gauge (1차/2차 목표), no 동의 / 모수 numbers, no thresholds and no population wording", async () => {
     const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
     const { PublicDashboard } = await import("@/components/public/PublicDashboard");
     const { vi } = await import("vitest");
     const body = {
       as_of: "2026-12-07", updated_at: "2026-12-07T03:00:00Z", parcels: 159, buildings: 119, households: null,
       households_unknown_buildings: 0, dwellings: null, dwellings_unknown_buildings: 0,
-      building: { population: "BUILDING", voter_units: 136, counts: { agree: 118, disagree: 15, pending: 3, unknown: 0 }, intent_rate: 0.5, official_rate: null, status: "PROVISIONAL", target_ratio: null, target: null, additional_needed: null, trend: [], provisional_reasons: [] },
+      building: { population: "BUILDING", voter_units: 136, counts: { agree: 118, disagree: 15, pending: 3, unknown: 0 }, intent_rate: 0.5, official_rate: null, status: "PROVISIONAL", target_ratio: null, target: { num: 3, den: 4, op: "GTE" }, interim_target: { num: 51, den: 100, op: "GTE" }, additional_needed: null, trend: [], provisional_reasons: [] },
       land: { population: "LAND", voter_units: 42, counts: { agree: 35, disagree: 5, pending: 2, unknown: 0 }, intent_rate: 0.27, official_rate: null, status: "PROVISIONAL", target_ratio: null, target: null, additional_needed: null, trend: [], provisional_reasons: [] },
       unified: { status: "PROVISIONAL", voter_units: 136, counts: { agree: 118, disagree: 15, pending: 3, unknown: 0 },
         intent_rate: 0.868, denominator_all: 244, rate_all: 118 / 244, unassigned_assets: 108, provisional_reasons: [] },
@@ -67,13 +67,15 @@ describe("resident page (PublicDashboard default): one 토지등소유자 동의
     render(<QueryClientProvider client={qc}><PublicDashboard /></QueryClientProvider>);
     expect(await screen.findByTestId("unified-figure")).toHaveTextContent("48.4%");
     expect(screen.getByRole("heading", { name: "토지등소유자 동의율" })).toBeInTheDocument();
-    const counts = screen.getByTestId("unified-counts");
-    expect(counts).toHaveTextContent("118");
-    expect(counts).toHaveTextContent("244");
+    // residents see the figure and the gauge only: no 동의 / 모수 numbers
+    expect(screen.queryByTestId("unified-counts")).toBeNull();
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(screen.getByTestId("interim-target-marker")).toHaveTextContent("1차 목표: 51%");
+    expect(screen.getByTestId("target-marker")).toHaveTextContent("2차 목표: 75%");
     expect(screen.queryByTestId("unified-targets")).toBeNull();
     expect(screen.queryByTestId("unified-composition")).toBeNull();
     expect(screen.queryByTestId("hero")).toBeNull();
-    expect(document.body.textContent).not.toMatch(/건물 동의율|토지 동의율|필요 동의|추가 필요|1차 목표|2차 목표/);
+    expect(document.body.textContent).not.toMatch(/건물 동의율|토지 동의율|필요 동의|추가 필요/);
     vi.unstubAllGlobals();
   });
 

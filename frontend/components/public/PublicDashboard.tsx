@@ -3,7 +3,7 @@
 import { Lock, TriangleAlert } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
-import { SnapshotUnavailable, formatDate, formatDateTime, isSuppressed, usePublicSummary, type PopulationSummary, type PublicSummary } from "@/lib/public";
+import { SnapshotUnavailable, formatDate, formatDateTime, interimTargetOf, isSuppressed, usePublicSummary, type PopulationSummary, type PublicSummary } from "@/lib/public";
 import { ConsentHero, type RateState } from "./ConsentHero";
 import { UnifiedPanel } from "./UnifiedCard";
 
@@ -122,6 +122,7 @@ function Content({ data, showPopulations }: { data: PublicSummary; showPopulatio
           total={u?.denominator_all ?? null}
           rate={u ? (u.rate_all ?? u.intent_rate) : null}
           targets={[]}
+          gauge={{ target: data.building.target ?? null, interim: interimTargetOf(data.building) }}
         />
       </div>
       )}
