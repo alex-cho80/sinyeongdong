@@ -122,6 +122,9 @@ function Content({ data }: { data: PublicSummary }) {
           minCell={data.min_cell ?? 5}
         />
       </div>
+      <p data-testid="basis-note" className="text-center text-sm text-pub-muted">
+        동의율 산정 근거: 건축물대장 · 토지대장 · 국토교통부 국가중점데이터 · 주소 API · 국가법령정보센터
+      </p>
     </div>
   );
 }
