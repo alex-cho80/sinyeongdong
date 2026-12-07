@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-28T09:21:00+00:00",
+  "generated_at": "2026-12-07T03:41:00+00:00",
   "mock_data": false,
   "policy": {
     "approved": true,
@@ -7,17 +7,17 @@
   },
   "schema_version": 1,
   "summary": {
-    "as_of": "2026-11-28",
+    "as_of": "2026-12-07",
     "basis_note": "건물 동의율(건물·호 소유자)과 토지 동의율(토지 소유자 수)을 따로 산정합니다. 한 사람의 동의는 한 번 입력되어 그 사람이 속한 두 동의율에 모두 반영됩니다. 의사 확인 기준 동의율 = 동의 의사가 확인된 대상 ÷ 전체 산정 대상(미확인·보류·비동의 포함). 공식(잠정) 동의율 = 승인된 정책과 검증된 동의서 기준으로 산정하며, 정책 미승인·소유권 미확인 상태이면 산정 불가 또는 잠정 값입니다.",
     "building": {
       "additional_needed": null,
       "counts": {
-        "agree": 116,
-        "disagree": 16,
+        "agree": 119,
+        "disagree": 15,
         "pending": 4,
         "unknown": 0
       },
-      "intent_rate": 0.8529411764705882,
+      "intent_rate": 0.8623188405797102,
       "intent_rate_band": null,
       "land_basis": null,
       "official_rate": null,
@@ -25,7 +25,7 @@
       "provisional_reasons": [
         "편입 필지 목록 미확인 (잠정)"
       ],
-      "rate_all": 0.47540983606557374,
+      "rate_all": 0.49173553719008267,
       "status": "PROVISIONAL",
       "suppressed": false,
       "target": {
@@ -44,25 +44,30 @@
           "basis": "ALL",
           "date": "2026-11-28",
           "rate": 0.47540983606557374
+        },
+        {
+          "basis": "ALL",
+          "date": "2026-12-07",
+          "rate": 0.49173553719008267
         }
       ],
-      "unassigned_assets": 108,
-      "voter_units": 136
+      "unassigned_assets": 104,
+      "voter_units": 138
     },
-    "buildings": 117,
+    "buildings": 119,
     "by_housing_type": [
       {
-        "count": 117,
+        "count": 119,
         "type": "미분류"
       }
     ],
     "data_source": "REAL",
-    "dwellings": 128,
-    "dwellings_unknown_buildings": 0,
+    "dwellings": null,
+    "dwellings_unknown_buildings": 2,
     "exclusive_units": 148,
     "exclusive_units_buildings": 19,
-    "households": 125,
-    "households_unknown_buildings": 0,
+    "households": null,
+    "households_unknown_buildings": 2,
     "households_zero_buildings": 95,
     "land": {
       "additional_needed": null,
@@ -99,6 +104,11 @@
           "basis": "ALL",
           "date": "2026-11-28",
           "rate": 0.2
+        },
+        {
+          "basis": "ALL",
+          "date": "2026-12-07",
+          "rate": 0.2
         }
       ],
       "unassigned_assets": 8,
@@ -107,6 +117,6 @@
     "min_cell": 1,
     "parcels": 159,
     "public_agency_excluded": true,
-    "updated_at": "2026-11-28T09:20:00Z"
+    "updated_at": "2026-12-07T03:40:00Z"
   }
 }
