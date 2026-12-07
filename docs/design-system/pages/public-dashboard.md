@@ -210,3 +210,4 @@ User decisions (2026-11-28). Source: `lib/public.ts` (`fullBasisCounts`, `popula
 
 - One left-aligned line below the hero card: `※ 동의율 산정 근거: 건축물대장 · 토지대장 · 국토교통부 국가중점데이터 · 주소 API · 국가법령정보센터` (`data-testid="basis-note"`).
 - Removed: the hero sub-line "건물과 토지는 따로 계산합니다 (합치지 않음)" and the header line "링크로만 공개되는 현황 · 주민 조회 전용".
+- Second line directly below it, same style: `※ 본 동의율은 참고용 자료이며, 산정 방식에 따라 달라질 수 있음` (`data-testid="reference-note"`).

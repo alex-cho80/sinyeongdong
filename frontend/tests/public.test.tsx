@@ -588,6 +588,10 @@ describe("(H) public redesign", () => {
     const note = await screen.findByTestId("basis-note");
     expect(note).toHaveTextContent("※ 동의율 산정 근거: 건축물대장 · 토지대장 · 국토교통부 국가중점데이터 · 주소 API · 국가법령정보센터");
     expect(note.className).toContain("text-left");
+    const ref = screen.getByTestId("reference-note");
+    expect(ref).toHaveTextContent("※ 본 동의율은 참고용 자료이며, 산정 방식에 따라 달라질 수 있음");
+    expect(ref.className).toContain("text-left");
+    expect(note.compareDocumentPosition(ref) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // directly below the sources line
   });
 
   it("header: 주거환경개선지구 해제 동의현황 and the link-only note (no reading guide any more)", async () => {
