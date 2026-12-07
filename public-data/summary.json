@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-07T04:45:00+00:00",
+  "generated_at": "2026-12-07T05:32:00+00:00",
   "mock_data": false,
   "policy": {
     "approved": true,
@@ -19,6 +19,11 @@
       },
       "intent_rate": 0.8666666666666667,
       "intent_rate_band": null,
+      "interim_target": {
+        "den": 100,
+        "num": 51,
+        "op": "GTE"
+      },
       "land_basis": null,
       "official_rate": null,
       "population": "BUILDING",
@@ -79,6 +84,7 @@
       },
       "intent_rate": 0.8292682926829268,
       "intent_rate_band": null,
+      "interim_target": null,
       "land_basis": "ALL_LOTS",
       "official_rate": null,
       "population": "LAND",
@@ -117,6 +123,6 @@
     "min_cell": 1,
     "parcels": 159,
     "public_agency_excluded": true,
-    "updated_at": "2026-12-07T04:44:00Z"
+    "updated_at": "2026-12-07T05:31:00Z"
   }
 }
