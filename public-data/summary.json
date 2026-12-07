@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-07T04:20:00+00:00",
+  "generated_at": "2026-12-07T04:45:00+00:00",
   "mock_data": false,
   "policy": {
     "approved": true,
@@ -72,20 +72,20 @@
     "land": {
       "additional_needed": null,
       "counts": {
-        "agree": 2,
-        "disagree": 0,
-        "pending": 0,
+        "agree": 34,
+        "disagree": 5,
+        "pending": 2,
         "unknown": 0
       },
-      "intent_rate": 1.0,
+      "intent_rate": 0.8292682926829268,
       "intent_rate_band": null,
-      "land_basis": "BUILDINGLESS",
+      "land_basis": "ALL_LOTS",
       "official_rate": null,
       "population": "LAND",
       "provisional_reasons": [
         "편입 필지 목록 미확인 (잠정)"
       ],
-      "rate_all": 0.2,
+      "rate_all": 0.26356589147286824,
       "status": "PROVISIONAL",
       "suppressed": false,
       "target": {
@@ -108,15 +108,15 @@
         {
           "basis": "ALL",
           "date": "2026-12-07",
-          "rate": 0.2
+          "rate": 0.26356589147286824
         }
       ],
-      "unassigned_assets": 8,
-      "voter_units": 2
+      "unassigned_assets": 88,
+      "voter_units": 41
     },
     "min_cell": 1,
     "parcels": 159,
     "public_agency_excluded": true,
-    "updated_at": "2026-12-07T04:20:00Z"
+    "updated_at": "2026-12-07T04:44:00Z"
   }
 }
