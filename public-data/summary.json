@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-07T03:41:00+00:00",
+  "generated_at": "2026-12-07T04:16:00+00:00",
   "mock_data": false,
   "policy": {
     "approved": true,
@@ -12,12 +12,12 @@
     "building": {
       "additional_needed": null,
       "counts": {
-        "agree": 119,
+        "agree": 116,
         "disagree": 15,
-        "pending": 4,
+        "pending": 3,
         "unknown": 0
       },
-      "intent_rate": 0.8623188405797102,
+      "intent_rate": 0.8656716417910447,
       "intent_rate_band": null,
       "land_basis": null,
       "official_rate": null,
@@ -25,7 +25,7 @@
       "provisional_reasons": [
         "편입 필지 목록 미확인 (잠정)"
       ],
-      "rate_all": 0.49173553719008267,
+      "rate_all": 0.49361702127659574,
       "status": "PROVISIONAL",
       "suppressed": false,
       "target": {
@@ -48,11 +48,11 @@
         {
           "basis": "ALL",
           "date": "2026-12-07",
-          "rate": 0.49173553719008267
+          "rate": 0.49361702127659574
         }
       ],
-      "unassigned_assets": 104,
-      "voter_units": 138
+      "unassigned_assets": 101,
+      "voter_units": 134
     },
     "buildings": 119,
     "by_housing_type": [
@@ -117,6 +117,6 @@
     "min_cell": 1,
     "parcels": 159,
     "public_agency_excluded": true,
-    "updated_at": "2026-12-07T03:40:00Z"
+    "updated_at": "2026-12-07T04:14:00Z"
   }
 }
