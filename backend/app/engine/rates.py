@@ -81,6 +81,11 @@ class RateResult:
     joint_partial: int = 0  # ... of which some member agreed but the unit result is not AGREE
     excluded_units: int = 0
     unit_results: tuple[UnitResult, ...] = ()
+    # (0017) BUILDING only: the policy's interim (1차) target and its verdict, under exactly the
+    # rule of the final target (verdict / gap only for an OFFICIAL result); None otherwise
+    interim_target_ratio: Fraction | None = None
+    interim_target_reached: bool | None = None
+    interim_additional_needed: int | None = None
 
 
 PROVISIONAL_POLICY_UNAPPROVED = "PROVISIONAL_POLICY_UNAPPROVED"
@@ -148,6 +153,12 @@ def population_target(policy: Policy, population: Population | None) -> tuple[Fr
     return policy.target_ratio, policy.target_op
 
 
+def _additional(target: Fraction, op: str, den: int, official_agree: int) -> int:
+    """Units still needed to meet ``target`` (GT = strictly above, GTE = at least)."""
+    needed = math.floor(target * den) + 1 if op == "GT" else math.ceil(target * den)
+    return max(0, needed - official_agree)
+
+
 def compute_rates(
     units: Sequence[VoterUnit],
     consents: Sequence[OwnerConsentInput] | Mapping[str, OwnerConsentInput],
@@ -208,12 +219,16 @@ def compute_rates(
     target_reached: bool | None = None
     additional: int | None = None
     if target is not None and den and not provisional:
-        if op == "GT":
-            needed = math.floor(target * den) + 1
-        else:
-            needed = math.ceil(target * den)
-        additional = max(0, needed - official_agree)
+        additional = _additional(target, op, den, official_agree)
         target_reached = additional == 0
+    # (0017) the interim (1차) target: BUILDING only (never the land rate), same rule and operator
+    building = population is not Population.LAND
+    interim = policy.interim_target_ratio if (building and target is not None) else None
+    interim_reached: bool | None = None
+    interim_additional: int | None = None
+    if interim is not None and den and not provisional:
+        interim_additional = _additional(interim, op, den, official_agree)
+        interim_reached = interim_additional == 0
 
     return RateResult(
         denominator=den,
@@ -233,6 +248,9 @@ def compute_rates(
         joint_partial=joint_partial,
         excluded_units=excluded,
         unit_results=tuple(results),
+        interim_target_ratio=interim,
+        interim_target_reached=interim_reached,
+        interim_additional_needed=interim_additional,
     )
 
 

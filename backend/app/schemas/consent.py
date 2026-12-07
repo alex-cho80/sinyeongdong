@@ -92,6 +92,9 @@ class PolicyIn(Strict):
     # 건물 동의율 target (required for approval)
     target_ratio: Ratio | None
     target_op: Literal["GTE", "GT"]
+    # (0017) optional INTERIM (1차) 건물 target; target_ratio above is the FINAL (2차) one. Uses
+    # target_op. Never defaulted; when given it must be strictly below target_ratio.
+    interim_target_ratio: Ratio | None = None
     joint_rep_threshold: Ratio
     # Still means "an AREA-based rate is required" (unimplemented: approval refused). The 토지
     # 동의율 below is owner-COUNT based and is not an area rule.
@@ -134,6 +137,16 @@ class PolicyIn(Strict):
     def _approved_needs_target(self):
         if self.approved and self.target_ratio is None:
             raise ValueError("an approved policy requires target_ratio")
+        return self
+
+    @model_validator(mode="after")
+    def _interim_below_final(self):
+        if self.interim_target_ratio is None:
+            return self
+        if self.target_ratio is None:
+            raise ValueError("interim_target_ratio requires target_ratio")
+        if self.interim_target_ratio >= self.target_ratio:
+            raise ValueError("interim_target_ratio must be less than target_ratio")
         return self
 
     @model_validator(mode="after")

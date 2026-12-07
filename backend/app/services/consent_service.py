@@ -140,6 +140,7 @@ def current_policy(db: Session) -> Policy:
         land_count_each_coowner=row.land_count_each_coowner,
         land_include_building_lots=row.land_include_building_lots,
         exclude_public_owners=row.exclude_public_owners,
+        interim_target_ratio=row.interim_target_fraction,
     )
 
 
@@ -168,6 +169,10 @@ def policy_json(p: Policy) -> dict:
         # (0014) only when ON: with the flag off the policy block (and so the input hash and the
         # stored snapshot) stays byte-identical to before 0014
         **({"exclude_public_owners": True} if p.exclude_public_owners else {}),
+        # (0017) the interim (1차) 건물 target, only when set: without one the policy block (input
+        # hash, stored snapshot) stays byte-identical to before 0017
+        **({"interim_target_ratio": frac_json(p.interim_target_ratio)}
+           if p.interim_target_ratio is not None else {}),
     }
 
 
@@ -406,6 +411,13 @@ def rate_json(r: RateResult) -> dict:
         "additional_needed": None if provisional else r.additional_needed,
         "joint_units": r.joint_units,
         "joint_partial": r.joint_partial,
+        # (0017) BUILDING only and only when the policy has an interim (1차) target: same shape and
+        # rule as the final target (verdict / gap only for an OFFICIAL result)
+        **({"interim_target": {"num": r.interim_target_ratio.numerator,
+                               "den": r.interim_target_ratio.denominator, "op": r.target_op},
+            "interim_target_reached": None if provisional else r.interim_target_reached,
+            "interim_additional_needed": None if provisional else r.interim_additional_needed}
+           if r.interim_target_ratio is not None else {}),
     }
 
 
@@ -646,6 +658,9 @@ def _rate_view(rate: dict | None) -> dict | None:
         out["official_rate_float"] = None
         out["target_reached"] = None
         out["additional_needed"] = None
+        if "interim_target" in out:
+            out["interim_target_reached"] = None
+            out["interim_additional_needed"] = None
     return out
 
 
