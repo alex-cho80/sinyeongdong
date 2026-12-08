@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-07T09:20:00+00:00",
+  "generated_at": "2026-12-08T03:01:00+00:00",
   "mock_data": false,
   "policy": {
     "approved": true,
@@ -7,17 +7,17 @@
   },
   "schema_version": 1,
   "summary": {
-    "as_of": "2026-12-07",
+    "as_of": "2026-12-08",
     "basis_note": "통합 동의율은 토지 또는 건축물의 소유자(토지등소유자)를 한 집단으로 보아, 건축물과 건물 없는 토지를 사람 단위로 합산합니다(한 사람이 건물과 토지를 함께 가져도 1인). 건물 동의율(건물·호 소유자)과 토지 동의율(토지 소유자 수)은 따로 함께 보여 줍니다. 한 사람의 동의는 한 번 입력되어 그 사람이 속한 두 동의율에 모두 반영됩니다. 의사 확인 기준 동의율 = 동의 의사가 확인된 대상 ÷ 전체 산정 대상(미확인·보류·비동의 포함). 공식(잠정) 동의율 = 승인된 정책과 검증된 동의서 기준으로 산정하며, 정책 미승인·소유권 미확인 상태이면 산정 불가 또는 잠정 값입니다.",
     "building": {
       "additional_needed": null,
       "counts": {
-        "agree": 118,
-        "disagree": 15,
-        "pending": 3,
-        "unknown": 0
+        "agree": 94,
+        "disagree": 0,
+        "pending": 0,
+        "unknown": 116
       },
-      "intent_rate": 0.8676470588235294,
+      "intent_rate": 0.44761904761904764,
       "intent_rate_band": null,
       "interim_target": {
         "den": 100,
@@ -30,7 +30,7 @@
       "provisional_reasons": [
         "편입 필지 목록 미확인 (잠정)"
       ],
-      "rate_all": 0.5,
+      "rate_all": 0.4177777777777778,
       "status": "PROVISIONAL",
       "suppressed": false,
       "target": {
@@ -54,35 +54,40 @@
           "basis": "ALL",
           "date": "2026-12-07",
           "rate": 0.5
+        },
+        {
+          "basis": "ALL",
+          "date": "2026-12-08",
+          "rate": 0.4177777777777778
         }
       ],
-      "unassigned_assets": 100,
-      "voter_units": 136
+      "unassigned_assets": 15,
+      "voter_units": 210
     },
-    "buildings": 119,
+    "buildings": 110,
     "by_housing_type": [
       {
-        "count": 119,
+        "count": 110,
         "type": "미분류"
       }
     ],
     "data_source": "REAL",
     "dwellings": null,
-    "dwellings_unknown_buildings": 2,
+    "dwellings_unknown_buildings": 3,
     "exclusive_units": 149,
     "exclusive_units_buildings": 19,
     "households": null,
-    "households_unknown_buildings": 2,
-    "households_zero_buildings": 95,
+    "households_unknown_buildings": 3,
+    "households_zero_buildings": 86,
     "land": {
       "additional_needed": null,
       "counts": {
-        "agree": 35,
-        "disagree": 5,
-        "pending": 2,
-        "unknown": 0
+        "agree": 97,
+        "disagree": 0,
+        "pending": 0,
+        "unknown": 152
       },
-      "intent_rate": 0.8333333333333334,
+      "intent_rate": 0.3895582329317269,
       "intent_rate_band": null,
       "interim_target": null,
       "land_basis": "ALL_LOTS",
@@ -91,7 +96,7 @@
       "provisional_reasons": [
         "편입 필지 목록 미확인 (잠정)"
       ],
-      "rate_all": 0.2713178294573643,
+      "rate_all": 0.3730769230769231,
       "status": "PROVISIONAL",
       "suppressed": false,
       "target": {
@@ -115,27 +120,32 @@
           "basis": "ALL",
           "date": "2026-12-07",
           "rate": 0.2713178294573643
+        },
+        {
+          "basis": "ALL",
+          "date": "2026-12-08",
+          "rate": 0.3730769230769231
         }
       ],
-      "unassigned_assets": 87,
-      "voter_units": 42
+      "unassigned_assets": 11,
+      "voter_units": 249
     },
     "min_cell": 1,
     "parcels": 159,
-    "public_agency_excluded": true,
+    "public_agency_excluded": false,
     "unified": {
       "counts": {
-        "agree": 118,
-        "disagree": 15,
-        "pending": 3,
-        "unknown": 0
+        "agree": 97,
+        "disagree": 0,
+        "pending": 0,
+        "unknown": 154
       },
-      "denominator_all": 244,
-      "intent_rate": 0.8676470588235294,
+      "denominator_all": 273,
+      "intent_rate": 0.38645418326693226,
       "provisional_reasons": [
         "편입 필지 목록 미확인 (잠정)"
       ],
-      "rate_all": 0.48360655737704916,
+      "rate_all": 0.3553113553113553,
       "status": "PROVISIONAL",
       "suppressed": false,
       "trend": [
@@ -143,11 +153,16 @@
           "basis": "ALL",
           "date": "2026-12-07",
           "rate": 0.48360655737704916
+        },
+        {
+          "basis": "ALL",
+          "date": "2026-12-08",
+          "rate": 0.3553113553113553
         }
       ],
-      "unassigned_assets": 108,
-      "voter_units": 136
+      "unassigned_assets": 22,
+      "voter_units": 251
     },
-    "updated_at": "2026-12-07T08:21:00Z"
+    "updated_at": "2026-12-08T02:51:00Z"
   }
 }
