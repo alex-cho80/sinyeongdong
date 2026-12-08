@@ -65,7 +65,7 @@ describe("resident page (PublicDashboard default): one 토지등소유자 동의
     vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }))));
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={qc}><PublicDashboard /></QueryClientProvider>);
-    expect(await screen.findByTestId("unified-figure")).toHaveTextContent("48.4%");
+    expect(await screen.findByTestId("unified-figure")).toHaveTextContent("86.8%");
     expect(screen.getByRole("heading", { name: "토지등소유자 동의율" })).toBeInTheDocument();
     // residents see the figure and the gauge only: no 동의 / 모수 numbers
     expect(screen.queryByTestId("unified-counts")).toBeNull();

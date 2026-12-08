@@ -113,54 +113,6 @@ describe("admin RateBar: optional interim marker", () => {
   });
 });
 
-describe("admin dashboard card: both building targets", () => {
-  const RATE = (population: string, over: Record<string, unknown> = {}) => ({
-    population, denominator: 10, counts_by_result: { AGREE: 4, DISAGREE: 1, PENDING: 0, UNKNOWN: 5 }, intent_agree: 4,
-    intent_rate: 0.4, official_agree: 0, official_rate: null, provisional: true, reasons: [], target: null,
-    target_reached: null, additional_needed: null, joint_units: 0, joint_partial: 0, ...over,
-  });
-  const PUB = {
-    as_of: null, updated_at: null, parcels: 0, buildings: 0, households: null, households_unknown_buildings: 0, dwellings: null,
-    dwellings_unknown_buildings: 0, building: building({ status: "UNAVAILABLE" }), land: LAND, by_housing_type: [], data_source: "REAL", basis_note: "x",
-  };
-  async function dash(b: Record<string, unknown>) {
-    const { DashboardView } = await import("@/components/admin/DashboardView");
-    stubFetch("ADMIN", (c) => {
-      if (c.path === "/api/admin/dashboard")
-        return json({ connections: [], counts_by_source: {}, counts_by_source_detail: { parcels: {}, buildings: {} }, unclassified_buildings: 0,
-          unmatched_parcels: 0, boundary: "UNAVAILABLE",
-          latest_snapshot: { as_of: "2026-11-20", created_at: "2026-11-26T03:04:00Z", policy_version: 2, provisional: b.provisional,
-            building_rate: RATE("BUILDING", b), land_rate: RATE("LAND"), unverified_asset_count: 0 } });
-      if (c.path === "/api/public/summary") return json(PUB);
-      return undefined;
-    });
-    renderWithClient(<DashboardView />);
-    return screen.findByTestId("dash-rate-BUILDING");
-  }
-
-  it("provisional: two markers, both targets named, no verdict", async () => {
-    const b = await dash({ provisional: true, target: FINAL, interim_target: INTERIM });
-    expect(within(b).getByTestId("interim-target-marker")).toHaveTextContent("1차 51%");
-    expect(within(b).getByTestId("target-marker")).toHaveTextContent("2차 75%");
-    expect(within(b).getByTestId("rate-verdict-BUILDING")).toHaveTextContent(
-      "잠정 — 1차 목표 51% 이상 (100분의 51), 2차 목표 75% 이상 (4분의 3). 잠정이라 도달 여부는 판정하지 않습니다.");
-  });
-
-  it("official: each target's verdict under the final-target rule", async () => {
-    const b = await dash({ provisional: false, official_rate: 0.6, official_agree: 6, target: FINAL, target_reached: false, additional_needed: 2,
-      interim_target: INTERIM, interim_target_reached: true, interim_additional_needed: 0 });
-    expect(within(b).getByTestId("rate-verdict-BUILDING")).toHaveTextContent(
-      "공식 동의율 60.0% · 1차 목표 51% 이상 (100분의 51) 도달 · 2차 목표까지 2단위 더 필요");
-  });
-
-  it("no interim target: the old single marker and wording", async () => {
-    const b = await dash({ provisional: true, target: FINAL });
-    expect(within(b).queryByTestId("interim-target-marker")).toBeNull();
-    expect(within(b).getByTestId("target-marker")).toHaveTextContent("목표 75%");
-    expect(within(b).getByTestId("rate-verdict-BUILDING")).toHaveTextContent("잠정 — 목표 75% 이상 (4분의 3), 잠정이라");
-  });
-});
-
 // ---- admin settings ------------------------------------------------------------------------------
 const PROVISIONAL = { version: 0, approved: false, provisional: true, target_ratio: null, target_op: "GTE", joint_rep_threshold: { num: 1, den: 2 }, area_requirement_applies: false };
 const row = (over: Record<string, unknown> = {}) => ({

@@ -341,8 +341,8 @@ function Snapshot({ snap, provisionalOwners }: { snap: DashSnapshot; provisional
         <UnifiedPanel
           status={u.denominator ? (u.provisional ? "PROVISIONAL" : "OFFICIAL") : "UNAVAILABLE"}
           agree={u.intent_agree}
-          total={u.denominator_all ?? null}
-          rate={u.rate_all ?? u.intent_rate}
+          total={u.denominator ?? null}
+          rate={u.intent_rate}
           targets={u.targets ?? []}
           footer={
             <p data-testid="unified-admin-note" className="mt-2 text-sm text-pub-muted">
@@ -351,17 +351,6 @@ function Snapshot({ snap, provisionalOwners }: { snap: DashSnapshot; provisional
           }
         />
       )}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div data-testid="dash-rate-BUILDING">
-          <RateCard rate={snap.building_rate} population="BUILDING" />
-        </div>
-        <div data-testid="dash-rate-LAND">
-          <RateCard rate={snap.land_rate} population="LAND" />
-        </div>
-      </div>
-      <p className="text-sm text-pub-muted">
-        건물 동의율과 토지 동의율은 따로 보여 줍니다. 법정 기준과 비교하는 값은 위의 통합 동의율(토지 또는 건축물 소유자를 한 집단으로, 한 사람은 1인)입니다.
-      </p>
       <Reasons snap={snap} provisionalOwners={provisionalOwners} />
       <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
         <div className="flex gap-2">

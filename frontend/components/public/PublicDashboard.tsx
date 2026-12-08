@@ -120,7 +120,7 @@ function Content({ data, showPopulations }: { data: PublicSummary; showPopulatio
           status={u?.status ?? "UNAVAILABLE"}
           agree={u && !isSuppressed(u.counts.agree) ? u.counts.agree : null}
           total={u?.denominator_all ?? null}
-          rate={u ? (u.rate_all ?? u.intent_rate) : null}
+          rate={u ? u.intent_rate : null}
           targets={[]}
           gauge={{ target: data.building.target ?? null, interim: interimTargetOf(data.building) }}
         />
