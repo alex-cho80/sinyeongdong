@@ -36,7 +36,7 @@ def world(db_session):
     f.set_intent(db, x, Intent.AGREE, verified=True)
     f.set_intent(db, y, Intent.AGREE, verified=True)
     db.flush()
-    return {"x": x, "y": y, "free_a": free_a, "free_b": free_b, "villa": villa}
+    return {"x": x, "y": y, "free_a": free_a, "free_b": free_b, "villa": villa, "vlot": vlot}
 
 
 def _unified(db):
@@ -62,14 +62,31 @@ def test_denominator_counts_unassigned_assets_as_one_unit_each(db_session, world
     assert u["rate_all"] == {"num": 1, "den": 2}
 
 
-def test_lots_under_buildings_do_not_enter_even_when_the_policy_counts_them(db_session, world):
-    """The unified population is fixed to the building-less lots (변경 전 모수): the 토지 policy flag
-    for the separate land rate does not change it."""
+def test_lots_under_buildings_stay_out_by_default(db_session, world):
+    """Default policy (land_include_building_lots off): the unified population is the building-less
+    lots (변경 전 모수)."""
     db = db_session
-    f.approve_policy_land(db, version=2, building_lots=True)
-    u, res = _unified(db)
-    assert res["land_rate"]["land_basis"] == "ALL_LOTS"
+    z = f.owner(db, "병")
+    f.own(db, z, AssetType.LAND, world["vlot"])
+    db.flush()
+    u, _ = _unified(db)
     assert u["denominator"] == 2 and u["denominator_all"] == 4
+
+
+def test_lots_under_buildings_enter_when_the_policy_counts_them(db_session, world):
+    """land_include_building_lots: a person who owns only the 대지 under a building is a 토지등소유자,
+    and land_count_each_coowner keeps co-owners of that lot (구분소유자) apart."""
+    db = db_session
+    z, w = f.owner(db, "병"), f.owner(db, "정")
+    f.own(db, z, AssetType.LAND, world["vlot"])
+    f.own(db, w, AssetType.LAND, world["vlot"])
+    db.flush()
+    f.approve_policy_land(db, version=2, building_lots=True)
+    u, _ = _unified(db)
+    assert u["denominator"] == 3          # X, Y, and one merged lot unit for 병+정 (co-owners merged by default)
+    f.approve_policy_land(db, version=3, building_lots=True, each=True)
+    u, _ = _unified(db)
+    assert u["denominator"] == 4          # X, Y, 병, 정 each one
 
 
 def test_targets_are_needed_counts_over_the_maximum_denominator(db_session, world):

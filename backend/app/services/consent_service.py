@@ -514,14 +514,19 @@ def compute_unified(db: Session, scope, policy: Policy, unverified: int, blocker
     """토지등소유자 한 집단 (법 제2조 제9호 가목): BUILDING/UNIT ownerships + LAND ownerships of
     parcels WITHOUT a building (변경 전 모수), clustered by PERSON in one population: 공유 대표 1인,
     다물권자 1인 -- also across a building and a pure lot (시행령 제33조 제1항 제1호 가·다·라목) --,
-    재산관리청 per policy, 소재불명 excluded. Read-only; the two population rates are untouched."""
+    재산관리청 per policy, 소재불명 excluded. Read-only; the two population rates are untouched.
+
+    With the policy switch ``land_include_building_lots`` the LAND ownerships of lots UNDER buildings
+    (e.g. 대지 of 공동주택 owned by people who hold no 호) count too -- the same switch as the 토지
+    rate -- and ``land_count_each_coowner`` keeps their private co-owners apart (구분소유자 각각 1인,
+    엑셀 최종목록 v6 기준). Both off (default): unchanged."""
     owners = db.scalars(select(Owner)).all()
-    rows = db.scalars(select(Ownership).where(scope.ownership(), ~on_building_lot())).all()
+    rows = db.scalars(select(Ownership).where(scope.ownership(), land_population_filter(policy))).all()
     units = build_voter_units(
         [EOwner(str(o.id), OwnerKind(o.kind), o.agency_id, o.whereabouts_unknown) for o in owners],
         [EOwnership(str(x.owner_id), asset_key(x.asset_type, x.asset_id), AssetType(x.asset_type).value)
          for x in rows],
-        policy, population=None)
+        policy, population=None, merge_coowners=not policy.land_count_each_coowner)
     if policy.exclude_public_owners:
         units = [u for u in units if u.kind is not OwnerKind.PUBLIC]
     recs = owner_consents_of(db, {o for u in units for o in u.owner_ids})
