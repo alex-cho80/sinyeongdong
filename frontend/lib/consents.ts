@@ -233,9 +233,18 @@ export interface RateSummary {
   agreeUnverified: number | null;
 }
 
+/** 토지등소유자 한 집단 (통합): the single 모수 and 동의 count shown on the owner screens. */
+export interface UnifiedHead {
+  denominator: number | null;
+  agree: number | null;
+  rate: number | null;
+  provisional: boolean;
+}
+
 export interface ConsentSummary {
   building: RateSummary | null;
   land: RateSummary | null;
+  unified: UnifiedHead | null;
   /** either rate provisional (unknown = provisional) */
   provisional: boolean;
   asOf: string | null;
@@ -267,12 +276,21 @@ function normalizeRate(raw: unknown, population: Population): RateSummary | null
   };
 }
 
+function normalizeUnified(raw: unknown): UnifiedHead | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const den = num(r.denominator);
+  if (den === null) return null;
+  return { denominator: den, agree: num(r.intent_agree), rate: num(r.intent_rate_float) ?? num(r.intent_rate), provisional: r.provisional !== false };
+}
+
 /** Accepts both the dashboard `latest_snapshot` and the PUT response `summary` shapes. */
 export function normalizeSummary(raw: Record<string, unknown> | null | undefined): ConsentSummary | null {
   if (!raw) return null;
   return {
     building: normalizeRate(raw.building_rate, "BUILDING"),
     land: normalizeRate(raw.land_rate, "LAND"),
+    unified: normalizeUnified(raw.unified_rate),
     provisional: raw.provisional !== false,
     asOf: typeof raw.as_of === "string" ? raw.as_of : null,
     blockers: strs(raw.blockers),

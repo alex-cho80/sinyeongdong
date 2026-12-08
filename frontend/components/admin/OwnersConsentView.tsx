@@ -4,6 +4,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AssetConsentTable } from "@/components/admin/StandaloneView";
 import { UnitsView } from "@/components/admin/UnitsView";
 import { useAllUnits } from "@/lib/assets";
+import { useConsentSummary } from "@/lib/consents";
+import { formatPercent } from "@/lib/public";
 import { useLandOnlyParcels, useStandaloneBuildings } from "@/lib/standalone";
 
 export type OwnersTab = "units" | "buildings" | "land";
@@ -20,19 +22,29 @@ export const asTab = (v: string | null): OwnersTab => (v === "buildings" || v ==
 /**
  * Counts only, per tab: 호 · 건물 · 토지 with their unassigned owners and the rows whose derived unit
  * result is 동의. (0012) The 호/건물 counts are 건물 units and the 토지 count is 토지 units, so they are
- * never added together; the rates themselves are on 동의 대상자 관리.
+ * never added together; the rates themselves are on 동의 대상자 관리. The single 모수 (통합, 사람 단위)
+ * is the first line; the per-tab counts below it are 물건 counts, not 모수.
  */
 function SummaryStrip() {
   const u = useAllUnits(ONE, ALL).data?.summary;
   const b = useStandaloneBuildings(ONE, ALL).data?.summary;
   const l = useLandOnlyParcels(ONE, ALL).data?.summary;
+  const head = useConsentSummary().data?.unified ?? null;
   const n = (v: number | undefined) => (v === undefined ? "…" : v.toLocaleString("ko-KR"));
   return (
-    <p data-testid="owners-summary" className="flex flex-wrap gap-x-4 gap-y-1 text-sm font-medium tabular-nums">
+    <div className="space-y-1">
+      <p data-testid="owners-head" className="text-base font-semibold tabular-nums">
+        모수(토지등소유자) {head?.denominator?.toLocaleString("ko-KR") ?? "…"} · 동의 {head?.agree?.toLocaleString("ko-KR") ?? "…"}
+        {head?.rate != null && ` (${formatPercent(head.rate)})`}
+        {head?.provisional && <span className="ml-2 text-xs font-medium text-muted-foreground">잠정</span>}
+      </p>
+    <p data-testid="owners-summary" className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground tabular-nums">
+      <span>물건 현황 —</span>
       <span>호 {n(u?.units)} · 소유자 미지정 {n(u?.owner_missing)} · 동의 {n(u?.agree)}</span>
       <span>건물 {n(b?.buildings)} · 미지정 {n(b?.owner_missing)} · 동의 {n(b?.agree)}</span>
       <span>토지 {n(l?.parcels)} · 미지정 {n(l?.owner_missing)} · 동의 {n(l?.agree)}</span>
     </p>
+    </div>
   );
 }
 
