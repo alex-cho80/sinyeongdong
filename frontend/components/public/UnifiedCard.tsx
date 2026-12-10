@@ -3,10 +3,8 @@ import { formatNumber, formatPercent, formatTargetPercent, type OfficialStatus, 
 import { cn } from "@/lib/utils";
 
 export const UNIFIED_TITLE = "통합 동의율";
-export const UNIFIED_BASIS = "토지 또는 건축물의 소유자(토지등소유자) 기준 · 건축물과 건물 없는 토지를 사람 단위로 합산 (한 사람은 1인)";
 /** the resident-facing page: one figure, no 건물/토지 wording */
 export const PUBLIC_TITLE = "토지등소유자 동의율";
-export const PUBLIC_BASIS = "토지 또는 건축물 소유자 기준 · 한 사람은 1인으로 산정";
 
 const CHIP: Record<OfficialStatus, { text: string; cls: string }> = {
   PROVISIONAL: { text: "잠정", cls: "border-amber-300 bg-amber-50 text-amber-900" },
@@ -64,9 +62,6 @@ export function UnifiedPanel({ status, agree, total, rate, targets, footer, clas
           {chip.text}
         </span>
       </div>
-      <p data-testid="unified-basis" className="text-sm text-pub-muted">
-        {pub ? PUBLIC_BASIS : UNIFIED_BASIS}
-      </p>
 
       <div className="mt-4 flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
         <div>
