@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-14T03:28:00+00:00",
+  "generated_at": "2026-12-14T04:44:00+00:00",
   "mock_data": false,
   "policy": {
     "approved": true,
@@ -95,9 +95,9 @@
         "agree": 117,
         "disagree": 0,
         "pending": 2,
-        "unknown": 137
+        "unknown": 138
       },
-      "intent_rate": 0.45703125,
+      "intent_rate": 0.45525291828793774,
       "intent_rate_band": null,
       "interim_target": null,
       "land_basis": "ALL_LOTS",
@@ -106,7 +106,7 @@
       "provisional_reasons": [
         "편입 필지 목록 미확인 (잠정)"
       ],
-      "rate_all": 0.45703125,
+      "rate_all": 0.45525291828793774,
       "status": "PROVISIONAL",
       "suppressed": false,
       "target": {
@@ -144,11 +144,11 @@
         {
           "basis": "ALL",
           "date": "2026-12-14",
-          "rate": 0.45703125
+          "rate": 0.45525291828793774
         }
       ],
       "unassigned_assets": 0,
-      "voter_units": 256
+      "voter_units": 257
     },
     "min_cell": 1,
     "parcels": 158,
@@ -158,14 +158,14 @@
         "agree": 118,
         "disagree": 0,
         "pending": 2,
-        "unknown": 139
+        "unknown": 140
       },
-      "denominator_all": 259,
-      "intent_rate": 0.4555984555984556,
+      "denominator_all": 260,
+      "intent_rate": 0.45384615384615384,
       "provisional_reasons": [
         "편입 필지 목록 미확인 (잠정)"
       ],
-      "rate_all": 0.4555984555984556,
+      "rate_all": 0.45384615384615384,
       "status": "PROVISIONAL",
       "suppressed": false,
       "trend": [
@@ -187,12 +187,12 @@
         {
           "basis": "ALL",
           "date": "2026-12-14",
-          "rate": 0.4555984555984556
+          "rate": 0.45384615384615384
         }
       ],
       "unassigned_assets": 0,
-      "voter_units": 259
+      "voter_units": 260
     },
-    "updated_at": "2026-12-14T03:23:00Z"
+    "updated_at": "2026-12-14T04:43:00Z"
   }
 }
