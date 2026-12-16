@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-14T04:44:00+00:00",
+  "generated_at": "2026-12-16T09:10:00+00:00",
   "mock_data": false,
   "policy": {
     "approved": true,
@@ -7,17 +7,17 @@
   },
   "schema_version": 1,
   "summary": {
-    "as_of": "2026-12-14",
+    "as_of": "2026-12-16",
     "basis_note": "통합 동의율은 토지 또는 건축물의 소유자(토지등소유자)를 한 집단으로 보아, 건축물과 건물 없는 토지를 사람 단위로 합산합니다(한 사람이 건물과 토지를 함께 가져도 1인). 건물 동의율(건물·호 소유자)과 토지 동의율(토지 소유자 수)은 따로 함께 보여 줍니다. 한 사람의 동의는 한 번 입력되어 그 사람이 속한 두 동의율에 모두 반영됩니다. 의사 확인 기준 동의율 = 동의 의사가 확인된 대상 ÷ 전체 산정 대상(미확인·보류·비동의 포함). 공식(잠정) 동의율 = 승인된 정책과 검증된 동의서 기준으로 산정하며, 정책 미승인·소유권 미확인 상태이면 산정 불가 또는 잠정 값입니다.",
     "building": {
       "additional_needed": null,
       "counts": {
-        "agree": 113,
+        "agree": 114,
         "disagree": 0,
         "pending": 2,
-        "unknown": 108
+        "unknown": 107
       },
-      "intent_rate": 0.5067264573991032,
+      "intent_rate": 0.5112107623318386,
       "intent_rate_band": null,
       "interim_target": {
         "den": 100,
@@ -30,7 +30,7 @@
       "provisional_reasons": [
         "편입 필지 목록 미확인 (잠정)"
       ],
-      "rate_all": 0.5067264573991032,
+      "rate_all": 0.5112107623318386,
       "status": "PROVISIONAL",
       "suppressed": false,
       "target": {
@@ -69,6 +69,11 @@
           "basis": "ALL",
           "date": "2026-12-14",
           "rate": 0.5067264573991032
+        },
+        {
+          "basis": "ALL",
+          "date": "2026-12-16",
+          "rate": 0.5112107623318386
         }
       ],
       "unassigned_assets": 0,
@@ -92,12 +97,12 @@
     "land": {
       "additional_needed": null,
       "counts": {
-        "agree": 117,
+        "agree": 118,
         "disagree": 0,
         "pending": 2,
-        "unknown": 138
+        "unknown": 137
       },
-      "intent_rate": 0.45525291828793774,
+      "intent_rate": 0.4591439688715953,
       "intent_rate_band": null,
       "interim_target": null,
       "land_basis": "ALL_LOTS",
@@ -106,7 +111,7 @@
       "provisional_reasons": [
         "편입 필지 목록 미확인 (잠정)"
       ],
-      "rate_all": 0.45525291828793774,
+      "rate_all": 0.4591439688715953,
       "status": "PROVISIONAL",
       "suppressed": false,
       "target": {
@@ -145,6 +150,11 @@
           "basis": "ALL",
           "date": "2026-12-14",
           "rate": 0.45525291828793774
+        },
+        {
+          "basis": "ALL",
+          "date": "2026-12-16",
+          "rate": 0.4591439688715953
         }
       ],
       "unassigned_assets": 0,
@@ -155,17 +165,17 @@
     "public_agency_excluded": false,
     "unified": {
       "counts": {
-        "agree": 118,
+        "agree": 119,
         "disagree": 0,
         "pending": 2,
-        "unknown": 140
+        "unknown": 139
       },
       "denominator_all": 260,
-      "intent_rate": 0.45384615384615384,
+      "intent_rate": 0.4576923076923077,
       "provisional_reasons": [
         "편입 필지 목록 미확인 (잠정)"
       ],
-      "rate_all": 0.45384615384615384,
+      "rate_all": 0.4576923076923077,
       "status": "PROVISIONAL",
       "suppressed": false,
       "trend": [
@@ -188,11 +198,16 @@
           "basis": "ALL",
           "date": "2026-12-14",
           "rate": 0.45384615384615384
+        },
+        {
+          "basis": "ALL",
+          "date": "2026-12-16",
+          "rate": 0.4576923076923077
         }
       ],
       "unassigned_assets": 0,
       "voter_units": 260
     },
-    "updated_at": "2026-12-14T04:43:00Z"
+    "updated_at": "2026-12-16T09:09:00Z"
   }
 }
